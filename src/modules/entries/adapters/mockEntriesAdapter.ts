@@ -1,21 +1,247 @@
-import { createEntriesSeed, SEED_PRODUCT_TREE } from "@/shared/mock/seed";
 import { createMockStore } from "@/shared/mock/storage";
 import type { EntriesPort } from "../domain/port";
-import type { EntriesOverview, EntryItem } from "../domain/types";
+import type {
+  EntryEditablePatch,
+  EntryLanguageCode,
+  EntryPageResult,
+  EntryQueryFilter,
+  EntryQueryParams,
+  EntryRecord,
+  ProductTreeNode,
+} from "../domain/types";
+import { getGeneratedProductEntries } from "./entryGenerator";
+import { PRODUCT_TREE_SEED } from "./productTreeSeed";
 
-export const entriesMockStore = createMockStore<EntryItem[]>({
+export interface EntriesPatchState {
+  patches: Record<string, Record<string, EntryEditablePatch>>;
+  dirtyByProduct: Record<string, string[]>;
+}
+
+export const entriesMockStore = createMockStore<EntriesPatchState>({
   key: "tm_entries_v1",
-  version: 1,
+  version: 2,
   label: "词条列表数据",
   module: "entries",
-  createSeed: createEntriesSeed,
+  createSeed: () => ({ patches: {}, dirtyByProduct: {} }),
 });
 
+const textEncoder = new TextEncoder();
+
+function matchText(actual: string, expected: string | undefined, exactMatch: boolean): boolean {
+  const query = expected?.trim() ?? "";
+  if (!query) {
+    return true;
+  }
+  if (exactMatch) {
+    return actual === query;
+  }
+  return actual.toLowerCase().includes(query.toLowerCase());
+}
+
+function getTargetTranslationTexts(
+  record: EntryRecord,
+  language: EntryLanguageCode | "" | undefined
+): string[] {
+  if (language) {
+    return [record.translations[language]];
+  }
+  return Object.values(record.translations);
+}
+
+function matchesFilter(record: EntryRecord, filter: EntryQueryFilter): boolean {
+  const exact = Boolean(filter.exactMatch);
+
+  if (
+    filter.entry?.trim() &&
+    !matchText(record.entry, filter.entry, exact) &&
+    !matchText(record.key, filter.entry, exact)
+  ) {
+    return false;
+  }
+  if (filter.entryStatus && record.entryStatus !== filter.entryStatus) {
+    return false;
+  }
+  if (filter.translateStatus) {
+    if (filter.translateStatus === "untranslated" && filter.language) {
+      const langText = record.translations[filter.language].trim();
+      if (langText.length > 0 && record.translateStatus !== "untranslated") {
+        return false;
+      }
+    } else if (record.translateStatus !== filter.translateStatus) {
+      return false;
+    }
+  }
+  if (filter.translate?.trim()) {
+    const candidates = getTargetTranslationTexts(record, filter.language);
+    if (!candidates.some((text) => matchText(text, filter.translate, exact))) {
+      return false;
+    }
+  }
+  if (!matchText(record.tag, filter.tag, exact)) {
+    return false;
+  }
+  if (!matchText(record.entrySource, filter.entrySource, exact)) {
+    return false;
+  }
+  if (!matchText(record.comment, filter.comment, exact)) {
+    return false;
+  }
+  if (!matchText(record.diFileName, filter.diFileName, exact)) {
+    return false;
+  }
+  if (!matchText(record.updater, filter.updater, exact)) {
+    return false;
+  }
+  if (filter.maxByteLimit && filter.maxByteLimit > 0) {
+    const limit = filter.maxByteLimit;
+    const targets = filter.language
+      ? [record.translations[filter.language]]
+      : [
+          record.translations.english,
+          record.translations.russian,
+          record.translations.spanish,
+          record.translations.french,
+        ];
+    if (!targets.some((text) => textEncoder.encode(text).length > limit)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function applyEntryPatch(
+  base: EntryRecord,
+  patch: EntryEditablePatch | undefined,
+  dirtySet: ReadonlySet<string>
+): EntryRecord {
+  const isDirty = dirtySet.has(base.id);
+  if (!patch) {
+    return isDirty ? { ...base, isDirty: true } : base;
+  }
+  return {
+    ...base,
+    comment: patch.comment ?? base.comment,
+    tag: patch.tag ?? base.tag,
+    translateStatus: patch.translateStatus ?? base.translateStatus,
+    translations: patch.translations
+      ? { ...base.translations, ...patch.translations }
+      : base.translations,
+    isDirty,
+  };
+}
+
 export class MockEntriesAdapter implements EntriesPort {
-  async getOverview(): Promise<EntriesOverview> {
+  async getProductTree(): Promise<ProductTreeNode[]> {
+    return structuredClone([...PRODUCT_TREE_SEED]);
+  }
+
+  async queryEntries(params: EntryQueryParams): Promise<EntryPageResult> {
+    const baseEntries = getGeneratedProductEntries(params.productId);
+    const storeState = entriesMockStore.get();
+    const productPatches = storeState.patches[params.productId] ?? {};
+    const dirtyIds = storeState.dirtyByProduct[params.productId] ?? [];
+    const dirtySet = new Set(dirtyIds);
+
+    const merged = baseEntries.map((item) =>
+      applyEntryPatch(item, productPatches[item.id], dirtySet)
+    );
+    const filtered = merged.filter((item) => matchesFilter(item, params.filter));
+
+    const safePageSize = Math.max(1, params.pageSize);
+    const totalPages = Math.max(1, Math.ceil(filtered.length / safePageSize));
+    const safePage = Math.min(Math.max(1, params.page), totalPages);
+    const start = (safePage - 1) * safePageSize;
+
     return {
-      tree: SEED_PRODUCT_TREE,
-      items: entriesMockStore.get(),
+      items: filtered.slice(start, start + safePageSize),
+      total: filtered.length,
+      page: safePage,
+      pageSize: safePageSize,
+      dirtyCount: dirtySet.size,
     };
+  }
+
+  async updateEntryPatch(
+    productId: string,
+    entryId: string,
+    patch: EntryEditablePatch
+  ): Promise<EntryRecord> {
+    const base = getGeneratedProductEntries(productId).find((item) => item.id === entryId);
+    if (!base) {
+      throw new Error(`Entry ${entryId} not found in product ${productId}`);
+    }
+
+    const updatedState = entriesMockStore.update((current) => {
+      const prevProductPatches = current.patches[productId] ?? {};
+      const prevPatch = prevProductPatches[entryId];
+      const mergedPatch: EntryEditablePatch = {
+        ...prevPatch,
+        ...patch,
+        translations:
+          prevPatch?.translations || patch.translations
+            ? { ...prevPatch?.translations, ...patch.translations }
+            : undefined,
+      };
+      const prevDirty = current.dirtyByProduct[productId] ?? [];
+      const nextDirty = prevDirty.includes(entryId) ? prevDirty : [...prevDirty, entryId];
+
+      return {
+        patches: {
+          ...current.patches,
+          [productId]: {
+            ...prevProductPatches,
+            [entryId]: mergedPatch,
+          },
+        },
+        dirtyByProduct: {
+          ...current.dirtyByProduct,
+          [productId]: nextDirty,
+        },
+      };
+    });
+
+    const dirtySet = new Set(updatedState.dirtyByProduct[productId] ?? []);
+    return applyEntryPatch(base, updatedState.patches[productId]?.[entryId], dirtySet);
+  }
+
+  async markProductDirty(productId: string, entryIds: string[]): Promise<{ dirtyCount: number }> {
+    const baseEntries = getGeneratedProductEntries(productId);
+    const targetIds =
+      entryIds.length > 0 ? entryIds : baseEntries.slice(0, 3).map((item) => item.id);
+
+    const updated = entriesMockStore.update((current) => {
+      const existing = new Set(current.dirtyByProduct[productId] ?? []);
+      for (const id of targetIds) {
+        existing.add(id);
+      }
+      return {
+        ...current,
+        dirtyByProduct: {
+          ...current.dirtyByProduct,
+          [productId]: Array.from(existing),
+        },
+      };
+    });
+
+    return { dirtyCount: updated.dirtyByProduct[productId]?.length ?? 0 };
+  }
+
+  async commitProductChanges(
+    productId: string,
+    _message?: string
+  ): Promise<{ committedCount: number; commitHash: string }> {
+    const currentDirty = entriesMockStore.get().dirtyByProduct[productId] ?? [];
+    const committedCount = new Set(currentDirty).size;
+
+    entriesMockStore.update((current) => ({
+      ...current,
+      dirtyByProduct: {
+        ...current.dirtyByProduct,
+        [productId]: [],
+      },
+    }));
+
+    const commitHash = Math.random().toString(16).slice(2, 9).padEnd(7, "0");
+    return { committedCount, commitHash };
   }
 }

@@ -1,11 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useSearch } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { getSyncPort } from "../adapters";
 import type { SyncBindingItem } from "../domain/types";
 
 export function SyncPage() {
-  const [keyword, setKeyword] = useState("");
+  const search = useSearch({ strict: false }) as { product?: string };
+  const [keyword, setKeyword] = useState(() => search.product ?? "");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (search.product !== undefined) {
+      setKeyword(search.product);
+    }
+  }, [search.product]);
 
   const { data: bindings = [], isLoading } = useQuery({
     queryKey: ["sync", "bindings"],
