@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { getEntriesPort } from "../adapters";
 import {
   DEFAULT_VISIBLE_COLUMN_KEYS,
@@ -83,10 +83,10 @@ export interface EntriesBanner {
 
 export type PreTranslateTarget = { mode: "batch" } | { mode: "single"; entry: EntryRecord } | null;
 
-export function useEntriesWorkspace() {
+export function useEntriesWorkspace(initialProductId?: string) {
   const queryClient = useQueryClient();
 
-  const [selectedProductId, setSelectedProductId] = useState("prod-develop");
+  const [selectedProductId, setSelectedProductId] = useState(initialProductId || "prod-develop");
   const [draftFilter, setDraftFilter] = useState<EntryQueryFilter>({});
   const [appliedFilter, setAppliedFilter] = useState<EntryQueryFilter>({});
   const [page, setPage] = useState(1);
@@ -137,6 +137,19 @@ export function useEntriesWorkspace() {
     queryKey: ["entries", "tree"],
     queryFn: () => getEntriesPort().getProductTree(),
   });
+
+  useEffect(() => {
+    if (!initialProductId || !treeQuery.data) {
+      return;
+    }
+    const matched = findProductNode(treeQuery.data, initialProductId);
+    if (matched) {
+      setSelectedProductId(matched.id);
+      setPage(1);
+      setSelection(createEmptySelection());
+      setEditingEntryId(null);
+    }
+  }, [initialProductId, treeQuery.data]);
 
   const selectedProduct = useMemo(
     () => findProductNode(treeQuery.data ?? [], selectedProductId),

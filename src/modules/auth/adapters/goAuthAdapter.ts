@@ -6,6 +6,7 @@ import {
   DEFAULT_WORKBENCH_MENUS,
   type LoginCredentials,
   MenuNodeSchema,
+  PermissionCodeSchema,
 } from "../domain/types";
 
 const GoLoginPayloadSchema = z.object({
@@ -20,6 +21,7 @@ const GoLoginPayloadSchema = z.object({
     roleNames: z.array(z.string()).optional(),
     is_admin: z.boolean().optional(),
     isAdmin: z.boolean().optional(),
+    permissions: z.array(PermissionCodeSchema).optional(),
   }),
   menus: z.array(MenuNodeSchema).optional(),
 });
@@ -50,6 +52,8 @@ export class GoAuthAdapter implements AuthPort {
         department: parsed.user.department ?? "默认部门",
         roleNames,
         isAdmin,
+        permissions:
+          parsed.user.permissions ?? (isAdmin ? ["glossary:switchScope", "glossary:delete"] : []),
       },
       menus: parsed.menus ?? [...DEFAULT_WORKBENCH_MENUS],
     };

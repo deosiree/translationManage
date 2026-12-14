@@ -130,21 +130,70 @@ function applyEntryPatch(
   };
 }
 
+/** Read merged product entries (deterministic seeds + incremental user/glossary patches). */
+export function listProductEntriesMerged(productId: string): EntryRecord[] {
+  const baseEntries = getGeneratedProductEntries(productId);
+  const storeState = entriesMockStore.get();
+  const productPatches = storeState.patches[productId] ?? {};
+  const dirtySet = new Set(storeState.dirtyByProduct[productId] ?? []);
+  return baseEntries.map((item) => applyEntryPatch(item, productPatches[item.id], dirtySet));
+}
+
+/** Apply an external patch (e.g. Loop 4 glossary alignment) to an entry record in entriesMockStore. */
+export function applyExternalEntryPatch(
+  productId: string,
+  entryId: string,
+  patch: EntryEditablePatch,
+  options: { markDirty?: boolean } = {}
+): EntryRecord | null {
+  const base = getGeneratedProductEntries(productId).find((item) => item.id === entryId);
+  if (!base) {
+    return null;
+  }
+
+  const shouldMarkDirty = options.markDirty ?? true;
+  const updatedState = entriesMockStore.update((current) => {
+    const prevProductPatches = current.patches[productId] ?? {};
+    const prevPatch = prevProductPatches[entryId];
+    const mergedPatch: EntryEditablePatch = {
+      ...prevPatch,
+      ...patch,
+      translations:
+        prevPatch?.translations || patch.translations
+          ? { ...prevPatch?.translations, ...patch.translations }
+          : undefined,
+    };
+    const prevDirty = current.dirtyByProduct[productId] ?? [];
+    const nextDirty =
+      shouldMarkDirty && !prevDirty.includes(entryId) ? [...prevDirty, entryId] : prevDirty;
+
+    return {
+      patches: {
+        ...current.patches,
+        [productId]: {
+          ...prevProductPatches,
+          [entryId]: mergedPatch,
+        },
+      },
+      dirtyByProduct: {
+        ...current.dirtyByProduct,
+        [productId]: nextDirty,
+      },
+    };
+  });
+
+  const dirtySet = new Set(updatedState.dirtyByProduct[productId] ?? []);
+  return applyEntryPatch(base, updatedState.patches[productId]?.[entryId], dirtySet);
+}
+
 export class MockEntriesAdapter implements EntriesPort {
   async getProductTree(): Promise<ProductTreeNode[]> {
     return structuredClone([...PRODUCT_TREE_SEED]);
   }
 
   async queryEntries(params: EntryQueryParams): Promise<EntryPageResult> {
-    const baseEntries = getGeneratedProductEntries(params.productId);
-    const storeState = entriesMockStore.get();
-    const productPatches = storeState.patches[params.productId] ?? {};
-    const dirtyIds = storeState.dirtyByProduct[params.productId] ?? [];
-    const dirtySet = new Set(dirtyIds);
-
-    const merged = baseEntries.map((item) =>
-      applyEntryPatch(item, productPatches[item.id], dirtySet)
-    );
+    const merged = listProductEntriesMerged(params.productId);
+    const dirtyIds = entriesMockStore.get().dirtyByProduct[params.productId] ?? [];
     const filtered = merged.filter((item) => matchesFilter(item, params.filter));
 
     const safePageSize = Math.max(1, params.pageSize);
@@ -157,7 +206,7 @@ export class MockEntriesAdapter implements EntriesPort {
       total: filtered.length,
       page: safePage,
       pageSize: safePageSize,
-      dirtyCount: dirtySet.size,
+      dirtyCount: dirtyIds.length,
     };
   }
 
@@ -166,42 +215,11 @@ export class MockEntriesAdapter implements EntriesPort {
     entryId: string,
     patch: EntryEditablePatch
   ): Promise<EntryRecord> {
-    const base = getGeneratedProductEntries(productId).find((item) => item.id === entryId);
-    if (!base) {
+    const updated = applyExternalEntryPatch(productId, entryId, patch, { markDirty: true });
+    if (!updated) {
       throw new Error(`Entry ${entryId} not found in product ${productId}`);
     }
-
-    const updatedState = entriesMockStore.update((current) => {
-      const prevProductPatches = current.patches[productId] ?? {};
-      const prevPatch = prevProductPatches[entryId];
-      const mergedPatch: EntryEditablePatch = {
-        ...prevPatch,
-        ...patch,
-        translations:
-          prevPatch?.translations || patch.translations
-            ? { ...prevPatch?.translations, ...patch.translations }
-            : undefined,
-      };
-      const prevDirty = current.dirtyByProduct[productId] ?? [];
-      const nextDirty = prevDirty.includes(entryId) ? prevDirty : [...prevDirty, entryId];
-
-      return {
-        patches: {
-          ...current.patches,
-          [productId]: {
-            ...prevProductPatches,
-            [entryId]: mergedPatch,
-          },
-        },
-        dirtyByProduct: {
-          ...current.dirtyByProduct,
-          [productId]: nextDirty,
-        },
-      };
-    });
-
-    const dirtySet = new Set(updatedState.dirtyByProduct[productId] ?? []);
-    return applyEntryPatch(base, updatedState.patches[productId]?.[entryId], dirtySet);
+    return updated;
   }
 
   async markProductDirty(productId: string, entryIds: string[]): Promise<{ dirtyCount: number }> {

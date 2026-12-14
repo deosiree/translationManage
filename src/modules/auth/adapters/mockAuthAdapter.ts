@@ -5,21 +5,60 @@ import {
   DEFAULT_WORKBENCH_MENUS,
   type LoginCredentials,
   type MockPresetAccount,
+  type PermissionCode,
 } from "../domain/types";
 
+const PRESET_PROFILES: Record<
+  MockPresetAccount,
+  {
+    username: string;
+    displayName: string;
+    department: string;
+    roleNames: string[];
+    isAdmin: boolean;
+    permissions: PermissionCode[];
+  }
+> = {
+  admin: {
+    username: "admin",
+    displayName: "系统管理员",
+    department: "通用平台部",
+    roleNames: ["系统管理员"],
+    isAdmin: true,
+    permissions: ["glossary:switchScope", "glossary:delete"],
+  },
+  reviewer: {
+    username: "reviewer",
+    displayName: "跨部门审核员",
+    department: "测试部",
+    roleNames: ["术语审核员"],
+    isAdmin: false,
+    permissions: ["glossary:switchScope"],
+  },
+  translator: {
+    username: "translator",
+    displayName: "普通译员",
+    department: "通用平台部",
+    roleNames: ["翻译员"],
+    isAdmin: false,
+    permissions: [],
+  },
+};
+
 function buildMockSession(preset: MockPresetAccount, customUsername?: string): AuthSession {
-  const isAdmin = preset === "admin";
-  const username = customUsername || (isAdmin ? "admin" : "translator");
+  const profile = PRESET_PROFILES[preset];
+  const username = customUsername || profile.username;
   return {
     token: `mock-jwt-${preset}-${Date.now()}`,
     provider: "mock",
     user: {
-      id: isAdmin ? "u-admin" : `u-${username}`,
+      id: preset === "admin" ? "u-admin" : preset === "reviewer" ? "u-reviewer" : `u-${username}`,
       username,
-      displayName: isAdmin ? "系统管理员" : customUsername || "普通译员",
-      department: "通用平台部",
-      roleNames: isAdmin ? ["系统管理员"] : ["翻译员"],
-      isAdmin,
+      displayName: customUsername && preset === "translator" ? customUsername : profile.displayName,
+      department: profile.department,
+      roleNames: [...profile.roleNames],
+      isAdmin: profile.isAdmin,
+      permissions: [...profile.permissions],
     },
     menus: [...DEFAULT_WORKBENCH_MENUS],
   };
@@ -51,14 +90,18 @@ export class MockAuthAdapter implements AuthPort {
           department: "访客分组",
           roleNames: [],
           isAdmin: false,
+          permissions: [],
         },
         menus: [],
       };
     }
 
-    const preset: MockPresetAccount = username.toLowerCase().includes("admin")
+    const lower = username.toLowerCase();
+    const preset: MockPresetAccount = lower.includes("admin")
       ? "admin"
-      : "translator";
+      : lower.includes("reviewer")
+        ? "reviewer"
+        : "translator";
     return buildMockSession(preset, username);
   }
 

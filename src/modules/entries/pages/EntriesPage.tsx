@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
@@ -12,8 +12,9 @@ import { useEntriesWorkspace } from "../hooks/useEntriesWorkspace";
 
 export function EntriesPage() {
   const navigate = useNavigate();
+  const search = useSearch({ strict: false }) as { product?: string };
   const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
-  const ws = useEntriesWorkspace();
+  const ws = useEntriesWorkspace(search.product);
   const [commitNote, setCommitNote] = useState("");
 
   useEffect(() => {

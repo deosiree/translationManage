@@ -7,6 +7,9 @@ export const MenuNodeSchema = z.object({
 });
 export type MenuNode = z.infer<typeof MenuNodeSchema>;
 
+export const PermissionCodeSchema = z.enum(["glossary:switchScope", "glossary:delete"]);
+export type PermissionCode = z.infer<typeof PermissionCodeSchema>;
+
 export const SessionUserSchema = z.object({
   id: z.string(),
   username: z.string(),
@@ -14,8 +17,13 @@ export const SessionUserSchema = z.object({
   department: z.string(),
   roleNames: z.array(z.string()),
   isAdmin: z.boolean(),
+  permissions: z.array(PermissionCodeSchema).default([]),
 });
 export type SessionUser = z.infer<typeof SessionUserSchema>;
+
+export function hasPermission(user: SessionUser | null | undefined, code: PermissionCode): boolean {
+  return Boolean(user?.permissions.includes(code));
+}
 
 export const AuthSessionSchema = z.object({
   token: z.string().min(1),
@@ -30,7 +38,7 @@ export interface LoginCredentials {
   password: string;
 }
 
-export type MockPresetAccount = "admin" | "translator";
+export type MockPresetAccount = "admin" | "reviewer" | "translator";
 
 export const DEFAULT_WORKBENCH_MENUS: readonly MenuNode[] = [
   { id: "dashboard", name: "首页", path: "/dashboard" },

@@ -1,3 +1,10 @@
 export type { GlossaryPort } from "./domain/port";
-export type { GlossaryItem } from "./domain/types";
+export type {
+  EntryConflictItem,
+  EntryTermRecord,
+  GlossaryOverviewStats,
+  GlossaryViewMode,
+  TokenConflictItem,
+  TokenTermRecord,
+} from "./domain/types";
 export { GlossaryPage } from "./pages/GlossaryPage";
