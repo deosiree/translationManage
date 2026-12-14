@@ -1,0 +1,57 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
+import { render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { queryClient } from "@/app/queryClient";
+import { createAppRouter } from "@/app/router";
+import { useAuthStore } from "@/modules/auth";
+
+describe("app/router guards", () => {
+  afterEach(() => {
+    useAuthStore.getState().clearSession();
+    queryClient.clear();
+  });
+
+  it("redirects unauthenticated workspace visit to /login with redirect query", async () => {
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ["/entries"] }));
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText("词条翻译工具")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/login");
+    expect(router.state.location.search.redirect).toBe("/entries");
+  });
+
+  it("renders /config workspace when authenticated", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ["/config"] }));
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText("配置管理（Wave 1 底座预览）")).toBeInTheDocument();
+    expect(await screen.findByText(/当前激活子页/)).toBeInTheDocument();
+    expect(screen.getByText("重置 Mock 数据")).toBeInTheDocument();
+  });
+
+  it("redirects root / to /dashboard and renders 首页 as first sidebar item", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ["/"] }));
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText("首页（Wave 1 底座预览）")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/dashboard");
+    const navLinks = screen.getByLabelText("主功能导航").querySelectorAll("a");
+    expect(navLinks[0]?.textContent).toBe("首页");
+    expect(navLinks[1]?.textContent).toBe("同步管理");
+  });
+});
