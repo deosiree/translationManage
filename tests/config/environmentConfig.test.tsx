@@ -1,0 +1,55 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { queryClient } from "@/app/queryClient";
+import { createAppRouter } from "@/app/router";
+import { useAuthStore } from "@/modules/auth";
+import { syncBindingsMockStore } from "@/modules/sync/adapters/mockSyncAdapter";
+
+describe("modules/config environment tab", () => {
+  afterEach(() => {
+    useAuthStore.getState().clearSession();
+    queryClient.clear();
+  });
+
+  it("renders 环境配置 as last tab, defaults mock enabled, and supports reset & toggle", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ["/config"] }));
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
+
+    const tabs = await screen.findAllByRole("tab");
+    expect(tabs[tabs.length - 1]).toHaveTextContent("环境配置");
+
+    fireEvent.click(tabs[tabs.length - 1]);
+
+    const breadcrumb = screen.getByLabelText("面包屑导航");
+    expect(breadcrumb).toHaveTextContent("环境配置");
+
+    const mockSwitch = screen.getByRole("switch", { name: "启用 Mock 模式" });
+    expect(mockSwitch).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("button", { name: "重置全部 Mock 数据" })).toBeInTheDocument();
+    expect(screen.getByText("同步绑定数据")).toBeInTheDocument();
+    expect(screen.getByText("词条列表数据")).toBeInTheDocument();
+
+    syncBindingsMockStore.set([]);
+    expect(syncBindingsMockStore.get()).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "重置全部 Mock 数据" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("已重置全部 Mock 种子数据");
+    expect(syncBindingsMockStore.get().length).toBeGreaterThanOrEqual(4);
+
+    fireEvent.click(mockSwitch);
+    expect(mockSwitch).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByRole("button", { name: "重置全部 Mock 数据" })).not.toBeInTheDocument();
+    expect(screen.getByText(/当前已关闭业务 Mock/)).toBeInTheDocument();
+
+    fireEvent.click(mockSwitch);
+    expect(mockSwitch).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("button", { name: "重置全部 Mock 数据" })).toBeInTheDocument();
+  });
+});

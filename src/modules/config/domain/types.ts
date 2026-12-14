@@ -1,9 +1,9 @@
-export type ConfigTabId = "tasks" | "users" | "roles" | "dictionaries";
+export type ConfigTabId = "tasks" | "users" | "roles" | "dictionaries" | "environment";
 
 export interface ConfigTabSummary {
   id: ConfigTabId;
   label: string;
-  count: number;
+  count?: number;
 }
 
 export interface ConfigSummary {

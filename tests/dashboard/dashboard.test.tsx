@@ -22,13 +22,13 @@ describe("modules/dashboard frame", () => {
       </QueryClientProvider>
     );
 
-    expect(await screen.findByText("首页（Wave 1 底座预览）")).toBeInTheDocument();
-    expect(await screen.findByText("框架说明（Git 端视图）")).toBeInTheDocument();
+    expect(await screen.findByText("版本概览")).toBeInTheDocument();
     expect(screen.getByText("Git 交付态")).toBeInTheDocument();
+    expect(screen.queryByText(/底座预览/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/框架说明/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "DB 端" }));
-    expect(await screen.findByText("框架说明（DB 端视图）")).toBeInTheDocument();
-    expect(screen.getByText("DB 编辑态")).toBeInTheDocument();
+    expect(await screen.findByText("DB 编辑态")).toBeInTheDocument();
     expect(router.state.location.search.source).toBe("db");
 
     const projectSelect = screen.getByLabelText("选择项目");
@@ -50,6 +50,6 @@ describe("modules/dashboard frame", () => {
     await waitFor(() => {
       expect(router.state.location.search.branch).toBe("release/1.13");
     });
-    expect(await screen.findByText(/两侧统计口径保持一致/)).toBeInTheDocument();
+    expect(await screen.findByText(/synced/)).toBeInTheDocument();
   });
 });

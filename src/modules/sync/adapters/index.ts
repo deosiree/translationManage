@@ -1,11 +1,11 @@
-import { env, type ProviderType } from "@/shared/config/env";
+import type { ProviderType } from "@/shared/config/env";
+import { getRuntimeModuleProvider } from "@/shared/config/runtimeConfig";
 import type { SyncPort } from "../domain/port";
 import { MockSyncAdapter } from "./mockSyncAdapter";
 
 const mockSyncAdapter = new MockSyncAdapter();
 
-export function getSyncPort(provider: ProviderType = env.moduleProviders.sync): SyncPort {
-  // Future Go backend switch: return goSyncAdapter when provider === "go"
+export function getSyncPort(provider: ProviderType = getRuntimeModuleProvider("sync")): SyncPort {
   void provider;
   return mockSyncAdapter;
 }

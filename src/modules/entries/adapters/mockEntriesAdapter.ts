@@ -6,6 +6,8 @@ import type { EntriesOverview, EntryItem } from "../domain/types";
 export const entriesMockStore = createMockStore<EntryItem[]>({
   key: "tm_entries_v1",
   version: 1,
+  label: "词条列表数据",
+  module: "entries",
   createSeed: createEntriesSeed,
 });
 

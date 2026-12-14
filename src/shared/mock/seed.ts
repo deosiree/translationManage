@@ -259,9 +259,9 @@ export interface SeedConfigSummary {
   roleCount: number;
   dictionaryCount: number;
   tabs: readonly {
-    id: "tasks" | "users" | "roles" | "dictionaries";
+    id: "tasks" | "users" | "roles" | "dictionaries" | "environment";
     label: string;
-    count: number;
+    count?: number;
   }[];
 }
 
@@ -276,6 +276,7 @@ export function createConfigSeed(): SeedConfigSummary {
       { id: "users", label: "用户管理", count: 12 },
       { id: "roles", label: "角色管理", count: 5 },
       { id: "dictionaries", label: "辞典管理", count: 3 },
+      { id: "environment", label: "环境配置" },
     ],
   };
 }

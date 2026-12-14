@@ -1,19 +1,16 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   BookOpen,
+  ChevronRight,
   FileText,
   GitCompareArrows,
   LayoutDashboard,
   LogOut,
-  RotateCcw,
   Settings,
   UserCheck,
 } from "lucide-react";
-import { useState } from "react";
 import { useAuthStore } from "@/modules/auth";
-import { env } from "@/shared/config/env";
-import { resetAllMockStores } from "@/shared/mock/storage";
+import { useBreadcrumbStore } from "./breadcrumbStore";
 
 interface NavItem {
   to: "/dashboard" | "/sync" | "/entries" | "/glossary" | "/config";
@@ -31,24 +28,17 @@ const NAV_ITEMS: readonly NavItem[] = [
 
 export function WorkspaceLayout() {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
-  const [resetNotice, setResetNotice] = useState(false);
+  const subLabel = useBreadcrumbStore((s) => s.subLabel);
 
   const activeItem = NAV_ITEMS.find((item) => pathname.startsWith(item.to));
+  const currentLabel = activeItem?.label ?? "首页";
 
   async function handleLogout() {
     await logout();
     await navigate({ to: "/login" });
-  }
-
-  async function handleResetMockData() {
-    resetAllMockStores();
-    await queryClient.invalidateQueries();
-    setResetNotice(true);
-    window.setTimeout(() => setResetNotice(false), 2200);
   }
 
   return (
@@ -57,7 +47,7 @@ export function WorkspaceLayout() {
         <div className="space-y-6">
           <div className="border-b border-slate-800 pb-4">
             <div className="text-sm font-bold text-white tracking-wide">词条翻译工具</div>
-            <div className="text-[11px] text-slate-400 mt-0.5">Translation Manage · 现代工作台</div>
+            <div className="text-[11px] text-slate-400 mt-0.5">Translation Manage</div>
           </div>
           <nav className="flex flex-col gap-1.5 text-xs" aria-label="主功能导航">
             {NAV_ITEMS.map((item) => {
@@ -100,32 +90,22 @@ export function WorkspaceLayout() {
       </aside>
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="border-b border-slate-200 bg-white px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-sm font-semibold text-slate-900">
-              {activeItem?.label ?? "翻译管理工作台"}
-            </h1>
-            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] text-slate-600 border border-slate-200">
-              认证: {env.authProvider === "go" ? "Go" : "Mock"} · 业务:{" "}
-              {env.dataProvider === "go" ? "Go" : "Mock"}（可按模块切 Go）
+        <header className="h-12 border-b border-slate-200 bg-white px-6 flex items-center">
+          <nav aria-label="面包屑导航" className="flex items-center gap-1.5 text-xs text-slate-500">
+            <Link to="/dashboard" className="hover:text-slate-900 transition-colors">
+              工作台
+            </Link>
+            <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+            <span className={subLabel ? "text-slate-600" : "font-medium text-slate-900"}>
+              {currentLabel}
             </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {resetNotice && (
-              <span className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1">
-                已重置本地 Mock 种子数据
-              </span>
+            {subLabel && (
+              <>
+                <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                <span className="font-medium text-slate-900">{subLabel}</span>
+              </>
             )}
-            <button
-              type="button"
-              onClick={handleResetMockData}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>重置 Mock 数据</span>
-            </button>
-          </div>
+          </nav>
         </header>
 
         <main className="flex-1 min-w-0 p-6">

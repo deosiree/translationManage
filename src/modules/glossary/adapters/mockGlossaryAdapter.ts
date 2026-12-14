@@ -6,6 +6,8 @@ import type { GlossaryItem } from "../domain/types";
 export const glossaryMockStore = createMockStore<GlossaryItem[]>({
   key: "tm_glossary_v1",
   version: 1,
+  label: "术语库数据",
+  module: "glossary",
   createSeed: createGlossarySeed,
 });
 

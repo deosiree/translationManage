@@ -5,7 +5,9 @@ import type { ConfigSummary } from "../domain/types";
 
 export const configMockStore = createMockStore<ConfigSummary>({
   key: "tm_config_v1",
-  version: 1,
+  version: 2,
+  label: "配置摘要数据",
+  module: "config",
   createSeed: createConfigSeed,
 });
 

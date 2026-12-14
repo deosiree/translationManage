@@ -31,14 +31,7 @@ export function SyncPage() {
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900">同步管理（Wave 1 底座预览）</h2>
-          <p className="text-xs text-slate-500">
-            已接入 SyncPort + 持久化 Mock 种子；Wave 2 将交付完整三区队列、4 页签抽屉、冲突合并与
-            UTF-8 CSV 更新。
-          </p>
-        </div>
+      <div className="flex justify-end">
         <input
           type="search"
           value={keyword}
@@ -50,7 +43,7 @@ export function SyncPage() {
 
       {isLoading ? (
         <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
-          正在加载同步绑定数据...
+          正在加载...
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

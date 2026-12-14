@@ -25,7 +25,7 @@ describe("app/router guards", () => {
     expect(router.state.location.search.redirect).toBe("/entries");
   });
 
-  it("renders /config workspace when authenticated", async () => {
+  it("renders breadcrumb without legacy mock badges on /config workspace", async () => {
     await useAuthStore.getState().quickLogin("admin");
     const router = createAppRouter(createMemoryHistory({ initialEntries: ["/config"] }));
     render(
@@ -34,9 +34,13 @@ describe("app/router guards", () => {
       </QueryClientProvider>
     );
 
-    expect(await screen.findByText("配置管理（Wave 1 底座预览）")).toBeInTheDocument();
-    expect(await screen.findByText(/当前激活子页/)).toBeInTheDocument();
-    expect(screen.getByText("重置 Mock 数据")).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: /任务管理/ })).toBeInTheDocument();
+    const breadcrumb = screen.getByLabelText("面包屑导航");
+    expect(breadcrumb).toHaveTextContent("工作台");
+    expect(breadcrumb).toHaveTextContent("配置管理");
+    expect(breadcrumb).toHaveTextContent("任务管理");
+    expect(screen.queryByText("重置 Mock 数据")).not.toBeInTheDocument();
+    expect(screen.queryByText(/底座预览/)).not.toBeInTheDocument();
   });
 
   it("redirects root / to /dashboard and renders 首页 as first sidebar item", async () => {
@@ -48,8 +52,11 @@ describe("app/router guards", () => {
       </QueryClientProvider>
     );
 
-    expect(await screen.findByText("首页（Wave 1 底座预览）")).toBeInTheDocument();
+    expect(await screen.findByText("版本概览")).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/dashboard");
+    const breadcrumb = screen.getByLabelText("面包屑导航");
+    expect(breadcrumb).toHaveTextContent("工作台");
+    expect(breadcrumb).toHaveTextContent("首页");
     const navLinks = screen.getByLabelText("主功能导航").querySelectorAll("a");
     expect(navLinks[0]?.textContent).toBe("首页");
     expect(navLinks[1]?.textContent).toBe("同步管理");
