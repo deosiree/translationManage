@@ -111,6 +111,9 @@ const dashboardRoute = createRoute({
 const syncRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/sync",
+  validateSearch: (search: Record<string, unknown>): { product?: string } => ({
+    product: typeof search.product === "string" ? search.product : undefined,
+  }),
   component: SyncPage,
 });
 

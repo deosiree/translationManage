@@ -1,66 +1,204 @@
-import { useQuery } from "@tanstack/react-query";
-import { getEntriesPort } from "../adapters";
-import type { ProductTreeNode } from "../domain/types";
-
-function renderTreeNodes(nodes: readonly ProductTreeNode[], depth = 0) {
-  return nodes.map((node) => (
-    <div key={node.id} className="space-y-1">
-      <div
-        className="rounded px-2 py-1 text-xs text-slate-700 hover:bg-slate-100 flex items-center justify-between"
-        style={{ paddingLeft: `${depth * 14 + 8}px` }}
-      >
-        <span className="font-medium truncate">{node.name}</span>
-        <span className="text-[10px] uppercase text-slate-400">{node.kind}</span>
-      </div>
-      {node.children && renderTreeNodes(node.children, depth + 1)}
-    </div>
-  ));
-}
+import { Link, useNavigate } from "@tanstack/react-router";
+import { X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
+import { EntryFilterBar } from "../components/EntryFilterBar";
+import { EntryProductTree } from "../components/EntryProductTree";
+import { EntryTable } from "../components/EntryTable";
+import { EntryToolbar } from "../components/EntryToolbar";
+import { ExportEntriesModal } from "../components/ExportEntriesModal";
+import { PreTranslateModal } from "../components/PreTranslateModal";
+import { useEntriesWorkspace } from "../hooks/useEntriesWorkspace";
 
 export function EntriesPage() {
-  const { data, isLoading } = useQuery({
-    queryKey: ["entries", "overview"],
-    queryFn: () => getEntriesPort().getOverview(),
-  });
+  const navigate = useNavigate();
+  const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
+  const ws = useEntriesWorkspace();
+  const [commitNote, setCommitNote] = useState("");
 
-  if (isLoading || !data) {
-    return (
-      <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
-        正在加载...
-      </div>
-    );
+  useEffect(() => {
+    setSubLabel(ws.selectedProduct?.name ?? null);
+  }, [ws.selectedProduct?.name, setSubLabel]);
+
+  useEffect(() => {
+    return () => {
+      setSubLabel(null);
+    };
+  }, [setSubLabel]);
+
+  function navigateToSync() {
+    void navigate({
+      to: "/sync",
+      search: { product: ws.selectedProduct?.name },
+    });
   }
 
   return (
-    <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-      <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-4 space-y-2">
-        <h3 className="text-sm font-semibold text-slate-800">产品分类树</h3>
-        <div className="space-y-0.5">{renderTreeNodes(data.tree)}</div>
+    <section className="flex items-start gap-4">
+      <EntryProductTree
+        tree={ws.tree}
+        selectedProductId={ws.selectedProductId}
+        onSelectProduct={ws.selectProduct}
+        loading={ws.loadingTree}
+      />
+
+      <div className="flex-1 min-w-0 space-y-3">
+        {ws.banner && (
+          <div
+            role="status"
+            className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-800 flex flex-wrap items-center justify-between gap-2"
+          >
+            <span>{ws.banner.text}</span>
+            <div className="flex items-center gap-3">
+              {ws.banner.showSyncLink && (
+                <Link
+                  to="/sync"
+                  search={{ product: ws.selectedProduct?.name }}
+                  className="font-semibold text-blue-700 hover:underline"
+                >
+                  前往同步管理做 Git Diff →
+                </Link>
+              )}
+              <button
+                type="button"
+                aria-label="关闭提示"
+                onClick={() => ws.setBanner(null)}
+                className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        <EntryFilterBar
+          draftFilter={ws.draftFilter}
+          visibleFilters={ws.visibleFilters}
+          onDraftChange={ws.setDraftFilter}
+          onVisibleFiltersChange={ws.setVisibleFilters}
+          onSearch={() => ws.applySearch()}
+          onReset={ws.resetSearch}
+        />
+
+        <EntryToolbar
+          total={ws.total}
+          selectedCount={ws.selectedCount}
+          isAllSelected={ws.headerCheckState === "checked"}
+          dirtyCount={ws.dirtyCount}
+          visibleColumns={ws.visibleColumns}
+          onVisibleColumnsChange={ws.setVisibleColumns}
+          onClearSelection={ws.clearSelection}
+          onOpenCommit={() => {
+            setCommitNote("");
+            ws.setCommitModalOpen(true);
+          }}
+          onOpenPreTranslate={() => ws.setPreTranslateTarget({ mode: "batch" })}
+          onOpenExport={() => ws.setExportModalOpen(true)}
+          onGoSync={navigateToSync}
+        />
+
+        <EntryTable
+          items={ws.items}
+          total={ws.total}
+          page={ws.page}
+          pageSize={ws.pageSize}
+          loading={ws.loadingEntries}
+          selection={ws.selection}
+          headerCheckState={ws.headerCheckState}
+          visibleColumns={ws.visibleColumns}
+          editingEntryId={ws.editingEntryId}
+          savingInline={ws.savingInline}
+          onToggleSelectAll={ws.handleToggleSelectAll}
+          onToggleRow={ws.handleToggleRow}
+          onStartEdit={(row) => ws.setEditingEntryId(row.id)}
+          onCancelEdit={() => ws.setEditingEntryId(null)}
+          onSaveEdit={ws.saveInlineEdit}
+          onSinglePreTranslate={(row) => ws.setPreTranslateTarget({ mode: "single", entry: row })}
+          onPageChange={ws.changePage}
+          onPageSizeChange={ws.changePageSize}
+        />
       </div>
-      <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white overflow-x-auto">
-        <table className="w-full text-left border-collapse text-xs">
-          <thead>
-            <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-              <th className="py-2.5 px-3">词条 Key</th>
-              <th className="py-2.5 px-3">模块</th>
-              <th className="py-2.5 px-3">中文</th>
-              <th className="py-2.5 px-3">英文</th>
-              <th className="py-2.5 px-3">状态</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.items.map((item) => (
-              <tr key={item.id} className="border-b border-slate-100">
-                <td className="py-2.5 px-3 font-mono text-slate-800">{item.key}</td>
-                <td className="py-2.5 px-3 text-slate-600">{item.moduleName}</td>
-                <td className="py-2.5 px-3">{item.zhCN}</td>
-                <td className="py-2.5 px-3 text-slate-600">{item.enUS}</td>
-                <td className="py-2.5 px-3">{item.status}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+
+      {ws.preTranslateTarget !== null && (
+        <PreTranslateModal
+          open
+          scope={ws.actionScope}
+          submitting={ws.submittingPreTranslate}
+          onClose={() => ws.setPreTranslateTarget(null)}
+          onSubmit={ws.submitPreTranslate}
+        />
+      )}
+
+      {ws.exportModalOpen && (
+        <ExportEntriesModal
+          open
+          total={ws.total}
+          selectedCount={ws.selectedCount}
+          visibleColumns={ws.visibleColumns}
+          onClose={() => ws.setExportModalOpen(false)}
+          onConfirm={(summary) => {
+            ws.setExportModalOpen(false);
+            ws.setBanner({ text: summary, showSyncLink: false });
+          }}
+        />
+      )}
+
+      {ws.commitModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="提交冻结本地修改"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <h3 className="text-sm font-semibold text-slate-900">提交冻结 DB 修改</h3>
+              <button
+                type="button"
+                aria-label="关闭提交弹窗"
+                onClick={() => ws.setCommitModalOpen(false)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <p className="text-slate-600 leading-relaxed">
+                当前产品「<strong>{ws.selectedProduct?.name}</strong>」有{" "}
+                <strong className="text-amber-700">{ws.dirtyCount}</strong>{" "}
+                条未提交修改。提交冻结后将生成本地快照，供同步管理与对应 Git 远端分支做 Diff 对比。
+              </p>
+              <label className="flex flex-col gap-1">
+                <span className="font-medium text-slate-700">提交备注（可选）</span>
+                <input
+                  type="text"
+                  placeholder="例如：完成设备告警词条校对"
+                  value={commitNote}
+                  onChange={(e) => setCommitNote(e.target.value)}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+                />
+              </label>
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 bg-slate-50">
+              <button
+                type="button"
+                onClick={() => ws.setCommitModalOpen(false)}
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={ws.submittingCommit}
+                onClick={() => ws.submitCommit(commitNote)}
+                className="rounded-lg bg-amber-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+              >
+                {ws.submittingCommit ? "提交中..." : "确认提交冻结"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

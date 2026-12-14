@@ -1,24 +1,79 @@
+export type ProductTreeNodeKind = "company" | "department" | "classify" | "product";
+
 export interface ProductTreeNode {
   id: string;
   name: string;
-  kind: "department" | "product" | "module" | "common";
+  kind: ProductTreeNodeKind;
   path: string;
-  children?: ProductTreeNode[];
+  entryCount: number;
+  children?: readonly ProductTreeNode[];
 }
 
-export interface EntryItem {
+export type EntryLanguageCode = "english" | "russian" | "spanish" | "french" | "chinese";
+
+export type EntryStatus = "active" | "disabled";
+
+export type TranslateStatus =
+  "translated" | "untranslated" | "pending_review" | "approved" | "rejected";
+
+export interface EntryRecord {
   id: string;
-  key: string;
   productId: string;
-  moduleName: string;
-  zhCN: string;
-  enUS: string;
-  jaJP: string;
-  status: "translated" | "pending" | "review";
+  key: string;
+  entry: string;
+  entryStatus: EntryStatus;
+  translateStatus: TranslateStatus;
+  tag: string;
+  entrySource: string;
+  diFileName: string;
+  comment: string;
+  maxByte: number;
+  updater: string;
   updatedAt: string;
+  translations: Record<EntryLanguageCode, string>;
+  isDirty?: boolean;
 }
 
-export interface EntriesOverview {
-  tree: readonly ProductTreeNode[];
-  items: EntryItem[];
+export interface EntryEditablePatch {
+  comment?: string;
+  tag?: string;
+  translateStatus?: TranslateStatus;
+  translations?: Partial<Record<EntryLanguageCode, string>>;
 }
+
+export interface EntryQueryFilter {
+  entry?: string;
+  language?: EntryLanguageCode | "";
+  translateStatus?: TranslateStatus | "";
+  translate?: string;
+  entryStatus?: EntryStatus | "";
+  tag?: string;
+  entrySource?: string;
+  maxByteLimit?: number | null;
+  comment?: string;
+  diFileName?: string;
+  updater?: string;
+  exactMatch?: boolean;
+}
+
+export interface EntryQueryParams {
+  productId: string;
+  filter: EntryQueryFilter;
+  page: number;
+  pageSize: number;
+}
+
+export interface EntryPageResult {
+  items: EntryRecord[];
+  total: number;
+  page: number;
+  pageSize: number;
+  dirtyCount: number;
+}
+
+export type PreTranslateTabId = "glossary" | "file_update" | "aggregate_backfill";
+
+export type ActionScope =
+  | { kind: "single"; entryId: string; entryText: string }
+  | { kind: "selection"; count: number; mode: "include" | "exclude" }
+  | { kind: "filtered_all"; count: number };
