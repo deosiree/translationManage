@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { RotateCcw, Server, ShieldCheck, UserCog } from "lucide-react";
 import { useState } from "react";
-import { useAuthStore } from "@/modules/auth";
+import { type MockPresetAccount, useAuthStore } from "@/modules/auth";
 import { type BusinessModuleName, env, type ProviderType } from "@/shared/config/env";
 import { useRuntimeConfigStore } from "@/shared/config/runtimeConfig";
 import { listMockStores, resetAllMockStores, resetMockStoreByKey } from "@/shared/mock/storage";
@@ -71,9 +71,14 @@ export function EnvironmentConfigPanel() {
     showNotice("已恢复默认环境配置");
   }
 
-  async function handleSwitchIdentity(preset: "admin" | "translator") {
+  async function handleSwitchIdentity(preset: MockPresetAccount) {
     await quickLogin(preset);
-    showNotice(`已切换体验身份为：${preset === "admin" ? "系统管理员" : "普通译员"}`);
+    const labelMap: Record<MockPresetAccount, string> = {
+      admin: "系统管理员（全术语权限）",
+      reviewer: "跨部门审核员（可切可见范围、无删除权）",
+      translator: "普通译员（锁本部门、无删除权）",
+    };
+    showNotice(`已切换体验身份为：${labelMap[preset]}`);
   }
 
   return (
@@ -198,7 +203,7 @@ export function EnvironmentConfigPanel() {
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="inline-flex items-center gap-1 text-slate-500">
                 <UserCog className="h-3.5 w-3.5" />
-                当前身份：{user?.displayName || user?.username}
+                当前身份：{user?.displayName || user?.username}（{user?.department || "默认部门"}）
               </span>
               <button
                 type="button"
@@ -206,6 +211,13 @@ export function EnvironmentConfigPanel() {
                 className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 切为管理员
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchIdentity("reviewer")}
+                className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                切为跨部门审核员
               </button>
               <button
                 type="button"

@@ -1,46 +1,85 @@
-import { useQuery } from "@tanstack/react-query";
-import { getGlossaryPort } from "../adapters";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useEffect } from "react";
+import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
+import { EntryQaView } from "../components/EntryQaView";
+import { EntrySedimentView } from "../components/EntrySedimentView";
+import { GlossaryOverview } from "../components/GlossaryOverview";
+import { GlossarySubNav } from "../components/GlossarySubNav";
+import { TokenQaView } from "../components/TokenQaView";
+import { TokenSedimentView } from "../components/TokenSedimentView";
+import type { GlossaryViewMode } from "../domain/types";
+import { useGlossaryWorkspace, VIEW_BREADCRUMB_MAP } from "../hooks/useGlossaryWorkspace";
 
 export function GlossaryPage() {
-  const { data: terms = [], isLoading } = useQuery({
-    queryKey: ["glossary", "terms"],
-    queryFn: () => getGlossaryPort().listTerms(),
-  });
+  const navigate = useNavigate();
+  const search = useSearch({ strict: false }) as { view?: GlossaryViewMode };
+  const activeView: GlossaryViewMode = search.view ?? "overview";
+  const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
+  const ws = useGlossaryWorkspace();
 
-  if (isLoading) {
-    return (
-      <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
-        正在加载...
-      </div>
-    );
+  useEffect(() => {
+    setSubLabel(VIEW_BREADCRUMB_MAP[activeView]);
+  }, [activeView, setSubLabel]);
+
+  useEffect(() => {
+    return () => {
+      setSubLabel(null);
+    };
+  }, [setSubLabel]);
+
+  function handleChangeView(nextView: GlossaryViewMode) {
+    void navigate({
+      to: "/glossary",
+      search: nextView === "overview" ? {} : { view: nextView },
+    });
   }
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white overflow-x-auto">
-      <table className="w-full text-left border-collapse text-xs">
-        <thead>
-          <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-            <th className="py-2.5 px-3">中文术语</th>
-            <th className="py-2.5 px-3">英文译文</th>
-            <th className="py-2.5 px-3">日文译文</th>
-            <th className="py-2.5 px-3">分类</th>
-            <th className="py-2.5 px-3">引用数</th>
-            <th className="py-2.5 px-3">校验说明</th>
-          </tr>
-        </thead>
-        <tbody>
-          {terms.map((item) => (
-            <tr key={item.id} className="border-b border-slate-100">
-              <td className="py-2.5 px-3 font-medium text-slate-800">{item.term}</td>
-              <td className="py-2.5 px-3">{item.enUS}</td>
-              <td className="py-2.5 px-3 text-slate-600">{item.jaJP || "-"}</td>
-              <td className="py-2.5 px-3">{item.category}</td>
-              <td className="py-2.5 px-3">{item.referenceCount}</td>
-              <td className="py-2.5 px-3 text-amber-700">{item.formatIssue || "正常"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <section className="space-y-3">
+      {activeView === "overview" ? (
+        <GlossaryOverview
+          stats={ws.overviewStats}
+          loading={ws.loadingOverview}
+          canSwitchScope={ws.canSwitchScope}
+          canDelete={ws.canDelete}
+          userDepartment={ws.userDepartment}
+          onSelectView={handleChangeView}
+        />
+      ) : (
+        <>
+          <GlossarySubNav activeView={activeView} onChangeView={handleChangeView} />
+          {activeView === "entry-sediment" && (
+            <EntrySedimentView
+              userDepartment={ws.userDepartment}
+              reviewerName={ws.reviewerName}
+              canSwitchScope={ws.canSwitchScope}
+              canDelete={ws.canDelete}
+              productOptions={ws.productOptions}
+              onMutated={ws.invalidateGlossaryAndEntries}
+            />
+          )}
+          {activeView === "entry-qa" && (
+            <EntryQaView
+              productOptions={ws.productOptions}
+              onMutated={ws.invalidateGlossaryAndEntries}
+            />
+          )}
+          {activeView === "token-sediment" && (
+            <TokenSedimentView
+              userDepartment={ws.userDepartment}
+              canSwitchScope={ws.canSwitchScope}
+              canDelete={ws.canDelete}
+              onMutated={ws.invalidateGlossaryAndEntries}
+            />
+          )}
+          {activeView === "token-qa" && (
+            <TokenQaView
+              productOptions={ws.productOptions}
+              onMutated={ws.invalidateGlossaryAndEntries}
+            />
+          )}
+        </>
+      )}
     </section>
   );
 }

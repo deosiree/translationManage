@@ -120,12 +120,31 @@ const syncRoute = createRoute({
 const entriesRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/entries",
+  validateSearch: (search: Record<string, unknown>): { product?: string } => ({
+    product: typeof search.product === "string" ? search.product : undefined,
+  }),
   component: EntriesPage,
 });
+
+export type GlossaryRouteView =
+  "overview" | "entry-sediment" | "entry-qa" | "token-sediment" | "token-qa";
 
 const glossaryRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/glossary",
+  validateSearch: (search: Record<string, unknown>): { view?: GlossaryRouteView } => {
+    const v = search.view;
+    if (
+      v === "overview" ||
+      v === "entry-sediment" ||
+      v === "entry-qa" ||
+      v === "token-sediment" ||
+      v === "token-qa"
+    ) {
+      return { view: v };
+    }
+    return { view: undefined };
+  },
   component: GlossaryPage,
 });
 
