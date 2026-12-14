@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { ApiError } from "@/shared/api/client";
+import { AppError, SessionExpiredError } from "@/shared/http/errors";
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -8,8 +8,11 @@ export const queryClient = new QueryClient({
       gcTime: 5 * 60_000,
       refetchOnWindowFocus: false,
       retry: (failureCount, error) => {
+        if (error instanceof SessionExpiredError) {
+          return false;
+        }
         if (
-          error instanceof ApiError &&
+          error instanceof AppError &&
           (error.status === 401 || error.status === 403 || error.status === 404)
         ) {
           return false;

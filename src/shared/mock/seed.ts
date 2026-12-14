@@ -1,0 +1,282 @@
+export const SEED_LANGUAGES = ["zh-CN", "en-US", "ja-JP", "de-DE"] as const;
+export type SupportedLanguage = (typeof SEED_LANGUAGES)[number];
+
+export interface SeedDepartmentNode {
+  id: string;
+  name: string;
+  kind: "department" | "product" | "module" | "common";
+  path: string;
+  children?: SeedDepartmentNode[];
+}
+
+export const SEED_PRODUCT_TREE: readonly SeedDepartmentNode[] = [
+  {
+    id: "dept-platform",
+    name: "通用平台部",
+    kind: "department",
+    path: "思源宏瑞 / 通用平台部",
+    children: [
+      {
+        id: "prod-develop",
+        name: "develop",
+        kind: "product",
+        path: "思源宏瑞 / 通用平台部 / develop",
+        children: [
+          {
+            id: "mod-auth",
+            name: "认证中心",
+            kind: "module",
+            path: "思源宏瑞 / 通用平台部 / develop / 认证中心",
+          },
+          {
+            id: "mod-alarm",
+            name: "告警监控",
+            kind: "module",
+            path: "思源宏瑞 / 通用平台部 / develop / 告警监控",
+          },
+        ],
+      },
+      {
+        id: "prod-mon-cn",
+        name: "mon-cn-1.12.0",
+        kind: "product",
+        path: "思源宏瑞 / 通用平台部 / mon-cn-1.12.0",
+      },
+      {
+        id: "prod-edge",
+        name: "edge-gateway",
+        kind: "product",
+        path: "思源宏瑞 / 通用平台部 / edge-gateway",
+      },
+    ],
+  },
+  {
+    id: "common-lib",
+    name: "公共词条库",
+    kind: "common",
+    path: "公共词条库",
+  },
+];
+
+export type SeedSyncState =
+  "synced" | "upload" | "download" | "pending" | "conflict" | "running" | "stopping";
+
+export interface SeedSyncBinding {
+  id: string;
+  productId: string;
+  productName: string;
+  productPath: string;
+  remoteUrl: string;
+  branch: string;
+  state: SeedSyncState;
+  operation?: "pull" | "push";
+  taskId?: string;
+  aheadCount: number;
+  behindCount: number;
+  lastCommitHash: string;
+  lastCommitMessage: string;
+  lastSyncedAt: string;
+  errorMessage?: string;
+  locked?: boolean;
+}
+
+export function createSyncSeed(): SeedSyncBinding[] {
+  return [
+    {
+      id: "bind-develop",
+      productId: "prod-develop",
+      productName: "develop",
+      productPath: "思源宏瑞 / 通用平台部 / develop",
+      remoteUrl: "git@10.17.196.23:platform/lang.git",
+      branch: "develop",
+      state: "running",
+      operation: "push",
+      taskId: "sync-1068",
+      aheadCount: 4,
+      behindCount: 0,
+      lastCommitHash: "a81d42c",
+      lastCommitMessage: "feat(i18n): 更新 develop 分支的通用平台词条",
+      lastSyncedAt: "2026-12-14 08:28",
+      errorMessage: "流水线正在推送，本地提交 7d2a9b1 领先远端 4 条词条。",
+      locked: true,
+    },
+    {
+      id: "bind-mon-cn",
+      productId: "prod-mon-cn",
+      productName: "mon-cn-1.12.0",
+      productPath: "思源宏瑞 / 通用平台部 / mon-cn-1.12.0",
+      remoteUrl: "git@10.17.196.23:platform/lang.git",
+      branch: "mon-cn-1.12.1",
+      state: "conflict",
+      operation: "pull",
+      taskId: "sync-1067",
+      aheadCount: 2,
+      behindCount: 3,
+      lastCommitHash: "f5b90e1",
+      lastCommitMessage: "feat(i18n): 更新通用平台多语言状态提示",
+      lastSyncedAt: "2026-12-13 16:10",
+      errorMessage: "本地与远端版本存在 3 处词条冲突，需要逐条合并处理。",
+    },
+    {
+      id: "bind-edge",
+      productId: "prod-edge",
+      productName: "edge-gateway",
+      productPath: "思源宏瑞 / 通用平台部 / edge-gateway",
+      remoteUrl: "git@10.17.196.23:platform/edge-i18n.git",
+      branch: "main",
+      state: "synced",
+      aheadCount: 0,
+      behindCount: 0,
+      lastCommitHash: "c902a11",
+      lastCommitMessage: "chore(i18n): 完成发版前术语校对",
+      lastSyncedAt: "2026-12-14 09:05",
+    },
+    {
+      id: "bind-common",
+      productId: "common-lib",
+      productName: "公共词条库",
+      productPath: "公共词条库",
+      remoteUrl: "git@10.17.196.23:platform/common-dict.git",
+      branch: "main",
+      state: "download",
+      aheadCount: 0,
+      behindCount: 6,
+      lastCommitHash: "91e4f0b",
+      lastCommitMessage: "feat(common): 新增设备离线错误码译文",
+      lastSyncedAt: "2026-12-12 11:40",
+    },
+  ];
+}
+
+export interface SeedEntryItem {
+  id: string;
+  key: string;
+  productId: string;
+  moduleName: string;
+  zhCN: string;
+  enUS: string;
+  jaJP: string;
+  status: "translated" | "pending" | "review";
+  updatedAt: string;
+}
+
+export function createEntriesSeed(): SeedEntryItem[] {
+  return [
+    {
+      id: "ent-1",
+      key: "auth.login.title",
+      productId: "prod-develop",
+      moduleName: "认证中心",
+      zhCN: "词条翻译工具",
+      enUS: "Translation Management Tool",
+      jaJP: "翻訳管理ツール",
+      status: "translated",
+      updatedAt: "2026-12-14 09:10",
+    },
+    {
+      id: "ent-2",
+      key: "alarm.device.offline",
+      productId: "prod-develop",
+      moduleName: "告警监控",
+      zhCN: "设备连接已断开，请检查网关状态",
+      enUS: "Device disconnected. Please check gateway status.",
+      jaJP: "",
+      status: "pending",
+      updatedAt: "2026-12-13 18:20",
+    },
+    {
+      id: "ent-3",
+      key: "sync.conflict.blocked",
+      productId: "prod-mon-cn",
+      moduleName: "通用模块",
+      zhCN: "存在未解决冲突，已禁止提交",
+      enUS: "Unresolved conflicts detected; submission blocked.",
+      jaJP: "未解決の競合があるため送信できません",
+      status: "review",
+      updatedAt: "2026-12-13 15:45",
+    },
+    {
+      id: "ent-4",
+      key: "common.action.confirm",
+      productId: "common-lib",
+      moduleName: "公共词条库",
+      zhCN: "确认执行",
+      enUS: "Confirm",
+      jaJP: "確定",
+      status: "translated",
+      updatedAt: "2026-12-11 10:00",
+    },
+  ];
+}
+
+export interface SeedGlossaryItem {
+  id: string;
+  term: string;
+  enUS: string;
+  jaJP: string;
+  category: string;
+  status: "approved" | "draft";
+  referenceCount: number;
+  formatIssue?: string;
+}
+
+export function createGlossarySeed(): SeedGlossaryItem[] {
+  return [
+    {
+      id: "term-1",
+      term: "同步基线",
+      enUS: "Sync Baseline",
+      jaJP: "同期ベースライン",
+      category: "流水线",
+      status: "approved",
+      referenceCount: 14,
+    },
+    {
+      id: "term-2",
+      term: "网关",
+      enUS: "Gateway",
+      jaJP: "ゲートウェイ",
+      category: "基础设施",
+      status: "approved",
+      referenceCount: 28,
+    },
+    {
+      id: "term-3",
+      term: "空挂术语示例",
+      enUS: "Orphan Term",
+      jaJP: "",
+      category: "待治理",
+      status: "draft",
+      referenceCount: 0,
+      formatIssue: "缺少日文译文",
+    },
+  ];
+}
+
+export interface SeedConfigSummary {
+  taskCount: number;
+  userCount: number;
+  roleCount: number;
+  dictionaryCount: number;
+  tabs: readonly {
+    id: "tasks" | "users" | "roles" | "dictionaries" | "environment";
+    label: string;
+    count?: number;
+  }[];
+}
+
+export function createConfigSeed(): SeedConfigSummary {
+  return {
+    taskCount: 6,
+    userCount: 12,
+    roleCount: 5,
+    dictionaryCount: 3,
+    tabs: [
+      { id: "tasks", label: "任务管理", count: 6 },
+      { id: "users", label: "用户管理", count: 12 },
+      { id: "roles", label: "角色管理", count: 5 },
+      { id: "dictionaries", label: "辞典管理", count: 3 },
+      { id: "environment", label: "环境配置" },
+    ],
+  };
+}
