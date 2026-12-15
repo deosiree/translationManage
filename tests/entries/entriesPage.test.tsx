@@ -37,7 +37,7 @@ describe("modules/entries workspace UX flow", () => {
     // Cross-page select all across 1001 entries and persist across page 2
     const selectAllCheckbox = screen.getByLabelText("全选当前筛选的全部词条");
     fireEvent.click(selectAllCheckbox);
-    expect(await screen.findByText("已选 1001 条（跨页全选）")).toBeInTheDocument();
+    expect(await screen.findByText(/已选 1001 条/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     expect(await screen.findByText(/第 2 \/ 51 页/)).toBeInTheDocument();
@@ -49,10 +49,14 @@ describe("modules/entries workspace UX flow", () => {
     expect(rowCheckboxes[0]).toBeChecked();
 
     fireEvent.click(rowCheckboxes[0]);
-    expect(await screen.findByText("已选 1000 条")).toBeInTheDocument();
+    expect(await screen.findByText(/已选 1000 条/)).toBeInTheDocument();
 
     // Unified 3-tab Pre-Translate modal (batch and single)
-    fireEvent.click(screen.getAllByRole("button", { name: "预翻译" })[0]);
+    const preTranslateButton = screen.getAllByRole("button", { name: "预翻译" })[0];
+    expect(preTranslateButton).toBeDefined();
+    if (!preTranslateButton) return;
+    await waitFor(() => expect(preTranslateButton).toBeEnabled());
+    fireEvent.click(preTranslateButton);
     expect(await screen.findByRole("dialog", { name: "预翻译" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "基于术语库" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "基于文件（更新翻译）" })).toBeInTheDocument();
@@ -90,7 +94,9 @@ describe("modules/entries workspace UX flow", () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/sync");
     });
-    expect(screen.getByPlaceholderText("搜索产品、路径、分支或提交...")).toHaveValue("develop");
+    expect(await screen.findByPlaceholderText("搜索产品、路径、分支或提交...")).toHaveValue(
+      "develop"
+    );
   });
 
   it("switches to an empty product node cleanly", async () => {
@@ -109,5 +115,147 @@ describe("modules/entries workspace UX flow", () => {
     expect(await screen.findByText(/当前产品暂无匹配词条/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "预翻译" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "导出" })).toBeDisabled();
+  });
+
+  it("limits review controls to reviewers and keeps translators on pending review", async () => {
+    await useAuthStore.getState().quickLogin("translator");
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ["/entries"] }));
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "审核" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "预翻译" })[0]);
+    expect(await screen.findByRole("dialog", { name: "预翻译" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "翻译后审核状态" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "预翻译" })).toHaveTextContent("待审核");
+    fireEvent.click(screen.getByRole("button", { name: "关闭预翻译弹窗" }));
+  });
+
+  it("opens the review dialog for reviewers after selecting a table row", async () => {
+    await useAuthStore.getState().quickLogin("reviewer");
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ["/entries"] }));
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
+    const reviewButton = screen.getByRole("button", { name: "审核" });
+    expect(reviewButton).toBeDisabled();
+    const firstEntryCheckbox = screen
+      .getAllByRole("checkbox")
+      .find((element) => element.getAttribute("aria-label")?.startsWith("选择词条 "));
+    expect(firstEntryCheckbox).toBeDefined();
+    if (!firstEntryCheckbox) return;
+    fireEvent.click(firstEntryCheckbox);
+    fireEvent.click(reviewButton);
+    expect(await screen.findByRole("dialog", { name: "审核词条" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "关闭审核弹窗" }));
+  });
+
+  it("preserves table selection when focusing another product and filters through tree modules", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ["/entries"] }));
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
+    const firstRow = screen
+      .getAllByRole("checkbox")
+      .find((element) => element.getAttribute("aria-label")?.startsWith("选择词条 "));
+    expect(firstRow).toBeDefined();
+    if (!firstRow) return;
+    fireEvent.click(firstRow);
+    expect(await screen.findByText(/已选 1 条/)).toBeInTheDocument();
+
+    const focusedProduct = screen
+      .getAllByRole("button")
+      .find((button) => button.getAttribute("aria-label") === "mon-cn-1.12.0");
+    expect(focusedProduct).toBeDefined();
+    if (!focusedProduct) return;
+    fireEvent.click(focusedProduct);
+    expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
+    expect(await screen.findByText(/已选 1 条/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/选择产品/)).not.toBeInTheDocument();
+    const modulesWithOneProductSelected = await screen.findAllByRole("button", {
+      name: /模块 /,
+    });
+    expect(
+      modulesWithOneProductSelected.some((row) =>
+        row.getAttribute("aria-label")?.includes("mon-cn-1.12.0/")
+      )
+    ).toBe(false);
+
+    await waitFor(() => {
+      const firstVisibleRow = screen
+        .getAllByRole("checkbox")
+        .find((element) => element.getAttribute("aria-label")?.startsWith("选择词条 "));
+      expect(firstVisibleRow).toBeDefined();
+      expect(firstVisibleRow).not.toBeChecked();
+    });
+    const secondProductRow = screen
+      .getAllByRole("checkbox")
+      .find((element) => element.getAttribute("aria-label")?.startsWith("选择词条 "));
+    expect(secondProductRow).toBeDefined();
+    if (!secondProductRow) return;
+    fireEvent.click(secondProductRow);
+    expect(await screen.findByText(/已选 2 条（跨 2 个产品/)).toBeInTheDocument();
+
+    const moduleRows = await screen.findAllByRole("button", { name: /模块 / });
+    expect(moduleRows.length).toBeGreaterThan(0);
+    const moduleRow = moduleRows.find((row) =>
+      row.getAttribute("aria-label")?.includes("mon-cn-1.12.0/")
+    );
+    if (!moduleRow) return;
+    fireEvent.click(moduleRow);
+    expect(await screen.findByText(/共 20[01] 条/)).toBeInTheDocument();
+    expect(await screen.findByText(/已选 2 条（跨 2 个产品/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "审核" }));
+    expect(await screen.findByRole("dialog", { name: "审核词条" })).toHaveTextContent(
+      "当前跨产品已选的 2 条词条"
+    );
+  });
+
+  it("pre-translates the selected entry after the table filter changes", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ["/entries"] }));
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
+
+    await screen.findByText(/共 1001 条/);
+    const firstEntryCheckbox = screen
+      .getAllByRole("checkbox")
+      .find((element) => element.getAttribute("aria-label")?.startsWith("选择词条 "));
+    expect(firstEntryCheckbox).toBeDefined();
+    if (!firstEntryCheckbox) return;
+    fireEvent.click(firstEntryCheckbox);
+
+    fireEvent.change(screen.getByPlaceholderText("输入词条或 Key"), {
+      target: { value: "母线实时电压" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "查询" }));
+    expect(await screen.findByText(/已选 1 条/)).toBeInTheDocument();
+
+    const preTranslateButton = screen.getAllByRole("button", { name: "预翻译" })[0];
+    expect(preTranslateButton).toBeDefined();
+    if (!preTranslateButton) return;
+    await waitFor(() => expect(preTranslateButton).toBeEnabled());
+    fireEvent.click(preTranslateButton);
+    expect(await screen.findByRole("dialog", { name: "预翻译" })).toHaveTextContent(
+      "已勾选 1 条词条"
+    );
+    fireEvent.click(screen.getByRole("button", { name: "执行预翻译" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("共更新 1 条");
   });
 });

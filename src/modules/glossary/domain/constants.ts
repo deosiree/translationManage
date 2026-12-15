@@ -57,7 +57,8 @@ export function normalizeGlossaryScope(department: string | undefined): Glossary
  * translations stay grouped together cleanly.
  */
 export function sortAndGroupConflicts<T extends { term: string; comment: string }>(
-  items: readonly T[]
+  items: readonly T[],
+  getEntityKey: (item: T) => string = (item) => JSON.stringify([item.term, item.comment])
 ): Array<T & ConflictGroupMeta> {
   const sorted = [...items].sort((a, b) => {
     const termCmp = a.term.localeCompare(b.term, "zh-Hans-CN");
@@ -69,13 +70,13 @@ export function sortAndGroupConflicts<T extends { term: string; comment: string 
 
   const sizeMap = new Map<string, number>();
   for (const item of sorted) {
-    const key = `${item.term}::${item.comment}`;
+    const key = getEntityKey(item);
     sizeMap.set(key, (sizeMap.get(key) ?? 0) + 1);
   }
 
   const indexMap = new Map<string, number>();
   return sorted.map((item) => {
-    const groupKey = `${item.term}::${item.comment}`;
+    const groupKey = getEntityKey(item);
     const currentIndex = indexMap.get(groupKey) ?? 0;
     indexMap.set(groupKey, currentIndex + 1);
     return {

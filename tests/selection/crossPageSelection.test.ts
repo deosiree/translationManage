@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createEmptySelection,
+  deselectSelectedIds,
   getHeaderCheckState,
   getSelectedCount,
   isRowSelected,
@@ -30,5 +31,21 @@ describe("shared/selection/crossPageSelection", () => {
     selection = toggleRowSelection(selection, "c", 3);
     expect(getHeaderCheckState(selection, 3)).toBe("unchecked");
     expect(getSelectedCount(selection, 3)).toBe(0);
+  });
+
+  it("deselects a row or the selected-only header scope without using its filtered total", () => {
+    const items = [{ id: "a" }, { id: "b" }, { id: "c" }];
+    let selection = toggleSelectAll(createEmptySelection(), items.length);
+    selection = toggleRowSelection(selection, "a", items.length);
+    const selectedOnlyIds = resolveSelectedIds(selection, items);
+    expect(selectedOnlyIds).toEqual(["b", "c"]);
+
+    const afterRow = deselectSelectedIds(selection, ["b"]);
+    expect(afterRow.mode).toBe("exclude");
+    expect(resolveSelectedIds(afterRow, items)).toEqual(["c"]);
+
+    const afterHeader = deselectSelectedIds(selection, selectedOnlyIds);
+    expect(afterHeader.mode).toBe("exclude");
+    expect(resolveSelectedIds(afterHeader, items)).toEqual([]);
   });
 });

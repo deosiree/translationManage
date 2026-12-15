@@ -1,8 +1,6 @@
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import type { EntriesJumpSearch } from "@/shared/contracts/dashboardJump";
-import { resolveEntriesJumpSearch } from "@/shared/contracts/dashboardJump";
+import { useEffect, useState } from "react";
 import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 import { EntryFilterBar } from "../components/EntryFilterBar";
 import { EntryProductTree } from "../components/EntryProductTree";
@@ -10,51 +8,15 @@ import { EntryTable } from "../components/EntryTable";
 import { EntryToolbar } from "../components/EntryToolbar";
 import { ExportEntriesModal } from "../components/ExportEntriesModal";
 import { PreTranslateModal } from "../components/PreTranslateModal";
+import { ReviewEntriesModal } from "../components/ReviewEntriesModal";
 import { useEntriesWorkspace } from "../hooks/useEntriesWorkspace";
 
 export function EntriesPage() {
   const navigate = useNavigate();
-  const search = useSearch({ strict: false }) as EntriesJumpSearch;
+  const search = useSearch({ strict: false }) as { product?: string };
   const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
-  const selectedIdsSignature = search.selectedIds?.join(",");
-  const resolvedJump = useMemo(
-    () =>
-      resolveEntriesJumpSearch({
-        product: search.product,
-        onlySelected: search.onlySelected,
-        from: search.from,
-        filterSummary: search.filterSummary,
-        selectionRef: search.selectionRef,
-        selectedIds: selectedIdsSignature ? selectedIdsSignature.split(",") : undefined,
-      }),
-    [
-      search.product,
-      search.onlySelected,
-      search.from,
-      search.filterSummary,
-      search.selectionRef,
-      selectedIdsSignature,
-    ]
-  );
-  const ws = useEntriesWorkspace(resolvedJump);
+  const ws = useEntriesWorkspace(search.product);
   const [commitNote, setCommitNote] = useState("");
-
-  function handleExitJumpSelection() {
-    ws.exitJumpSelection();
-    void navigate({ to: "/entries", search: { product: ws.selectedProductId }, replace: true });
-  }
-
-  function handleSelectProduct(productId: string) {
-    ws.selectProduct(productId);
-    if (
-      ws.isJumpSelectionActive ||
-      search.onlySelected ||
-      search.selectionRef ||
-      search.selectedIds?.length
-    ) {
-      void navigate({ to: "/entries", search: { product: productId }, replace: true });
-    }
-  }
 
   useEffect(() => {
     setSubLabel(ws.selectedProduct?.name ?? null);
@@ -74,19 +36,26 @@ export function EntriesPage() {
   }
 
   return (
-    <section className="flex items-start gap-4">
+    <section className="flex h-full min-h-0 items-stretch gap-4 overflow-hidden">
       <EntryProductTree
         tree={ws.tree}
         selectedProductId={ws.selectedProductId}
-        onSelectProduct={handleSelectProduct}
+        selectedModuleName={ws.selectedModuleName}
+        selectedProductIds={ws.selectedProductIds}
+        onSelectProduct={ws.selectProduct}
+        onSelectModule={ws.selectModule}
         loading={ws.loadingTree}
       />
 
-      <div className="flex-1 min-w-0 space-y-3">
+      <div className="flex flex-1 min-w-0 min-h-0 flex-col gap-3 overflow-hidden">
         {ws.banner && (
           <div
-            role="status"
-            className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-800 flex flex-wrap items-center justify-between gap-2"
+            role={ws.banner.tone === "error" ? "alert" : "status"}
+            className={`rounded-xl border px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+              ws.banner.tone === "error"
+                ? "border-red-200 bg-red-50 text-red-800"
+                : "border-emerald-200 bg-emerald-50 text-emerald-800"
+            }`}
           >
             <span>{ws.banner.text}</span>
             <div className="flex items-center gap-3">
@@ -98,6 +67,25 @@ export function EntriesPage() {
                 >
                   前往同步管理做 Git Diff →
                 </Link>
+              )}
+              {(ws.banner.conflictIds?.length ?? 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void navigate({
+                      to: "/glossary",
+                      search: {
+                        view: "entry-qa",
+                        selectedIds: ws.banner?.conflictIds ?? [],
+                        productIds: ws.banner?.conflictProductIds ?? [],
+                        onlySelected: true,
+                      },
+                    })
+                  }
+                  className="font-semibold text-violet-700 hover:underline cursor-pointer"
+                >
+                  去术语库消警 →
+                </button>
               )}
               <button
                 type="button"
@@ -111,64 +99,38 @@ export function EntriesPage() {
           </div>
         )}
 
-        {ws.isJumpSelectionActive && ws.jumpIncludeIds && (
-          <div
-            role="status"
-            className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs text-indigo-900 flex flex-wrap items-center justify-between gap-3"
-          >
-            <div>
-              <div className="font-semibold">
-                已从首页仪表盘带入 {ws.jumpIncludeIds.length}{" "}
-                条问题词条（当前仅展示带入项，已默认勾选）
-              </div>
-              {ws.jumpMeta?.filterSummary && (
-                <div className="mt-1 text-indigo-700">来源摘要：{ws.jumpMeta.filterSummary}</div>
-              )}
-            </div>
-            <div className="flex items-center gap-3">
-              <Link
-                to="/dashboard"
-                search={{ product: ws.selectedProductId }}
-                className="font-medium text-indigo-700 hover:underline"
-              >
-                返回首页仪表盘
-              </Link>
-              <button
-                type="button"
-                onClick={handleExitJumpSelection}
-                className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 font-medium text-indigo-800 hover:bg-indigo-100"
-              >
-                退出仅看选中，恢复全部词条
-              </button>
-            </div>
-          </div>
-        )}
+        <div className="shrink-0">
+          <EntryFilterBar
+            draftFilter={ws.draftFilter}
+            visibleFilters={ws.visibleFilters}
+            onDraftChange={ws.setDraftFilter}
+            onVisibleFiltersChange={ws.setVisibleFilters}
+            onSearch={() => ws.applySearch()}
+            onReset={ws.resetSearch}
+          />
+        </div>
 
-        <EntryFilterBar
-          draftFilter={ws.draftFilter}
-          visibleFilters={ws.visibleFilters}
-          onDraftChange={ws.setDraftFilter}
-          onVisibleFiltersChange={ws.setVisibleFilters}
-          onSearch={() => ws.applySearch()}
-          onReset={ws.resetSearch}
-        />
-
-        <EntryToolbar
-          total={ws.total}
-          selectedCount={ws.selectedCount}
-          isAllSelected={ws.headerCheckState === "checked"}
-          dirtyCount={ws.dirtyCount}
-          visibleColumns={ws.visibleColumns}
-          onVisibleColumnsChange={ws.setVisibleColumns}
-          onClearSelection={ws.clearSelection}
-          onOpenCommit={() => {
-            setCommitNote("");
-            ws.setCommitModalOpen(true);
-          }}
-          onOpenPreTranslate={() => ws.setPreTranslateTarget({ mode: "batch" })}
-          onOpenExport={() => ws.setExportModalOpen(true)}
-          onGoSync={navigateToSync}
-        />
+        <div className="shrink-0">
+          <EntryToolbar
+            total={ws.total}
+            selectedCount={ws.selectedCount}
+            selectedProductCount={ws.selectedProductCount}
+            isAllSelected={ws.headerCheckState === "checked"}
+            dirtyCount={ws.dirtyCount}
+            visibleColumns={ws.visibleColumns}
+            onVisibleColumnsChange={ws.setVisibleColumns}
+            onClearSelection={ws.clearSelection}
+            onOpenCommit={() => {
+              setCommitNote("");
+              ws.setCommitModalOpen(true);
+            }}
+            onOpenPreTranslate={() => ws.setPreTranslateTarget({ mode: "batch" })}
+            canReview={ws.canReview}
+            onOpenReview={() => ws.setReviewModalOpen(true)}
+            onOpenExport={() => ws.setExportModalOpen(true)}
+            onGoSync={navigateToSync}
+          />
+        </div>
 
         <EntryTable
           items={ws.items}
@@ -185,7 +147,10 @@ export function EntriesPage() {
           onToggleRow={ws.handleToggleRow}
           onStartEdit={(row) => ws.setEditingEntryId(row.id)}
           onCancelEdit={() => ws.setEditingEntryId(null)}
-          onSaveEdit={ws.saveInlineEdit}
+          onSaveEdit={(entryId, patch) => {
+            const entry = ws.items.find((item) => item.id === entryId);
+            return entry ? ws.saveInlineEdit(entry, patch) : Promise.resolve();
+          }}
           onSinglePreTranslate={(row) => ws.setPreTranslateTarget({ mode: "single", entry: row })}
           onPageChange={ws.changePage}
           onPageSizeChange={ws.changePageSize}
@@ -197,8 +162,18 @@ export function EntriesPage() {
           open
           scope={ws.actionScope}
           submitting={ws.submittingPreTranslate}
+          canReview={ws.canReview}
           onClose={() => ws.setPreTranslateTarget(null)}
           onSubmit={ws.submitPreTranslate}
+        />
+      )}
+
+      {ws.reviewModalOpen && (
+        <ReviewEntriesModal
+          count={ws.selectedCount}
+          submitting={ws.submittingReview}
+          onClose={() => ws.setReviewModalOpen(false)}
+          onSubmit={ws.submitReview}
         />
       )}
 

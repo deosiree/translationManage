@@ -25,7 +25,7 @@ const PRESET_PROFILES: Record<
     department: "通用平台部",
     roleNames: ["系统管理员"],
     isAdmin: true,
-    permissions: ["glossary:switchScope", "glossary:delete"],
+    permissions: ["entries:review", "glossary:switchScope", "glossary:delete"],
   },
   reviewer: {
     username: "reviewer",
@@ -33,7 +33,7 @@ const PRESET_PROFILES: Record<
     department: "测试部",
     roleNames: ["术语审核员"],
     isAdmin: false,
-    permissions: ["glossary:switchScope"],
+    permissions: ["entries:review", "glossary:switchScope"],
   },
   translator: {
     username: "translator",

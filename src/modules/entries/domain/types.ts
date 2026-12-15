@@ -1,4 +1,4 @@
-export type ProductTreeNodeKind = "company" | "department" | "classify" | "product";
+export type ProductTreeNodeKind = "company" | "department" | "classify" | "product" | "module";
 
 export interface ProductTreeNode {
   id: string;
@@ -6,10 +6,13 @@ export interface ProductTreeNode {
   kind: ProductTreeNodeKind;
   path: string;
   entryCount: number;
+  moduleName?: string;
   children?: readonly ProductTreeNode[];
 }
 
-export type EntryLanguageCode = "english" | "russian" | "spanish" | "french" | "chinese";
+import type { EntryReviewLanguage } from "@/shared/contracts/entryReview";
+
+export type EntryLanguageCode = EntryReviewLanguage;
 
 export type EntryStatus = "active" | "disabled";
 
@@ -53,6 +56,7 @@ export interface EntryQueryFilter {
   maxByteLimit?: number | null;
   comment?: string;
   diFileName?: string;
+  moduleNames?: readonly string[];
   updater?: string;
   exactMatch?: boolean;
 }

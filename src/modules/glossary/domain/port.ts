@@ -1,3 +1,7 @@
+import type {
+  EntryReviewApprovalResult,
+  EntryReviewCandidate,
+} from "@/shared/contracts/entryReview";
 import type { CrossPageSelection } from "@/shared/selection/crossPageSelection";
 import type {
   AcceptClusterCandidatePayload,
@@ -11,12 +15,11 @@ import type {
   EntryTermRecord,
   GlossaryOverviewStats,
   GlossaryProductOption,
-  GlossaryScope,
   PagedResult,
-  PendingEntryFilter,
-  PendingEntryQueryParams,
-  PendingReviewEntryItem,
   QaActionResult,
+  QaScopeNode,
+  SimilarTermQueryParams,
+  SimilarTermResult,
   TermRelationRecord,
   TokenConflictFilter,
   TokenConflictPageResult,
@@ -35,6 +38,16 @@ export interface GlossaryScopeContext {
 export interface GlossaryPort {
   getOverviewStats(scopeCtx: GlossaryScopeContext): Promise<GlossaryOverviewStats>;
   listProductOptions(): Promise<GlossaryProductOption[]>;
+  getQaScopeTree(): Promise<QaScopeNode[]>;
+  querySimilarEntryTerms(
+    params: SimilarTermQueryParams,
+    scope: GlossaryScopeContext
+  ): Promise<SimilarTermResult<EntryTermRecord>[]>;
+  querySimilarTokenTerms(
+    params: SimilarTermQueryParams,
+    scope: GlossaryScopeContext
+  ): Promise<SimilarTermResult<TokenTermRecord>[]>;
+  approveEntryTranslations(candidates: EntryReviewCandidate[]): Promise<EntryReviewApprovalResult>;
 
   // ① 词条 · 术语沉淀
   queryEntryTerms(params: EntryTermQueryParams): Promise<PagedResult<EntryTermRecord>>;
@@ -45,20 +58,6 @@ export interface GlossaryPort {
     scopeCtx: GlossaryScopeContext
   ): Promise<{ deletedCount: number }>;
   listTermRelations(termId: string, kind: "entry" | "token"): Promise<TermRelationRecord[]>;
-  queryPendingReviewEntries(
-    params: PendingEntryQueryParams
-  ): Promise<PagedResult<PendingReviewEntryItem>>;
-  approvePendingEntries(
-    selection: CrossPageSelection,
-    filter: PendingEntryFilter,
-    reviewerName: string,
-    visibleScope: GlossaryScope
-  ): Promise<{ approvedCount: number }>;
-  rejectPendingEntries(
-    selection: CrossPageSelection,
-    filter: PendingEntryFilter
-  ): Promise<{ rejectedCount: number }>;
-
   // ② 词条 · 术语质检
   queryEntryConflicts(params: EntryConflictQueryParams): Promise<EntryConflictPageResult>;
   alignEntryConflictsToStandard(

@@ -7,7 +7,6 @@ import {
   LayoutDashboard,
   LogOut,
   Settings,
-  UserCheck,
 } from "lucide-react";
 import { useAuthStore } from "@/modules/auth";
 import { useBreadcrumbStore } from "./breadcrumbStore";
@@ -42,13 +41,33 @@ export function WorkspaceLayout() {
   }
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
-      <aside className="w-60 shrink-0 bg-slate-900 text-slate-200 flex flex-col justify-between p-4">
-        <div className="space-y-6">
-          <div className="border-b border-slate-800 pb-4">
-            <div className="text-sm font-bold text-white tracking-wide">词条翻译工具</div>
-            <div className="text-[11px] text-slate-400 mt-0.5">Translation Manage</div>
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-slate-50 text-slate-900">
+      <header className="h-12 shrink-0 bg-blue-500 px-4 text-white shadow-sm flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-7 w-7 items-center justify-center rounded bg-white/20">
+            <FileText className="h-4 w-4" />
           </div>
+          <span className="text-sm font-semibold tracking-wide">词条翻译工具</span>
+        </div>
+        <div className="flex items-center gap-4 text-xs">
+          <div className="hidden text-right sm:block">
+            <div className="font-medium">{user?.department || "默认部门"}</div>
+            <div className="text-blue-100">{user?.displayName || user?.username || "已登录"}</div>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            aria-label="退出登录"
+            className="inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-blue-50 hover:bg-white/15 cursor-pointer"
+          >
+            <LogOut className="h-4 w-4" />
+            <span className="hidden sm:inline">退出</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="flex flex-1 min-h-0 min-w-0 overflow-hidden">
+        <aside className="h-full w-[120px] shrink-0 overflow-y-auto border-r border-slate-200 bg-slate-100 px-2 py-3 text-slate-700">
           <nav className="flex flex-col gap-1.5 text-xs" aria-label="主功能导航">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
@@ -56,61 +75,42 @@ export function WorkspaceLayout() {
                 <Link
                   key={item.to}
                   to={item.to}
-                  className="flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-slate-300 hover:bg-slate-800 hover:text-white [&.active]:bg-blue-600 [&.active]:text-white transition-colors"
+                  className="flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-lg px-1.5 py-2 text-center text-[11px] text-slate-600 hover:bg-white hover:text-slate-900 [&.active]:bg-blue-500 [&.active]:text-white transition-colors"
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span>{item.label}</span>
+                  <Icon className="h-5 w-5 shrink-0" />
+                  <span className="leading-tight">{item.label}</span>
                 </Link>
               );
             })}
           </nav>
-        </div>
+        </aside>
 
-        <div className="border-t border-slate-800 pt-3 space-y-2.5 text-xs">
-          <div className="flex items-start gap-2 rounded-lg bg-slate-800/70 p-2.5">
-            <UserCheck className="h-4 w-4 text-blue-400 shrink-0 mt-0.5" />
-            <div className="min-w-0">
-              <div className="font-medium text-white truncate">
-                {user?.displayName || user?.username || "已登录"}
-              </div>
-              <div className="text-[11px] text-slate-400 truncate">
-                {user?.department || "默认部门"} · {user?.roleNames.join(" / ") || "访客"}
-              </div>
-            </div>
+        <div className="h-full min-h-0 min-w-0 flex-1 flex flex-col">
+          <div className="h-10 shrink-0 border-b border-slate-200 bg-white px-6 flex items-center">
+            <nav
+              aria-label="面包屑导航"
+              className="flex items-center gap-1.5 text-xs text-slate-500"
+            >
+              <Link to="/dashboard" className="hover:text-slate-900 transition-colors">
+                工作台
+              </Link>
+              <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+              <span className={subLabel ? "text-slate-600" : "font-medium text-slate-900"}>
+                {currentLabel}
+              </span>
+              {subLabel && (
+                <>
+                  <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                  <span className="font-medium text-slate-900">{subLabel}</span>
+                </>
+              )}
+            </nav>
           </div>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1.5 text-[11px] text-slate-200 hover:bg-slate-800 cursor-pointer"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>退出登录</span>
-          </button>
+
+          <main className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden p-6">
+            <Outlet />
+          </main>
         </div>
-      </aside>
-
-      <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-12 border-b border-slate-200 bg-white px-6 flex items-center">
-          <nav aria-label="面包屑导航" className="flex items-center gap-1.5 text-xs text-slate-500">
-            <Link to="/dashboard" className="hover:text-slate-900 transition-colors">
-              工作台
-            </Link>
-            <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-            <span className={subLabel ? "text-slate-600" : "font-medium text-slate-900"}>
-              {currentLabel}
-            </span>
-            {subLabel && (
-              <>
-                <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                <span className="font-medium text-slate-900">{subLabel}</span>
-              </>
-            )}
-          </nav>
-        </header>
-
-        <main className="flex-1 min-w-0 p-6">
-          <Outlet />
-        </main>
       </div>
     </div>
   );
