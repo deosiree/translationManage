@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { AlertTriangle, ArrowLeft, ChevronDown, ChevronRight, Redo2, Undo2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuthStore } from "@/modules/auth";
 import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 import { getSyncPort } from "../adapters";
@@ -27,6 +27,46 @@ import type {
 } from "../domain/types";
 
 const ALL_LANGS: readonly EntryLangCode[] = ["en-US", "ru-RU", "es-ES", "fr-FR", "zh-CN"];
+const LANGUAGE_LABELS: Record<EntryLangCode, string> = {
+  "en-US": "英文",
+  "ru-RU": "俄文",
+  "es-ES": "西文",
+  "fr-FR": "法文",
+  "zh-CN": "中文",
+};
+
+type ConflictFileTarget = {
+  path: string;
+  moduleName: string;
+  physicalPaths?: readonly string[];
+};
+
+function isGroupedLanguageModule(file: ConflictFileTarget): boolean {
+  return (file.physicalPaths?.length ?? 0) > 1;
+}
+
+function getConflictTargetTitle(file: ConflictFileTarget): string {
+  const physicalPaths = file.physicalPaths ?? [];
+  return physicalPaths.length > 1
+    ? `逻辑模块 ${file.moduleName.replace(/\.ts$/, "")}\n包含物理文件：\n${physicalPaths.join("\n")}`
+    : file.path;
+}
+
+function ConflictFileTargetLabel({ file }: { file: ConflictFileTarget }) {
+  const isGrouped = isGroupedLanguageModule(file);
+  return (
+    <span className="flex min-w-0 flex-1 items-center gap-1.5">
+      <span className="min-w-0 truncate font-mono text-[11px]" title={getConflictTargetTitle(file)}>
+        {isGrouped ? file.moduleName.replace(/\.ts$/, "") : file.path}
+      </span>
+      {isGrouped && (
+        <span className="shrink-0 rounded bg-indigo-50 px-1 py-0.5 text-[9px] text-indigo-700">
+          {file.physicalPaths?.length} 个语种
+        </span>
+      )}
+    </span>
+  );
+}
 
 const REPAIR_STRATEGY_COPY: Record<ConflictRepairStrategy, { title: string; description: string }> =
   {
@@ -62,6 +102,7 @@ export function SyncConflictPage() {
   const [useRegex, setUseRegex] = useState(false);
   const [diffKind, setDiffKind] = useState<"all" | EntryDiffKind>("all");
   const [selectedLangs, setSelectedLangs] = useState<EntryLangCode[]>([]);
+  const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
   const [translateStatus, setTranslateStatus] = useState<
     "all" | ConflictEntryDiffRow["translateStatus"]
   >("all");
@@ -74,6 +115,7 @@ export function SyncConflictPage() {
   const [codeSplitPct, setCodeSplitPct] = useState(50);
   const [terminalHeightPx, setTerminalHeightPx] = useState(236);
   const [terminalCollapsed, setTerminalCollapsed] = useState(false);
+  const languageFilterRef = useRef<HTMLDivElement>(null);
 
   const workspaceQuery = useQuery({
     queryKey: ["sync", "workspace"],
@@ -107,6 +149,40 @@ export function SyncConflictPage() {
       setSubLabel(null);
     };
   }, [binding, setSubLabel]);
+
+  useEffect(() => {
+    if (!languageMenuOpen) return;
+
+    function closeOnOutsidePointer(event: PointerEvent) {
+      if (!languageFilterRef.current?.contains(event.target as Node)) {
+        setLanguageMenuOpen(false);
+      }
+    }
+
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setLanguageMenuOpen(false);
+        languageFilterRef.current
+          ?.querySelector<HTMLButtonElement>("[aria-expanded='true']")
+          ?.focus();
+      }
+    }
+
+    function closeOnOutsideFocus(event: FocusEvent) {
+      if (!languageFilterRef.current?.contains(event.target as Node)) {
+        setLanguageMenuOpen(false);
+      }
+    }
+
+    document.addEventListener("pointerdown", closeOnOutsidePointer);
+    document.addEventListener("keydown", closeOnEscape);
+    document.addEventListener("focusin", closeOnOutsideFocus);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePointer);
+      document.removeEventListener("keydown", closeOnEscape);
+      document.removeEventListener("focusin", closeOnOutsideFocus);
+    };
+  }, [languageMenuOpen]);
 
   const activeFile = useMemo(
     () => session?.files.find((f) => f.id === session.activeFileId) ?? session?.files[0] ?? null,
@@ -284,11 +360,24 @@ export function SyncConflictPage() {
       </header>
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        <div className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden p-4">
+        <div className="flex-1 min-w-0 flex flex-col min-h-0 gap-2 overflow-hidden p-4">
           <div className="flex-1 min-h-0 overflow-y-auto space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
               <div>
-                当前文件：<strong className="font-mono text-slate-900">{activeFile.path}</strong>
+                当前{isGroupedLanguageModule(activeFile) ? "模块" : "文件"}：
+                <strong className="font-mono text-slate-900">
+                  {isGroupedLanguageModule(activeFile)
+                    ? activeFile.moduleName.replace(/\.ts$/, "")
+                    : activeFile.path}
+                </strong>
+                {isGroupedLanguageModule(activeFile) && (
+                  <span
+                    className="ml-2 rounded bg-indigo-50 px-2 py-0.5 text-[11px] text-indigo-700"
+                    title={getConflictTargetTitle(activeFile)}
+                  >
+                    合并 {activeFile.physicalPaths?.length} 个语种文件
+                  </span>
+                )}
                 {activeFile.noConflictAutoMerged && (
                   <span className="ml-2 rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
                     无冲突已自动采用
@@ -444,21 +533,67 @@ export function SyncConflictPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-slate-500">语种（多选并集）：</span>
-                      {ALL_LANGS.map((lang) => (
-                        <label
-                          key={lang}
-                          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] cursor-pointer"
+                    <div ref={languageFilterRef} className="relative flex items-center gap-2">
+                      <span className="text-slate-500">语种</span>
+                      <button
+                        type="button"
+                        aria-label="选择语种"
+                        aria-expanded={languageMenuOpen}
+                        aria-controls="conflict-language-options"
+                        onClick={() => setLanguageMenuOpen((open) => !open)}
+                        className="inline-flex min-w-28 items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <span>
+                          {selectedLangs.length === 0 || selectedLangs.length === ALL_LANGS.length
+                            ? "全部语种"
+                            : `已选 ${selectedLangs.length} 种`}
+                        </span>
+                        <ChevronDown className="h-3 w-3" />
+                      </button>
+                      {languageMenuOpen && (
+                        <div
+                          id="conflict-language-options"
+                          className="absolute left-10 top-full z-30 mt-1 min-w-40 rounded-lg border border-slate-200 bg-white p-2 shadow-lg"
                         >
-                          <input
-                            type="checkbox"
-                            checked={selectedLangs.includes(lang)}
-                            onChange={() => toggleLang(lang)}
-                          />
-                          <span>{lang}</span>
-                        </label>
-                      ))}
+                          <div className="mb-1.5 flex items-center justify-between border-b border-slate-100 pb-1.5">
+                            <span className="text-[10px] text-slate-500">
+                              多选语种，结果按并集筛选
+                            </span>
+                            <div className="flex gap-2 text-[10px]">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedLangs([...ALL_LANGS])}
+                                className="text-blue-700 hover:underline cursor-pointer"
+                              >
+                                全选
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedLangs([])}
+                                className="text-slate-500 hover:underline cursor-pointer"
+                              >
+                                清空
+                              </button>
+                            </div>
+                          </div>
+                          <fieldset className="m-0 space-y-1 border-0 p-0">
+                            <legend className="sr-only">可筛选语种</legend>
+                            {ALL_LANGS.map((lang) => (
+                              <label
+                                key={lang}
+                                className="flex items-center gap-2 rounded px-1 py-1 text-[11px] hover:bg-slate-50 cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={selectedLangs.includes(lang)}
+                                  onChange={() => toggleLang(lang)}
+                                />
+                                <span>{LANGUAGE_LABELS[lang]}</span>
+                              </label>
+                            ))}
+                          </fieldset>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5">
@@ -534,10 +669,10 @@ export function SyncConflictPage() {
                             }
                           />
                         </th>
-                        <th className="p-2">词条原文</th>
+                        <th className="p-2">词条</th>
                         <th className="p-2">语种</th>
-                        <th className="p-2">远端译文</th>
-                        <th className="p-2">本地译文</th>
+                        <th className="p-2">Git翻译</th>
+                        <th className="p-2">DB翻译</th>
                         <th className="p-2">合并结果</th>
                         <th className="p-2">操作</th>
                       </tr>
@@ -560,11 +695,17 @@ export function SyncConflictPage() {
                             />
                           </td>
                           <td className="p-2 font-medium text-slate-800">{row.sourceText}</td>
-                          <td className="p-2 font-mono">{row.language}</td>
+                          <td className="p-2">{LANGUAGE_LABELS[row.language]}</td>
                           <td className="p-2 text-sky-800">{row.remoteTranslation}</td>
                           <td className="p-2 text-amber-800">{row.localTranslation}</td>
                           <td className="p-2 font-medium text-emerald-800">
-                            {row.decision === "unresolved" ? "待决定" : row.resultTranslation}
+                            {row.decision === "unresolved" ? (
+                              <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800">
+                                待决定
+                              </span>
+                            ) : (
+                              row.resultTranslation
+                            )}
                           </td>
                           <td className="p-2 whitespace-nowrap space-x-1">
                             <button
@@ -822,7 +963,7 @@ export function SyncConflictPage() {
                           : "border-rose-200 bg-white text-rose-800 hover:bg-rose-50"
                       }`}
                     >
-                      <span className="font-mono text-[11px] truncate">{file.path}</span>
+                      <ConflictFileTargetLabel file={file} />
                       <span className="shrink-0 rounded bg-rose-100 px-1.5 py-0.5 text-[10px]">
                         阻断
                       </span>
@@ -849,7 +990,7 @@ export function SyncConflictPage() {
                         : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
                     }`}
                   >
-                    <span className="font-mono text-[11px] truncate">{file.path}</span>
+                    <ConflictFileTargetLabel file={file} />
                     <span
                       className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
                         file.completed
@@ -884,7 +1025,7 @@ export function SyncConflictPage() {
                           : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
                       }`}
                     >
-                      <span className="font-mono text-[11px] truncate">{file.path}</span>
+                      <ConflictFileTargetLabel file={file} />
                       <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-700">
                         自动采用
                       </span>

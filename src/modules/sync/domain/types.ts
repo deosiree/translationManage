@@ -183,6 +183,8 @@ export interface ConflictFileItem {
   id: string;
   path: string;
   moduleName: string;
+  /** Physical locale files grouped into this logical merge module. */
+  physicalPaths?: readonly string[];
   noConflictAutoMerged?: boolean;
   completed: boolean;
   mappingErrors: readonly MappingErrorItem[];

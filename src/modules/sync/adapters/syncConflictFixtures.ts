@@ -9,18 +9,21 @@ import type {
 const legacyTranslationSamples = [
   {
     sourceText: "曲线标题",
+    zh: ["曲线标题", "曲线名称", "曲线显示标题"],
     en: ["Curve title", "Title of curve", "Curve display title"],
     es: ["Título de curva", "Nombre del título de curva", "Título visible de la curva"],
     ru: ["Заголовок кривой", "Название кривой", "Отображаемый заголовок кривой"],
   },
   {
     sourceText: "光字牌",
+    zh: ["光字牌", "指示灯", "信号灯"],
     en: ["Pilot lamp", "Signal lamp", "Indicator lamp"],
     es: ["Piloto luminoso", "Lámpara de señal", "Indicador luminoso"],
     ru: ["Сигнальная лампа", "Световой индикатор", "Индикаторная лампа"],
   },
   {
     sourceText: "批量同步结果最大缓存",
+    zh: ["批量同步结果最大缓存", "批量同步结果缓存上限", "批量同步结果最大缓存容量"],
     en: [
       "Maximum cache of batch sync results",
       "Maximum cache for batch sync results",
@@ -39,6 +42,7 @@ const legacyTranslationSamples = [
   },
   {
     sourceText: "数据库连接状态",
+    zh: ["数据库连接状态", "数据库连接情况", "当前数据库连接状态"],
     en: [
       "Database connection status",
       "Status of database connection",
@@ -57,6 +61,7 @@ const legacyTranslationSamples = [
   },
   {
     sourceText: "最大重试次数",
+    zh: ["最大重试次数", "重试次数上限", "允许的最大重试次数"],
     en: ["Maximum retry count", "Maximum number of retries", "Maximum retry attempts"],
     es: ["Reintentos máximos", "Número máximo de reintentos", "Cantidad máxima de intentos"],
     ru: [
@@ -67,18 +72,21 @@ const legacyTranslationSamples = [
   },
   {
     sourceText: "采样时间间隔",
+    zh: ["采样时间间隔", "采样间隔", "两次采样之间的时间"],
     en: ["Sampling interval", "Sample time interval", "Interval between samples"],
     es: ["Intervalo de muestreo", "Intervalo de tiempo de muestreo", "Tiempo entre muestras"],
     ru: ["Интервал выборки", "Интервал между измерениями", "Период между выборками"],
   },
   {
     sourceText: "对象名称",
+    zh: ["对象名称", "对象名", "显示名称"],
     en: ["Object name", "Name of object", "Display name of object"],
     es: ["Nombre del objeto", "Nombre de objeto", "Nombre visible del objeto"],
     ru: ["Имя объекта", "Название объекта", "Отображаемое имя объекта"],
   },
   {
     sourceText: "查询结果为空",
+    zh: ["查询结果为空", "没有查询结果", "未找到匹配的查询结果"],
     en: ["No query results", "Query returned no results", "The query returned no matching results"],
     es: [
       "Sin resultados de consulta",
@@ -93,13 +101,14 @@ const legacyTranslationSamples = [
   },
   {
     sourceText: "报警阈值",
+    zh: ["报警阈值", "告警限值", "报警触发阈值"],
     en: ["Alarm threshold", "Threshold for alarm", "Alarm trigger threshold"],
     es: ["Umbral de alarma", "Límite de alarma", "Umbral de activación de alarma"],
     ru: ["Порог аварийного сигнала", "Порог тревоги", "Порог срабатывания аварии"],
   },
 ] as const;
 
-const legacyConflictFiles = [
+const legacyDictionaryFiles = [
   "dic/db/calcmdl.dic",
   "dic/db/fileinfo.dic",
   "dic/db/hismdl.dic",
@@ -114,27 +123,120 @@ const legacyConflictFiles = [
   "dic/db/meta/resmdl.dic",
   "dic/db/meta/secinfo.dic",
   "dic/db/meta/sysmdl.dic",
-  "en_US/ts/curve_base_widget_en_US.ts",
-  "es_ES/ts/assistant_es_ES.ts",
-  "ru_RU/ts/app_login_ru_RU.ts",
-  "i18n.json",
 ] as const;
 
-type LegacyLanguage = "en-US" | "es-ES" | "ru-RU";
+type LegacyLanguage = "en-US" | "es-ES" | "ru-RU" | "zh-CN";
+type LegacySampleLanguage = "en" | "es" | "ru" | "zh";
 
-function createLegacyConflictRows(fileIndex: number, fileId: string) {
-  return createLegacyConflictRowsForLanguages(fileIndex, fileId, ["en-US", "es-ES", "ru-RU"]);
+interface LegacyConflictModule {
+  path: string;
+  moduleName: string;
+  languages: readonly LegacyLanguage[];
+  physicalPaths: readonly string[];
 }
+
+const dictionaryLanguages: readonly LegacyLanguage[] = ["en-US", "es-ES", "ru-RU"];
+const localeDirectory: Record<LegacyLanguage, string> = {
+  "en-US": "en_US",
+  "es-ES": "es_ES",
+  "ru-RU": "ru_RU",
+  "zh-CN": "zh_CN",
+};
+const tsLanguages: readonly LegacyLanguage[] = ["en-US", "es-ES", "ru-RU", "zh-CN"];
+const legacyTsModules = [
+  "apitesttool",
+  "app_login",
+  "app_runing_status",
+  "assistant",
+  "base_common_plug",
+  "base_config_common_check_plug",
+  "calc_editor_base",
+  "calc_editor_calcmdl",
+  "calc_template_editor",
+  "calc_template_generator",
+  "cfgtool_widget",
+  "cmd_graph_import",
+  "curve_base_api",
+  "curve_base_widget",
+  "curve_his_widget",
+  "database_connect",
+  "device_status_panel",
+  "gateway_connection",
+  "monitor_overview",
+  "network_status",
+  "system_common",
+  "common_toolbar",
+  "locale_fallbacks",
+] as const;
+
+function physicalTsPaths(moduleName: string, languages: readonly LegacyLanguage[]) {
+  return languages.map((language) => {
+    const locale = localeDirectory[language];
+    return `${locale}/ts/${moduleName}_${locale}.ts`;
+  });
+}
+
+const legacyConflictModules: LegacyConflictModule[] = [
+  ...legacyDictionaryFiles.map(
+    (path): LegacyConflictModule => ({
+      path,
+      moduleName: path.split("/").at(-1) ?? path,
+      languages: dictionaryLanguages,
+      physicalPaths: [path],
+    })
+  ),
+  ...legacyTsModules.map(
+    (name): LegacyConflictModule => ({
+      path: `ts/${name}.ts`,
+      moduleName: `${name}.ts`,
+      languages: tsLanguages,
+      physicalPaths: physicalTsPaths(name, tsLanguages),
+    })
+  ),
+  {
+    path: "i18n.json",
+    moduleName: "i18n.json",
+    languages: dictionaryLanguages,
+    physicalPaths: ["i18n.json"],
+  },
+];
+
+const autoMergedTsModules = [
+  "alarm_summary",
+  "auto_labels",
+  "batch_sync_help",
+  "cache_status",
+  "common_dialog",
+  "curve_title",
+  "database_health",
+  "device_connection",
+  "gateway_status",
+  "import_result",
+  "login_assistance",
+  "monitor_filter",
+  "navigation_menu",
+  "notification_center",
+  "permission_hint",
+  "query_empty_state",
+  "retry_policy",
+  "sampling_settings",
+] as const;
 
 function createLegacyConflictRowsForLanguages(
   fileIndex: number,
   fileId: string,
-  languages: readonly LegacyLanguage[]
+  languages: readonly LegacyLanguage[],
+  termCount = 80
 ) {
-  const languageKeys = { "en-US": "en", "es-ES": "es", "ru-RU": "ru" } as const;
+  const languageKeys: Record<LegacyLanguage, LegacySampleLanguage> = {
+    "en-US": "en",
+    "es-ES": "es",
+    "ru-RU": "ru",
+    "zh-CN": "zh",
+  };
   const statuses = ["translated", "pending_review", "approved", "untranslated"] as const;
 
-  return Array.from({ length: 80 }, (_, termIndex) => {
+  return Array.from({ length: termCount }, (_, termIndex) => {
     const sampleIndex = termIndex % legacyTranslationSamples.length;
     const sample = legacyTranslationSamples[sampleIndex];
     const sourceText =
@@ -155,11 +257,7 @@ function createLegacyConflictRowsForLanguages(
 
       return {
         id: `${fileId}-row-${String(termIndex + 1).padStart(4, "0")}-${language}`,
-        entryId:
-          "legacy-" +
-          String(fileIndex + 1).padStart(2, "0") +
-          "-" +
-          String(termIndex + 1).padStart(4, "0"),
+        entryId: `${fileId}-entry-${String(termIndex + 1).padStart(4, "0")}`,
         sourceText,
         language,
         diffKind,
@@ -174,20 +272,19 @@ function createLegacyConflictRowsForLanguages(
   }).flat();
 }
 
-function languagesForLegacyFile(path: string): readonly LegacyLanguage[] {
-  if (path.startsWith("en_US/ts/")) return ["en-US"];
-  if (path.startsWith("es_ES/ts/")) return ["es-ES"];
-  if (path.startsWith("ru_RU/ts/")) return ["ru-RU"];
-  return ["en-US", "es-ES", "ru-RU"];
-}
-
 function createLegacyConflictBlocks(
   fileIndex: number,
   fileId: string,
-  language: LegacyLanguage = "en-US"
+  language: LegacyLanguage = "en-US",
+  termCount = 80
 ) {
-  const languageKeys = { "en-US": "en", "es-ES": "es", "ru-RU": "ru" } as const;
-  return Array.from({ length: 80 }, (_, termIndex) => {
+  const languageKeys: Record<LegacyLanguage, LegacySampleLanguage> = {
+    "en-US": "en",
+    "es-ES": "es",
+    "ru-RU": "ru",
+    "zh-CN": "zh",
+  };
+  return Array.from({ length: termCount }, (_, termIndex) => {
     const sampleIndex = termIndex % legacyTranslationSamples.length;
     const sample = legacyTranslationSamples[sampleIndex];
     const sourceText =
@@ -238,7 +335,7 @@ export function createInitialTasksSeed(): SyncTaskItem[] {
       branch: "mon-cn-1.12.1",
       operation: "pull",
       status: "conflict",
-      stage: "存在 20 份冲突文件待合并（另有 2 份自动采用）",
+      stage: "存在 40 个待合并逻辑模块（另有 20 个模块已自动采用）",
       progress: 50,
       hasConflicts: true,
       createdAt: "2026-12-15 08:10",
@@ -288,8 +385,9 @@ export function createConflictSessionFixture(
   const files: ConflictSession["files"][number][] = [
     {
       id: "file-alarm",
-      path: "i18n/alarm_panel.ts",
+      path: "ts/alarm_panel.ts",
       moduleName: "alarm_panel.ts",
+      physicalPaths: physicalTsPaths("alarm_panel", tsLanguages),
       completed: false,
       mappingErrors: [],
       blocks: [
@@ -344,8 +442,9 @@ export function createConflictSessionFixture(
     },
     {
       id: "file-sync",
-      path: "i18n/sync_pipeline.ts",
+      path: "ts/sync_pipeline.ts",
       moduleName: "sync_pipeline.ts",
+      physicalPaths: physicalTsPaths("sync_pipeline", tsLanguages),
       completed: false,
       mappingErrors: [],
       blocks: [
@@ -373,12 +472,19 @@ export function createConflictSessionFixture(
           resultTranslation: "Baseline conflict",
           decision: "unresolved",
         },
+        ...createLegacyConflictRowsForLanguages(
+          legacyConflictModules.length + 1,
+          "file-sync-legacy",
+          tsLanguages,
+          2
+        ),
       ],
     },
     {
       id: "file-auto-common",
-      path: "i18n/auto_merged_common.ts",
+      path: "ts/auto_merged_common.ts",
       moduleName: "auto_merged_common.ts",
+      physicalPaths: physicalTsPaths("auto_merged_common", tsLanguages),
       noConflictAutoMerged: true,
       completed: true,
       mappingErrors: [],
@@ -387,18 +493,20 @@ export function createConflictSessionFixture(
     },
   ];
 
-  legacyConflictFiles.forEach((path, index) => {
+  const conflictModules = includeMappingErrorFile
+    ? legacyConflictModules.filter((module) => module.moduleName !== "curve_base_widget.ts")
+    : legacyConflictModules;
+  conflictModules.forEach((module, index) => {
     const id = `file-legacy-${String(index + 1).padStart(2, "0")}`;
-    const parts = path.split("/");
-    const moduleName = parts[parts.length - 1] ?? path;
     files.push({
       id,
-      path,
-      moduleName,
+      path: module.path,
+      moduleName: module.moduleName,
+      physicalPaths: module.physicalPaths,
       completed: false,
       mappingErrors: [],
-      blocks: createLegacyConflictBlocks(index, id, languagesForLegacyFile(path)[0]),
-      entries: createLegacyConflictRowsForLanguages(index, id, languagesForLegacyFile(path)),
+      blocks: createLegacyConflictBlocks(index, id, module.languages[0], 2),
+      entries: createLegacyConflictRowsForLanguages(index, id, module.languages, 2),
     });
   });
 
@@ -407,11 +515,15 @@ export function createConflictSessionFixture(
     ...defaultFile,
     blocks: [
       ...defaultFile.blocks,
-      ...createLegacyConflictBlocks(legacyConflictFiles.length, "file-alarm-legacy"),
+      ...createLegacyConflictBlocks(legacyConflictModules.length, "file-alarm-legacy"),
     ],
     entries: [
       ...defaultFile.entries,
-      ...createLegacyConflictRows(legacyConflictFiles.length, "file-alarm-legacy"),
+      ...createLegacyConflictRowsForLanguages(
+        legacyConflictModules.length,
+        "file-alarm-legacy",
+        tsLanguages
+      ),
     ],
   };
 
@@ -419,6 +531,7 @@ export function createConflictSessionFixture(
     id: "file-auto-remote-terms",
     path: "dic/db/new_remote_terms.dic",
     moduleName: "new_remote_terms.dic",
+    physicalPaths: ["dic/db/new_remote_terms.dic"],
     noConflictAutoMerged: true,
     completed: true,
     mappingErrors: [],
@@ -505,11 +618,26 @@ export function createConflictSessionFixture(
     ],
   });
 
+  autoMergedTsModules.forEach((name, index) => {
+    files.push({
+      id: `file-auto-module-${String(index + 1).padStart(2, "0")}`,
+      path: `ts/${name}.ts`,
+      moduleName: `${name}.ts`,
+      physicalPaths: physicalTsPaths(name, tsLanguages),
+      noConflictAutoMerged: true,
+      completed: true,
+      mappingErrors: [],
+      blocks: [],
+      entries: [],
+    });
+  });
+
   if (includeMappingErrorFile) {
     files.push({
       id: "file-mapping-err",
-      path: "es_ES/ts/curve_base_widget_es_ES.ts",
-      moduleName: "curve_base_widget_es_ES.ts",
+      path: "ts/curve_base_widget.ts",
+      moduleName: "curve_base_widget.ts",
+      physicalPaths: physicalTsPaths("curve_base_widget", tsLanguages),
       completed: false,
       mappingErrors: [
         {
@@ -538,12 +666,13 @@ export function createConflictSessionFixture(
           resultText: "<message><source>报警阈值</source></message>",
           decision: "unresolved",
         },
-        ...createLegacyConflictBlocks(legacyConflictFiles.length, "file-mapping-err", "es-ES"),
+        ...createLegacyConflictBlocks(legacyConflictModules.length, "file-mapping-err", "es-ES", 2),
       ],
       entries: createLegacyConflictRowsForLanguages(
-        legacyConflictFiles.length,
+        legacyConflictModules.length,
         "file-mapping-err",
-        ["es-ES"]
+        tsLanguages,
+        2
       ),
     });
   }

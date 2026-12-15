@@ -84,17 +84,43 @@ describe("modules/sync SyncPage V3 integration", () => {
       expect(router.state.location.pathname).toBe("/sync/conflict/sync-1067");
     });
 
-    expect(await screen.findByText("更改（自动采用 2）")).toBeInTheDocument();
-    expect(screen.getByText("已选 0 / 242 条")).toBeInTheDocument();
+    expect(await screen.findByText("合并更改 (40)")).toBeInTheDocument();
+    expect(screen.getByText("更改（自动采用 20）")).toBeInTheDocument();
+    expect(screen.getByText("已选 0 / 322 条")).toBeInTheDocument();
     expect(screen.getByText("dic/db/calcmdl.dic")).toBeInTheDocument();
+    expect(screen.getAllByText("alarm_panel")).toHaveLength(2);
     expect(screen.getByLabelText("面包屑导航")).toHaveTextContent(
       "合并冲突（mon-cn-1.12.0 · mon-cn-1.12.1）"
     );
+
+    fireEvent.click(screen.getByRole("button", { name: "选择语种" }));
+    fireEvent.click(screen.getByLabelText("英文"));
+    fireEvent.click(screen.getByLabelText("中文"));
+    const filteredLanguages = new Set(
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => row.children[2]?.textContent)
+    );
+    expect(filteredLanguages).toEqual(new Set(["英文", "中文"]));
+    fireEvent.click(screen.getByRole("button", { name: "全选" }));
 
     // Keep the full fixture assertion above, then narrow the remaining workflow to
     // the two original files so the test focuses on sync and history navigation.
     const initialSession = syncRuntimeMockStore.get().conflictSessions["sync-1067"];
     if (!initialSession) throw new Error("sync-1067 fixture is missing");
+    const mergeModules = initialSession.files.filter(
+      (file) => !file.completed && file.mappingErrors.length === 0
+    );
+    const autoAdoptedModules = initialSession.files.filter((file) => file.noConflictAutoMerged);
+    const alarmModule = initialSession.files.find((file) => file.id === "file-alarm");
+    expect(mergeModules).toHaveLength(40);
+    expect(new Set(mergeModules.map((file) => file.path)).size).toBe(40);
+    expect(autoAdoptedModules).toHaveLength(20);
+    expect(alarmModule?.physicalPaths).toHaveLength(4);
+    expect(new Set(alarmModule?.entries.map((row) => row.language))).toEqual(
+      new Set(["en-US", "es-ES", "ru-RU", "zh-CN"])
+    );
     syncRuntimeMockStore.update((runtime) => ({
       ...runtime,
       conflictSessions: {
