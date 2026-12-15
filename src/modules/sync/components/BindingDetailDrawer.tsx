@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Download, ExternalLink, GitCommitHorizontal, History, ShieldCheck } from "lucide-react";
+import { Download, ExternalLink, GitCommitHorizontal, History, ShieldCheck, X } from "lucide-react";
 import { useState } from "react";
 import type { SessionUser } from "@/modules/auth/domain/types";
 import { buildEntriesJumpSearch } from "@/shared/contracts/entriesJump";
@@ -12,11 +12,18 @@ import type { SyncBindingItem } from "../domain/types";
 interface BindingDetailDrawerProps {
   binding: SyncBindingItem | null;
   user: SessionUser | null;
+  heightPx: number;
+  onClose: () => void;
 }
 
 type DetailTabId = "binding" | "history" | "permissions";
 
-export function BindingDetailDrawer({ binding, user }: BindingDetailDrawerProps) {
+export function BindingDetailDrawer({
+  binding,
+  user,
+  heightPx,
+  onClose,
+}: BindingDetailDrawerProps) {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<DetailTabId>("binding");
   const [selectedCommit, setSelectedCommit] = useState<string>("");
@@ -68,9 +75,10 @@ export function BindingDetailDrawer({ binding, user }: BindingDetailDrawerProps)
   return (
     <section
       aria-label="绑定详情"
-      className="rounded-xl border border-slate-200 bg-white overflow-hidden"
+      style={{ height: `${heightPx}px` }}
+      className="shrink-0 rounded-xl border border-slate-200 bg-white flex flex-col overflow-hidden"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
         <div>
           <h3 className="text-sm font-semibold text-slate-900">
             选中绑定详情：{binding.productName}（{binding.branch}）
@@ -79,23 +87,36 @@ export function BindingDetailDrawer({ binding, user }: BindingDetailDrawerProps)
             {binding.productPath} · 仓库：{binding.remoteUrl}
           </p>
         </div>
-        <Link
-          to="/dashboard"
-          search={{ project: binding.productId, source: "git", branch: binding.branch }}
-          className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
-        >
-          <span>去首页仪表盘看质量报表</span>
-          <ExternalLink className="h-3.5 w-3.5" />
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link
+            to="/dashboard"
+            search={{ project: binding.productId, source: "git", branch: binding.branch }}
+            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
+          >
+            <span>去首页仪表盘看质量报表</span>
+            <ExternalLink className="h-3.5 w-3.5" />
+          </Link>
+          <button
+            type="button"
+            aria-label="关闭绑定详情"
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
-      <div className="flex flex-wrap gap-1 border-b border-slate-200 px-4 pt-2" role="tablist">
+      <div
+        className="shrink-0 flex flex-wrap gap-1 border-b border-slate-200 px-4 pt-1.5"
+        role="tablist"
+      >
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === "binding"}
           onClick={() => setActiveTab("binding")}
-          className={`inline-flex items-center gap-1.5 rounded-t-lg px-3 py-2 text-xs font-medium cursor-pointer border-b-2 ${
+          className={`inline-flex items-center gap-1.5 rounded-t-lg px-3 py-1.5 text-xs font-medium cursor-pointer border-b-2 ${
             activeTab === "binding"
               ? "border-blue-600 text-blue-700 bg-blue-50/40"
               : "border-transparent text-slate-600 hover:text-slate-900"
@@ -109,7 +130,7 @@ export function BindingDetailDrawer({ binding, user }: BindingDetailDrawerProps)
           role="tab"
           aria-selected={activeTab === "history"}
           onClick={() => setActiveTab("history")}
-          className={`inline-flex items-center gap-1.5 rounded-t-lg px-3 py-2 text-xs font-medium cursor-pointer border-b-2 ${
+          className={`inline-flex items-center gap-1.5 rounded-t-lg px-3 py-1.5 text-xs font-medium cursor-pointer border-b-2 ${
             activeTab === "history"
               ? "border-blue-600 text-blue-700 bg-blue-50/40"
               : "border-transparent text-slate-600 hover:text-slate-900"
@@ -123,7 +144,7 @@ export function BindingDetailDrawer({ binding, user }: BindingDetailDrawerProps)
           role="tab"
           aria-selected={activeTab === "permissions"}
           onClick={() => setActiveTab("permissions")}
-          className={`inline-flex items-center gap-1.5 rounded-t-lg px-3 py-2 text-xs font-medium cursor-pointer border-b-2 ${
+          className={`inline-flex items-center gap-1.5 rounded-t-lg px-3 py-1.5 text-xs font-medium cursor-pointer border-b-2 ${
             activeTab === "permissions"
               ? "border-blue-600 text-blue-700 bg-blue-50/40"
               : "border-transparent text-slate-600 hover:text-slate-900"
@@ -134,29 +155,29 @@ export function BindingDetailDrawer({ binding, user }: BindingDetailDrawerProps)
         </button>
       </div>
 
-      <div className="p-4 text-xs">
+      <div className="flex-1 min-h-0 overflow-y-auto p-4 text-xs">
         {activeTab === "binding" && (
-          <div className="space-y-4">
+          <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="rounded-lg border border-slate-200 p-3">
+              <div className="rounded-lg border border-slate-200 p-2.5">
                 <div className="text-[11px] text-slate-500">正式同步基线</div>
                 <div className="font-mono font-semibold text-slate-900 mt-0.5">
                   {binding.syncBaseCommit || binding.lastCommitHash}
                 </div>
               </div>
-              <div className="rounded-lg border border-slate-200 p-3">
+              <div className="rounded-lg border border-slate-200 p-2.5">
                 <div className="text-[11px] text-slate-500">本地 HEAD</div>
                 <div className="font-mono font-semibold text-slate-900 mt-0.5">
                   {binding.localHeadCommit || binding.lastCommitHash}（+{binding.aheadCount}）
                 </div>
               </div>
-              <div className="rounded-lg border border-slate-200 p-3">
+              <div className="rounded-lg border border-slate-200 p-2.5">
                 <div className="text-[11px] text-slate-500">远端 HEAD</div>
                 <div className="font-mono font-semibold text-slate-900 mt-0.5">
                   {binding.remoteHeadCommit || binding.lastCommitHash}（-{binding.behindCount}）
                 </div>
               </div>
-              <div className="rounded-lg border border-slate-200 p-3">
+              <div className="rounded-lg border border-slate-200 p-2.5">
                 <div className="text-[11px] text-slate-500">最近检查 / 同步时间</div>
                 <div className="text-slate-800 mt-0.5">
                   {binding.lastCheckedAt || binding.lastSyncedAt}
@@ -172,27 +193,6 @@ export function BindingDetailDrawer({ binding, user }: BindingDetailDrawerProps)
                 最近提交：{binding.lastCommitMessage}（{binding.lastCommitHash}）
               </div>
             </div>
-
-            {binding.recentOperations && binding.recentOperations.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="font-semibold text-slate-800">最近已结束操作记录</div>
-                <div className="space-y-1">
-                  {binding.recentOperations.slice(0, 5).map((op) => (
-                    <div
-                      key={op.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 px-3 py-1.5 text-[11px]"
-                    >
-                      <span>
-                        <strong>{op.operation.toUpperCase()}</strong> · {op.summary}
-                      </span>
-                      <span className="text-slate-500">
-                        {op.actor} · {op.finishedAt}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
         )}
 
@@ -307,7 +307,7 @@ export function BindingDetailDrawer({ binding, user }: BindingDetailDrawerProps)
                                 disabled={isPendingSync}
                                 title={
                                   isPendingSync
-                                    ? "该词条尚未拉取入库，请先执行 Pull 后再去词条管理"
+                                    ? "该词条尚未拉取入库，请先执行拉取后再去词条管理"
                                     : undefined
                                 }
                                 aria-label={`选择历史增量词条 ${row.entryId}`}

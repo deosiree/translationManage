@@ -11,7 +11,7 @@ import { ConfigPage } from "@/modules/config";
 import { type DashboardDataSource, DashboardPage } from "@/modules/dashboard";
 import { EntriesPage } from "@/modules/entries";
 import { GlossaryPage } from "@/modules/glossary";
-import { SyncPage } from "@/modules/sync";
+import { SyncConflictPage, SyncPage } from "@/modules/sync";
 import type { EntriesJumpSearch } from "@/shared/contracts/entriesJump";
 import { WorkspaceLayout } from "@/shared/layout/WorkspaceLayout";
 
@@ -118,6 +118,12 @@ const syncRoute = createRoute({
   component: SyncPage,
 });
 
+const syncConflictRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/sync/conflict/$taskId",
+  component: SyncConflictPage,
+});
+
 const entriesRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/entries",
@@ -175,6 +181,7 @@ const routeTree = rootRoute.addChildren([
     indexRoute,
     dashboardRoute,
     syncRoute,
+    syncConflictRoute,
     entriesRoute,
     glossaryRoute,
     configRoute,

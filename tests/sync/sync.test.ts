@@ -134,7 +134,7 @@ describe("modules/sync domain & adapter", () => {
     expect(filtered.rows[0].language).toBe("en-US");
   });
 
-  it("queues concurrent tasks on same repo+branch and promotes waiting task on abort checkpoint", async () => {
+  it("queues concurrent tasks idempotently on same repo+branch, cancels waiting, and promotes on abort", async () => {
     const port = getSyncPort("mock");
     const { snapshot: queued } = await port.startSync("bind-develop-shared", "push", "admin");
     const waitingTask = queued.tasks.find(
@@ -142,9 +142,25 @@ describe("modules/sync domain & adapter", () => {
     );
     expect(waitingTask).toBeDefined();
 
+    // Idempotency: clicking same binding again throws and does not create duplicate waiting tasks
+    await expect(port.startSync("bind-develop-shared", "push", "admin")).rejects.toThrow(
+      /请勿重复提交/
+    );
+
+    if (waitingTask) {
+      const afterCancel = await port.cancelWaitingTask(waitingTask.id);
+      expect(afterCancel.tasks.some((t) => t.id === waitingTask.id)).toBe(false);
+    }
+
+    const { snapshot: reQueued } = await port.startSync("bind-develop-shared", "push", "admin");
+    const nextWaiting = reQueued.tasks.find(
+      (t) => t.bindingId === "bind-develop-shared" && t.status === "waiting"
+    );
+    expect(nextWaiting).toBeDefined();
+
     await port.requestAbortTask("sync-1068");
     const afterRelease = await port.completeStoppingCheckpoint("sync-1068");
-    const promoted = afterRelease.tasks.find((t) => t.id === waitingTask?.id);
+    const promoted = afterRelease.tasks.find((t) => t.id === nextWaiting?.id);
     expect(promoted?.status).toBe("running");
   });
 

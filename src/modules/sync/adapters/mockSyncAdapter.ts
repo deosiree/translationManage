@@ -54,6 +54,7 @@ export const syncRuntimeMockStore = createMockStore<SyncRuntimeState>({
     tasks: createInitialTasksSeed(),
     conflictSessions: {
       "sync-1067": createConflictSessionFixture("sync-1067", "bind-mon-cn", "pull", false),
+      "sync-1066": createConflictSessionFixture("sync-1066", "bind-mapping-err", "pull", true),
     },
     pullPreviews: {},
     lastCheckedAt: "2026-12-15 03:00",
@@ -78,6 +79,10 @@ function isLockOccupyingStatus(status: SyncTaskItem["status"]): boolean {
     status === "preview_pending" ||
     status === "stopping"
   );
+}
+
+function isActiveOrQueuedStatus(status: SyncTaskItem["status"]): boolean {
+  return status === "waiting" || isLockOccupyingStatus(status);
 }
 
 function findActiveLockOwner(
@@ -275,6 +280,13 @@ export class MockSyncAdapter implements SyncPort {
     }
 
     const runtime = syncRuntimeMockStore.get();
+    const existingTask = runtime.tasks.find(
+      (t) => t.bindingId === bindingId && isActiveOrQueuedStatus(t.status)
+    );
+    if (existingTask) {
+      throw new Error("该绑定已有进行中或排队中的任务，请勿重复提交");
+    }
+
     const activeLock = findActiveLockOwner(runtime.tasks, target.remoteUrl, target.branch);
     const taskId = `sync-${Date.now().toString(36)}`;
 
@@ -427,6 +439,13 @@ export class MockSyncAdapter implements SyncPort {
     if (!msg) {
       throw new Error("提交说明不能为空");
     }
+    const runtime = syncRuntimeMockStore.get();
+    const existingTask = runtime.tasks.find(
+      (t) => t.bindingId === bindingId && isActiveOrQueuedStatus(t.status)
+    );
+    if (existingTask) {
+      throw new Error("该绑定已有进行中或排队中的任务，请勿重复提交");
+    }
     syncBindingsMockStore.update((list) =>
       list.map((b) =>
         b.id === bindingId
@@ -444,6 +463,18 @@ export class MockSyncAdapter implements SyncPort {
     );
     const { snapshot } = await this.startSync(bindingId, "push", actorName);
     return snapshot;
+  }
+
+  async cancelWaitingTask(taskId: string): Promise<SyncWorkspaceSnapshot> {
+    const runtime = syncRuntimeMockStore.update((s) => ({
+      ...s,
+      tasks: s.tasks.filter((t) => !(t.id === taskId && t.status === "waiting")),
+    }));
+    return {
+      bindings: syncBindingsMockStore.get(),
+      tasks: runtime.tasks,
+      lastCheckedAt: runtime.lastCheckedAt,
+    };
   }
 
   async requestAbortTask(taskId: string): Promise<SyncWorkspaceSnapshot> {
@@ -522,6 +553,10 @@ export class MockSyncAdapter implements SyncPort {
     if (!task) {
       throw new Error("未找到需要重试的任务");
     }
+    syncRuntimeMockStore.update((s) => ({
+      ...s,
+      tasks: s.tasks.filter((t) => t.id !== taskId),
+    }));
     const { snapshot } = await this.startSync(task.bindingId, task.operation, actorName);
     return snapshot;
   }

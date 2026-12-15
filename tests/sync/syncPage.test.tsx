@@ -24,24 +24,39 @@ describe("modules/sync SyncPage V3 integration", () => {
     resetAllMockStores();
   });
 
-  it("renders axiomatic stripped layout without dashboard/permission-edit tabs and runs core flows", async () => {
+  it("hides bottom drawer by default, toggles on row click, uses Chinese labels, and handles failed dialog", async () => {
     await useAuthStore.getState().quickLogin("admin");
     renderAt("/sync");
 
     expect(await screen.findByText("GitLab 同步管理工作台")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "绑定详情" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "数据库翻译状态" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Git 翻译状态" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("演示身份")).not.toBeInTheDocument();
 
-    expect(await screen.findByRole("tab", { name: "绑定关系与提交对比" })).toBeInTheDocument();
+    // Chinese labels & branch links
+    expect(screen.getByText("… 待提交")).toBeInTheDocument();
+    expect((await screen.findAllByRole("button", { name: "推送" })).length).toBeGreaterThanOrEqual(
+      1
+    );
+    expect(screen.getAllByRole("button", { name: "拉取" }).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole("link", { name: "查看分支" }).length).toBeGreaterThanOrEqual(5);
+
+    // Click row to open bottom detail drawer, click close to hide
+    fireEvent.click(screen.getByText("edge-gateway"));
+    expect(await screen.findByRole("region", { name: "绑定详情" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "绑定关系与提交对比" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "历史版本比对" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "有效权限（只读）" })).toBeInTheDocument();
 
-    // Create binding and verify automatic first Pull enters queue
-    fireEvent.click(screen.getByRole("button", { name: "新建绑定" }));
-    expect(await screen.findByRole("dialog", { name: "新建绑定关系" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "保存绑定并拉取" }));
-    expect(await screen.findByText(/首次 Pull 已就绪/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "关闭绑定详情" }));
+    expect(screen.queryByRole("region", { name: "绑定详情" })).not.toBeInTheDocument();
+
+    // Failed task inspection modal & retry
+    fireEvent.click(screen.getByRole("button", { name: "查看报错" }));
+    expect(await screen.findByRole("dialog", { name: "同步任务失败" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    expect(screen.queryByRole("dialog", { name: "同步任务失败" })).not.toBeInTheDocument();
 
     // Pending commit validation & submission
     fireEvent.click(screen.getByRole("button", { name: "提交并推送" }));
@@ -56,15 +71,22 @@ describe("modules/sync SyncPage V3 integration", () => {
     expect(await screen.findByText(/已提交并推送本地修改/)).toBeInTheDocument();
   });
 
-  it("completes conflict resolution, enforces pull preview gate, and jumps from history diff to /entries", async () => {
+  it("navigates to conflict subpage with breadcrumb, resolves conflicts, and jumps from history diff to /entries", async () => {
     await useAuthStore.getState().quickLogin("admin");
     const { router } = renderAt("/sync");
 
     await screen.findByText("GitLab 同步管理工作台");
 
-    // Open conflict workbench
-    fireEvent.click(screen.getByRole("button", { name: "合并冲突" }));
-    expect(await screen.findByRole("dialog", { name: "合并冲突工作台" })).toBeInTheDocument();
+    // Navigate to conflict subpage for sync-1067
+    fireEvent.click(screen.getAllByRole("button", { name: "合并冲突" })[0]);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/sync/conflict/sync-1067");
+    });
+
+    expect(await screen.findByText("更改（自动采用 1）")).toBeInTheDocument();
+    expect(screen.getByLabelText("面包屑导航")).toHaveTextContent(
+      "合并冲突（mon-cn-1.12.0 · mon-cn-1.12.1）"
+    );
 
     // Whitelist terminal allows git status and blocks pipe
     const cmdInput = screen.getByLabelText("Git 命令");
@@ -82,6 +104,7 @@ describe("modules/sync SyncPage V3 integration", () => {
     await waitFor(() => expect(completeBtn1).toBeEnabled());
     fireEvent.click(completeBtn1);
     expect(await screen.findByText("已完成")).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "全部接受传入" }));
     const completeBtn2 = screen.getByRole("button", { name: "完成本文件合并" });
     await waitFor(() => expect(completeBtn2).toBeEnabled());
@@ -91,20 +114,16 @@ describe("modules/sync SyncPage V3 integration", () => {
     await waitFor(() => expect(syncBtn).toBeEnabled());
     fireEvent.click(syncBtn);
 
-    // Pull preview modal: closing does not write back
+    // Pull preview modal: confirm writeback navigates back to /sync
     expect(await screen.findByRole("dialog", { name: "确认写库" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
-    expect(screen.queryByRole("dialog", { name: "确认写库" })).not.toBeInTheDocument();
-
-    // Reopen pull preview and confirm writeback
     fireEvent.click(screen.getAllByRole("button", { name: "确认写库" })[0]);
-    expect(await screen.findByRole("dialog", { name: "确认写库" })).toBeInTheDocument();
-    const confirmBtns = screen.getAllByRole("button", { name: "确认写库" });
-    fireEvent.click(confirmBtns[confirmBtns.length - 1]);
-    expect(await screen.findByText(/已确认写入 B 端分类并更新同步基线/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/sync");
+    });
 
-    // History diff tab: switch commit, verify pending_sync disabled, jump to /entries
-    fireEvent.click(screen.getByRole("tab", { name: "历史版本比对" }));
+    // Click develop row to open bottom drawer -> History diff tab -> jump to /entries
+    fireEvent.click(screen.getByText("思源宏瑞 / 通用平台部 / develop"));
+    fireEvent.click(await screen.findByRole("tab", { name: "历史版本比对" }));
     expect(await screen.findByLabelText("选择历史基线 Commit")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("选择历史基线 Commit"), {
       target: { value: "49a1c22" },

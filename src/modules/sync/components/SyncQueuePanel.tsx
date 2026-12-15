@@ -6,11 +6,14 @@ interface SyncQueuePanelProps {
   tasks: readonly SyncTaskItem[];
   bindings: readonly SyncBindingItem[];
   user: SessionUser | null;
+  widthPx: number;
   onSelectBinding: (bindingId: string) => void;
   onOpenConflict: (taskId: string) => void;
   onOpenPullPreview: (taskId: string) => void;
   onRequestAbort: (taskId: string) => void;
+  onCancelWaiting: (taskId: string) => void;
   onCompleteStopping: (taskId: string) => void;
+  onInspectFailedTask: (task: SyncTaskItem) => void;
   onRetryTask: (taskId: string) => void;
 }
 
@@ -29,11 +32,14 @@ export function SyncQueuePanel({
   tasks,
   bindings,
   user,
+  widthPx,
   onSelectBinding,
   onOpenConflict,
   onOpenPullPreview,
   onRequestAbort,
+  onCancelWaiting,
   onCompleteStopping,
+  onInspectFailedTask,
   onRetryTask,
 }: SyncQueuePanelProps) {
   const activeTasks = tasks.filter(
@@ -48,14 +54,13 @@ export function SyncQueuePanel({
   const lockedCount = bindings.filter((b) => b.locked).length;
 
   return (
-    <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold text-slate-800">执行队列 ({activeTasks.length})</h3>
-          <p className="text-[11px] text-slate-500">
-            同仓库同分支互斥锁 · {lockedCount} 个绑定锁定
-          </p>
-        </div>
+    <div
+      style={{ width: `${widthPx}px` }}
+      className="shrink-0 h-full rounded-xl border border-slate-200 bg-white p-4 flex flex-col gap-3 overflow-hidden"
+    >
+      <div className="shrink-0">
+        <h3 className="text-sm font-semibold text-slate-800">执行队列 ({activeTasks.length})</h3>
+        <p className="text-[11px] text-slate-500">同仓库同分支互斥锁 · {lockedCount} 个绑定锁定</p>
       </div>
 
       {activeTasks.length === 0 ? (
@@ -63,7 +68,7 @@ export function SyncQueuePanel({
           当前没有活动或排队中的同步任务
         </div>
       ) : (
-        <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-0.5">
+        <div className="flex-1 min-h-0 space-y-2.5 overflow-y-auto pr-0.5">
           {activeTasks.map((task) => {
             const binding = bindings.find((b) => b.id === task.bindingId);
             const perms = evaluateSyncPermissions(user, binding);
@@ -83,7 +88,7 @@ export function SyncQueuePanel({
                       {task.productName} · <span className="font-mono">{task.branch}</span>
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      {task.operation === "pull" ? "Pull 拉取" : "Push 推送"} · {task.id}
+                      {task.operation === "pull" ? "拉取" : "推送"} · {task.id}
                     </div>
                   </button>
                   <span
@@ -96,6 +101,17 @@ export function SyncQueuePanel({
                 <div className="text-[11px] text-slate-600">{task.stage}</div>
 
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  {task.status === "waiting" && (
+                    <button
+                      type="button"
+                      disabled={!perms.canSync}
+                      title={perms.reasons.sync}
+                      onClick={() => onCancelWaiting(task.id)}
+                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      取消排队
+                    </button>
+                  )}
                   {task.status === "conflict" && (
                     <button
                       type="button"
@@ -141,15 +157,24 @@ export function SyncQueuePanel({
                     </button>
                   )}
                   {task.status === "failed" && (
-                    <button
-                      type="button"
-                      disabled={!perms.canSync}
-                      title={perms.reasons.sync}
-                      onClick={() => onRetryTask(task.id)}
-                      className="rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      重试
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onInspectFailedTask(task)}
+                        className="rounded-md border border-rose-300 bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-800 hover:bg-rose-100 cursor-pointer"
+                      >
+                        查看报错
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!perms.canSync}
+                        title={perms.reasons.sync}
+                        onClick={() => onRetryTask(task.id)}
+                        className="rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        重试
+                      </button>
+                    </>
                   )}
                 </div>
               </div>

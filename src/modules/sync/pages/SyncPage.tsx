@@ -1,27 +1,28 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useSearch } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAuthStore } from "@/modules/auth";
 import { getSyncPort } from "../adapters";
 import { BindingDetailDrawer } from "../components/BindingDetailDrawer";
 import { BindingTablePanel } from "../components/BindingTablePanel";
-import { ConflictWorkbenchDialog } from "../components/ConflictWorkbenchDialog";
 import { CreateBindingDialog } from "../components/CreateBindingDialog";
 import { PendingCommitDialog } from "../components/PendingCommitDialog";
 import { PullPreviewDialog } from "../components/PullPreviewDialog";
+import { SplitResizer } from "../components/SplitResizer";
+import { SyncErrorDialog } from "../components/SyncErrorDialog";
 import { SyncQueuePanel } from "../components/SyncQueuePanel";
 import { evaluateSyncPermissions } from "../domain/permissions";
 import type {
-  ConflictBlockDecision,
-  ConflictRepairStrategy,
   CreateBindingInput,
   PullSyncMode,
   SyncBindingItem,
   SyncOperation,
+  SyncTaskItem,
 } from "../domain/types";
 
 export function SyncPage() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const search = useSearch({ strict: false }) as { product?: string };
@@ -31,10 +32,13 @@ export function SyncPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [pendingCommitBinding, setPendingCommitBinding] = useState<SyncBindingItem | null>(null);
-  const [activeConflictTaskId, setActiveConflictTaskId] = useState<string | null>(null);
   const [activePreviewTaskId, setActivePreviewTaskId] = useState<string | null>(null);
+  const [failedTaskDialog, setFailedTaskDialog] = useState<SyncTaskItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  const [queueWidthPx, setQueueWidthPx] = useState(340);
+  const [drawerHeightPx, setDrawerHeightPx] = useState(260);
 
   useEffect(() => {
     if (search.product !== undefined) {
@@ -45,12 +49,6 @@ export function SyncPage() {
   const workspaceQuery = useQuery({
     queryKey: ["sync", "workspace"],
     queryFn: () => getSyncPort().getWorkspaceSnapshot(),
-  });
-
-  const conflictQuery = useQuery({
-    queryKey: ["sync", "conflict", activeConflictTaskId ?? ""],
-    enabled: Boolean(activeConflictTaskId),
-    queryFn: () => getSyncPort().getConflictSession(activeConflictTaskId ?? ""),
   });
 
   const previewQuery = useQuery({
@@ -89,14 +87,18 @@ export function SyncPage() {
     );
   });
 
-  const selectedBinding = filtered.find((b) => b.id === selectedId) ?? filtered[0] ?? null;
-
-  const conflictTask = tasks.find((t) => t.id === activeConflictTaskId);
-  const conflictBinding = bindings.find((b) => b.id === conflictTask?.bindingId);
-  const conflictPerms = evaluateSyncPermissions(user, conflictBinding);
+  const selectedBinding = selectedId ? (bindings.find((b) => b.id === selectedId) ?? null) : null;
 
   async function invalidateSync() {
     await queryClient.invalidateQueries({ queryKey: ["sync"] });
+  }
+
+  function handleToggleSelectBinding(bindingId: string) {
+    setSelectedId((prev) => (prev === bindingId ? null : bindingId));
+  }
+
+  function handleOpenConflictPage(taskId: string) {
+    void navigate({ to: "/sync/conflict/$taskId", params: { taskId } });
   }
 
   async function handleRefresh() {
@@ -118,7 +120,7 @@ export function SyncPage() {
       await invalidateSync();
       setCreateOpen(false);
       setSelectedId(next.bindings[0]?.id ?? null);
-      setToast("绑定已创建，已自动入队首次 Pull 预览");
+      setToast("绑定已创建，已自动入队首次拉取预览");
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : "新建绑定失败");
     } finally {
@@ -150,6 +152,8 @@ export function SyncPage() {
       setPendingCommitBinding(null);
       await invalidateSync();
       setToast("已提交并推送本地修改");
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "提交推送失败");
     } finally {
       setBusy(false);
     }
@@ -161,6 +165,12 @@ export function SyncPage() {
     setToast("已发起安全终止请求，等待检查点确认后释放锁");
   }
 
+  async function handleCancelWaiting(taskId: string) {
+    await getSyncPort().cancelWaitingTask(taskId);
+    await invalidateSync();
+    setToast("已取消排队任务");
+  }
+
   async function handleCompleteStopping(taskId: string) {
     await getSyncPort().completeStoppingCheckpoint(taskId);
     await invalidateSync();
@@ -168,8 +178,20 @@ export function SyncPage() {
   }
 
   async function handleRetryTask(taskId: string) {
-    await getSyncPort().retryTask(taskId, user?.username ?? "admin");
-    await invalidateSync();
+    setBusy(true);
+    try {
+      const next = await getSyncPort().retryTask(taskId, user?.username ?? "admin");
+      setFailedTaskDialog(null);
+      await invalidateSync();
+      const preview = next.tasks.find((t) => t.status === "preview_pending");
+      if (preview) {
+        setActivePreviewTaskId(preview.id);
+      } else {
+        setToast("已重新入队执行同步");
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleConfirmWriteback(options: {
@@ -191,8 +213,8 @@ export function SyncPage() {
   }
 
   return (
-    <section className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+    <section className="h-[calc(100vh-5.5rem)] flex flex-col gap-3 overflow-hidden">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5">
         <div>
           <h2 className="text-sm font-semibold text-slate-900">GitLab 同步管理工作台</h2>
           <p className="text-[11px] text-slate-500">
@@ -230,7 +252,7 @@ export function SyncPage() {
       {toast && (
         <div
           role="status"
-          className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-xs text-blue-900 flex items-center justify-between"
+          className="shrink-0 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-xs text-blue-900 flex items-center justify-between"
         >
           <span>{toast}</span>
           <button
@@ -243,39 +265,60 @@ export function SyncPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div className="flex-1 min-h-0 flex items-stretch gap-1 overflow-hidden">
         <SyncQueuePanel
           tasks={tasks}
           bindings={bindings}
           user={user}
-          onSelectBinding={setSelectedId}
-          onOpenConflict={(taskId) => setActiveConflictTaskId(taskId)}
+          widthPx={queueWidthPx}
+          onSelectBinding={(id) => setSelectedId(id)}
+          onOpenConflict={handleOpenConflictPage}
           onOpenPullPreview={(taskId) => setActivePreviewTaskId(taskId)}
           onRequestAbort={(taskId) => void handleRequestAbort(taskId)}
+          onCancelWaiting={(taskId) => void handleCancelWaiting(taskId)}
           onCompleteStopping={(taskId) => void handleCompleteStopping(taskId)}
+          onInspectFailedTask={(task) => setFailedTaskDialog(task)}
           onRetryTask={(taskId) => void handleRetryTask(taskId)}
+        />
+
+        <SplitResizer
+          orientation="vertical"
+          ariaLabel="调整执行队列与绑定列表宽度"
+          onDelta={(d) => setQueueWidthPx((w) => Math.min(520, Math.max(240, w + d)))}
         />
 
         <BindingTablePanel
           bindings={filtered}
+          tasks={tasks}
           selectedBindingId={selectedBinding?.id ?? null}
           keyword={keyword}
           user={user}
           onKeywordChange={setKeyword}
-          onSelectBinding={setSelectedId}
+          onSelectBinding={handleToggleSelectBinding}
           onStartSync={(id, op) => void handleStartSync(id, op)}
           onOpenPendingCommit={(id) =>
             setPendingCommitBinding(bindings.find((b) => b.id === id) ?? null)
           }
-          onOpenConflict={(taskId) => setActiveConflictTaskId(taskId)}
+          onOpenConflict={handleOpenConflictPage}
         />
       </div>
 
-      <BindingDetailDrawer
-        key={selectedBinding?.id ?? "none"}
-        binding={selectedBinding}
-        user={user}
-      />
+      {selectedBinding && (
+        <>
+          <SplitResizer
+            orientation="horizontal"
+            ariaLabel="调整表格与底部绑定详情面板高度"
+            onDelta={(d) => setDrawerHeightPx((h) => Math.min(440, Math.max(180, h - d)))}
+          />
+          <BindingDetailDrawer
+            key={selectedBinding.id}
+            binding={selectedBinding}
+            user={user}
+            heightPx={drawerHeightPx}
+            onClose={() => setSelectedId(null)}
+          />
+        </>
+      )}
 
       <CreateBindingDialog
         open={createOpen}
@@ -299,101 +342,11 @@ export function SyncPage() {
         onConfirm={handleConfirmWriteback}
       />
 
-      <ConflictWorkbenchDialog
-        session={conflictQuery.data ?? null}
-        branch={conflictBinding?.branch ?? "main"}
-        remoteUrl={conflictBinding?.remoteUrl ?? "git@10.17.196.23:platform/lang.git"}
-        permissions={conflictPerms}
-        onClose={() => setActiveConflictTaskId(null)}
-        onSelectFile={async (fileId) => {
-          if (!activeConflictTaskId) return;
-          await getSyncPort().setActiveConflictFile(activeConflictTaskId, fileId);
-          await invalidateSync();
-        }}
-        onDecideBlock={async (fileId, blockId, decision: ConflictBlockDecision) => {
-          if (!activeConflictTaskId) return;
-          await getSyncPort().decideConflictBlock(activeConflictTaskId, fileId, blockId, decision);
-          await invalidateSync();
-        }}
-        onDecideEntry={async (fileId, rowId, side) => {
-          if (!activeConflictTaskId) return;
-          await getSyncPort().decideConflictEntry(activeConflictTaskId, fileId, rowId, side);
-          await invalidateSync();
-        }}
-        onBatchDecideEntries={async (fileId, rowIds, side) => {
-          if (!activeConflictTaskId) return;
-          await getSyncPort().batchDecideConflictEntries(
-            activeConflictTaskId,
-            fileId,
-            rowIds,
-            side
-          );
-          await invalidateSync();
-        }}
-        onApplyAllFile={async (fileId, side) => {
-          if (!activeConflictTaskId) return;
-          await getSyncPort().applyAllConflictFile(activeConflictTaskId, fileId, side);
-          await invalidateSync();
-        }}
-        onResetFile={async (fileId) => {
-          if (!activeConflictTaskId) return;
-          await getSyncPort().resetConflictFile(activeConflictTaskId, fileId);
-          await invalidateSync();
-        }}
-        onUndo={async () => {
-          if (!activeConflictTaskId) return;
-          await getSyncPort().undoConflict(activeConflictTaskId);
-          await invalidateSync();
-        }}
-        onRedo={async () => {
-          if (!activeConflictTaskId) return;
-          await getSyncPort().redoConflict(activeConflictTaskId);
-          await invalidateSync();
-        }}
-        onCompleteFile={async (fileId) => {
-          if (!activeConflictTaskId) return;
-          await getSyncPort().completeConflictFile(activeConflictTaskId, fileId);
-          await invalidateSync();
-        }}
-        onUpdateCommitMessage={async (msg) => {
-          if (!activeConflictTaskId) return;
-          await getSyncPort().updateConflictCommitMessage(activeConflictTaskId, msg);
-          await invalidateSync();
-        }}
-        onApplyRepairStrategy={async (strategy: ConflictRepairStrategy) => {
-          if (!activeConflictTaskId) return;
-          const res = await getSyncPort().applyConflictRepairStrategy(
-            activeConflictTaskId,
-            strategy
-          );
-          if (!res.session) {
-            setActiveConflictTaskId(null);
-          }
-          await invalidateSync();
-        }}
-        onAppendTerminalLogs={async (logs) => {
-          if (!activeConflictTaskId) return;
-          await getSyncPort().appendTerminalOutput(activeConflictTaskId, logs);
-          await invalidateSync();
-        }}
-        onAbortMerge={async () => {
-          if (!activeConflictTaskId) return;
-          await getSyncPort().abortConflictMerge(activeConflictTaskId);
-          setActiveConflictTaskId(null);
-          await invalidateSync();
-          setToast("已中止冲突合并并释放分支锁");
-        }}
-        onExecuteSync={async () => {
-          if (!activeConflictTaskId) return;
-          const res = await getSyncPort().executeConflictSync(activeConflictTaskId);
-          setActiveConflictTaskId(null);
-          await invalidateSync();
-          if (res.previewTaskId) {
-            setActivePreviewTaskId(res.previewTaskId);
-          } else {
-            setToast("冲突已合并并推送到 GitLab");
-          }
-        }}
+      <SyncErrorDialog
+        task={failedTaskDialog}
+        retrying={busy}
+        onClose={() => setFailedTaskDialog(null)}
+        onRetry={handleRetryTask}
       />
     </section>
   );

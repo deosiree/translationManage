@@ -1,9 +1,16 @@
+import { ExternalLink } from "lucide-react";
 import type { SessionUser } from "@/modules/auth/domain/types";
 import { evaluateSyncPermissions } from "../domain/permissions";
-import type { BindingSyncState, SyncBindingItem, SyncOperation } from "../domain/types";
+import type {
+  BindingSyncState,
+  SyncBindingItem,
+  SyncOperation,
+  SyncTaskItem,
+} from "../domain/types";
 
 interface BindingTablePanelProps {
   bindings: readonly SyncBindingItem[];
+  tasks: readonly SyncTaskItem[];
   selectedBindingId: string | null;
   keyword: string;
   user: SessionUser | null;
@@ -18,7 +25,7 @@ const STATE_BADGE: Record<BindingSyncState, { label: string; cls: string }> = {
   synced: { label: "✓ 已同步", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
   upload: { label: "↑ 待上传", cls: "bg-sky-50 text-sky-700 border-sky-200" },
   download: { label: "↓ 待拉取", cls: "bg-indigo-50 text-indigo-700 border-indigo-200" },
-  pending: { label: "… 本地待提交", cls: "bg-amber-50 text-amber-800 border-amber-200" },
+  pending: { label: "… 待提交", cls: "bg-amber-50 text-amber-800 border-amber-200" },
   conflict: { label: "× 有冲突", cls: "bg-rose-50 text-rose-700 border-rose-200" },
   running: { label: "↻ 执行中", cls: "bg-blue-50 text-blue-700 border-blue-200" },
   stopping: { label: "Ⅱ 检查点停止中", cls: "bg-orange-50 text-orange-800 border-orange-200" },
@@ -26,6 +33,7 @@ const STATE_BADGE: Record<BindingSyncState, { label: string; cls: string }> = {
 
 export function BindingTablePanel({
   bindings,
+  tasks,
   selectedBindingId,
   keyword,
   user,
@@ -36,8 +44,8 @@ export function BindingTablePanel({
   onOpenConflict,
 }: BindingTablePanelProps) {
   return (
-    <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 bg-slate-50/70">
+    <div className="flex-1 min-w-0 h-full rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 bg-slate-50/70">
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
           <span className="font-semibold text-slate-800 mr-1">
             全部绑定关系 ({bindings.length})
@@ -52,7 +60,7 @@ export function BindingTablePanel({
             ↓ 待拉取
           </span>
           <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-amber-800">
-            … 本地待提交
+            … 待提交
           </span>
           <span className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-700">
             × 有冲突
@@ -69,10 +77,10 @@ export function BindingTablePanel({
         />
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="flex-1 min-h-0 overflow-auto">
         <table className="w-full text-left border-collapse text-xs">
-          <thead>
-            <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+          <thead className="sticky top-0 z-10 bg-slate-50">
+            <tr className="border-b border-slate-200 text-slate-600">
               <th className="py-2.5 px-3">状态</th>
               <th className="py-2.5 px-3">产品名称</th>
               <th className="py-2.5 px-3">分支</th>
@@ -86,12 +94,21 @@ export function BindingTablePanel({
               const badge = STATE_BADGE[row.state];
               const perms = evaluateSyncPermissions(user, row);
               const isSelected = selectedBindingId === row.id;
+              const existingQueuedOrRunning = tasks.find(
+                (t) =>
+                  t.bindingId === row.id &&
+                  (t.status === "waiting" ||
+                    t.status === "running" ||
+                    t.status === "conflict" ||
+                    t.status === "preview_pending" ||
+                    t.status === "stopping")
+              );
               return (
                 <tr
                   key={row.id}
                   onClick={() => onSelectBinding(row.id)}
                   className={`border-b border-slate-100 cursor-pointer hover:bg-slate-50 ${
-                    isSelected ? "bg-blue-50/50" : ""
+                    isSelected ? "bg-blue-50/60" : ""
                   }`}
                 >
                   <td className="py-2.5 px-3 whitespace-nowrap">
@@ -105,7 +122,22 @@ export function BindingTablePanel({
                     <div className="font-semibold text-slate-800">{row.productName}</div>
                     <div className="text-[11px] text-slate-500">{row.productPath}</div>
                   </td>
-                  <td className="py-2.5 px-3 font-mono text-slate-700">{row.branch}</td>
+                  <td className="py-2.5 px-3">
+                    <div className="font-mono text-slate-800">{row.branch}</div>
+                    {row.branchUrl && (
+                      <a
+                        href={row.branchUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center gap-0.5 text-[11px] text-blue-600 hover:underline max-w-[180px] truncate"
+                        title={row.branchUrl}
+                      >
+                        <span className="truncate">查看分支</span>
+                        <ExternalLink className="h-3 w-3 shrink-0" />
+                      </a>
+                    )}
+                  </td>
                   <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
                     +{row.aheadCount} / -{row.behindCount}
                   </td>
@@ -119,43 +151,55 @@ export function BindingTablePanel({
                     {row.state === "upload" && (
                       <button
                         type="button"
-                        disabled={!perms.canSync}
-                        title={perms.reasons.sync}
+                        disabled={!perms.canSync || Boolean(existingQueuedOrRunning)}
+                        title={
+                          existingQueuedOrRunning
+                            ? "该绑定已有进行中或排队中的任务，请勿重复提交"
+                            : perms.reasons.sync
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
                           onStartSync(row.id, "push");
                         }}
                         className="rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                       >
-                        Push
+                        {existingQueuedOrRunning ? "已排队" : "推送"}
                       </button>
                     )}
                     {row.state === "download" && (
                       <button
                         type="button"
-                        disabled={!perms.canSync}
-                        title={perms.reasons.sync}
+                        disabled={!perms.canSync || Boolean(existingQueuedOrRunning)}
+                        title={
+                          existingQueuedOrRunning
+                            ? "该绑定已有进行中或排队中的任务，请勿重复提交"
+                            : perms.reasons.sync
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
                           onStartSync(row.id, "pull");
                         }}
                         className="rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                       >
-                        Pull
+                        {existingQueuedOrRunning ? "已排队" : "拉取"}
                       </button>
                     )}
                     {row.state === "pending" && (
                       <button
                         type="button"
-                        disabled={!perms.canSync}
-                        title={perms.reasons.sync}
+                        disabled={!perms.canSync || Boolean(existingQueuedOrRunning)}
+                        title={
+                          existingQueuedOrRunning
+                            ? "该绑定已有进行中或排队中的任务，请勿重复提交"
+                            : perms.reasons.sync
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
                           onOpenPendingCommit(row.id);
                         }}
                         className="rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                       >
-                        提交并推送
+                        {existingQueuedOrRunning ? "已排队" : "提交并推送"}
                       </button>
                     )}
                     {row.state === "conflict" && row.taskId && (

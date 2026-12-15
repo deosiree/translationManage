@@ -27,6 +27,7 @@ export interface SyncPort {
     actorName: string
   ): Promise<SyncWorkspaceSnapshot>;
   requestAbortTask(taskId: string): Promise<SyncWorkspaceSnapshot>;
+  cancelWaitingTask(taskId: string): Promise<SyncWorkspaceSnapshot>;
   completeStoppingCheckpoint(taskId: string): Promise<SyncWorkspaceSnapshot>;
   retryTask(taskId: string, actorName: string): Promise<SyncWorkspaceSnapshot>;
 
