@@ -78,4 +78,25 @@ describe("entries MockEntriesAdapter", () => {
     });
     expect(afterReset.items[0]?.translations.english).not.toBe("Updated busbar voltage");
   });
+
+  it("filters strictly by real entry IDs when includeIds is present", async () => {
+    const adapter = new MockEntriesAdapter();
+    const initial = await adapter.queryEntries({
+      productId: "prod-develop",
+      filter: {},
+      page: 1,
+      pageSize: 2,
+    });
+    const entryId = initial.items[0]?.id;
+    expect(entryId).toBeDefined();
+    if (!entryId) return;
+    const filtered = await adapter.queryEntries({
+      productId: "prod-develop",
+      filter: { includeIds: [entryId, "not-a-real-entry-id"] },
+      page: 1,
+      pageSize: 20,
+    });
+    expect(filtered.items.map((entry) => entry.id)).toEqual([entryId]);
+    expect(filtered.total).toBe(1);
+  });
 });

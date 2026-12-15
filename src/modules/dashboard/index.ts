@@ -1,10 +1,22 @@
 export type { DashboardPort } from "./domain/port";
 export type {
   DashboardBranchOption,
+  DashboardCompletenessBreakdown,
+  DashboardCompletenessScope,
+  DashboardCredibilityBucket,
   DashboardDataSource,
-  DashboardFilterQuery,
+  DashboardFileIssueSummary,
+  DashboardHistoryRangeOption,
+  DashboardIssueRow,
+  DashboardIssueRuleId,
+  DashboardIssueSeverity,
+  DashboardIssueSyncState,
+  DashboardJumpCapability,
   DashboardLanguagePreview,
-  DashboardPreviewSnapshot,
-  DashboardProjectOption,
+  DashboardProductTreeNode,
+  DashboardQualityQuery,
+  DashboardQualitySnapshot,
+  DashboardReviewBucket,
+  DashboardReviewStatusId,
 } from "./domain/types";
 export { DashboardPage } from "./pages/DashboardPage";

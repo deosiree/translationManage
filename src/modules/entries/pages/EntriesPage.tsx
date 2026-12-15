@@ -1,6 +1,8 @@
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { EntriesJumpSearch } from "@/shared/contracts/dashboardJump";
+import { resolveEntriesJumpSearch } from "@/shared/contracts/dashboardJump";
 import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 import { EntryFilterBar } from "../components/EntryFilterBar";
 import { EntryProductTree } from "../components/EntryProductTree";
@@ -12,10 +14,47 @@ import { useEntriesWorkspace } from "../hooks/useEntriesWorkspace";
 
 export function EntriesPage() {
   const navigate = useNavigate();
-  const search = useSearch({ strict: false }) as { product?: string };
+  const search = useSearch({ strict: false }) as EntriesJumpSearch;
   const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
-  const ws = useEntriesWorkspace(search.product);
+  const selectedIdsSignature = search.selectedIds?.join(",");
+  const resolvedJump = useMemo(
+    () =>
+      resolveEntriesJumpSearch({
+        product: search.product,
+        onlySelected: search.onlySelected,
+        from: search.from,
+        filterSummary: search.filterSummary,
+        selectionRef: search.selectionRef,
+        selectedIds: selectedIdsSignature ? selectedIdsSignature.split(",") : undefined,
+      }),
+    [
+      search.product,
+      search.onlySelected,
+      search.from,
+      search.filterSummary,
+      search.selectionRef,
+      selectedIdsSignature,
+    ]
+  );
+  const ws = useEntriesWorkspace(resolvedJump);
   const [commitNote, setCommitNote] = useState("");
+
+  function handleExitJumpSelection() {
+    ws.exitJumpSelection();
+    void navigate({ to: "/entries", search: { product: ws.selectedProductId }, replace: true });
+  }
+
+  function handleSelectProduct(productId: string) {
+    ws.selectProduct(productId);
+    if (
+      ws.isJumpSelectionActive ||
+      search.onlySelected ||
+      search.selectionRef ||
+      search.selectedIds?.length
+    ) {
+      void navigate({ to: "/entries", search: { product: productId }, replace: true });
+    }
+  }
 
   useEffect(() => {
     setSubLabel(ws.selectedProduct?.name ?? null);
@@ -39,7 +78,7 @@ export function EntriesPage() {
       <EntryProductTree
         tree={ws.tree}
         selectedProductId={ws.selectedProductId}
-        onSelectProduct={ws.selectProduct}
+        onSelectProduct={handleSelectProduct}
         loading={ws.loadingTree}
       />
 
@@ -67,6 +106,39 @@ export function EntriesPage() {
                 className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {ws.isJumpSelectionActive && ws.jumpIncludeIds && (
+          <div
+            role="status"
+            className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs text-indigo-900 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div>
+              <div className="font-semibold">
+                已从首页仪表盘带入 {ws.jumpIncludeIds.length}{" "}
+                条问题词条（当前仅展示带入项，已默认勾选）
+              </div>
+              {ws.jumpMeta?.filterSummary && (
+                <div className="mt-1 text-indigo-700">来源摘要：{ws.jumpMeta.filterSummary}</div>
+              )}
+            </div>
+            <div className="flex items-center gap-3">
+              <Link
+                to="/dashboard"
+                search={{ product: ws.selectedProductId }}
+                className="font-medium text-indigo-700 hover:underline"
+              >
+                返回首页仪表盘
+              </Link>
+              <button
+                type="button"
+                onClick={handleExitJumpSelection}
+                className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 font-medium text-indigo-800 hover:bg-indigo-100"
+              >
+                退出仅看选中，恢复全部词条
               </button>
             </div>
           </div>

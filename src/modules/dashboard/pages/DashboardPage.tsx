@@ -1,47 +1,99 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { PackageX } from "lucide-react";
+import { useEffect, useState } from "react";
+import { buildEntriesJumpSearch } from "@/shared/contracts/dashboardJump";
+import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 import { getDashboardPort } from "../adapters";
-import type { DashboardDataSource } from "../domain/types";
+import { CompletenessCard } from "../components/CompletenessCard";
+import { CredibilityAndReviewCards } from "../components/CredibilityAndReviewCards";
+import { DashboardProductTree } from "../components/DashboardProductTree";
+import { DashboardToolbar } from "../components/DashboardToolbar";
+import {
+  type IssueDrilldownFilterState,
+  IssueDrilldownPanel,
+} from "../components/IssueDrilldownPanel";
+import type {
+  DashboardCompletenessScope,
+  DashboardDataSource,
+  DashboardIssueRuleId,
+  DashboardReviewStatusId,
+} from "../domain/types";
+
+const INITIAL_DRILLDOWN_FILTER: IssueDrilldownFilterState = {
+  filePath: null,
+  moduleName: null,
+  ruleId: null,
+  reviewStatusId: null,
+  category: "all",
+  severity: "all",
+  language: "",
+  keyword: "",
+};
 
 export function DashboardPage() {
   const navigate = useNavigate();
+  const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
   const search = useSearch({ strict: false }) as {
+    product?: string;
     project?: string;
     source?: DashboardDataSource;
     branch?: string;
+    range?: string;
   };
 
-  const { data: projects = [], isLoading: loadingProjects } = useQuery({
-    queryKey: ["dashboard", "projects"],
-    queryFn: () => getDashboardPort().listProjectOptions(),
+  const selectedProductId = search.product ?? search.project ?? "prod-develop";
+  const selectedSource: DashboardDataSource = search.source === "db" ? "db" : "git";
+
+  const [completenessScope, setCompletenessScope] =
+    useState<DashboardCompletenessScope>("internal_zh");
+  const [drillFilter, setDrillFilter] =
+    useState<IssueDrilldownFilterState>(INITIAL_DRILLDOWN_FILTER);
+
+  const treeQuery = useQuery({
+    queryKey: ["dashboard", "tree"],
+    queryFn: () => getDashboardPort().getProductTree(),
   });
 
-  const selectedProject = projects.find((p) => p.id === search.project) ?? projects[0];
-  const selectedSource: DashboardDataSource = search.source === "db" ? "db" : "git";
-  const selectedBranch =
-    selectedProject?.branches.find((b) => b.name === search.branch) ?? selectedProject?.branches[0];
-
-  const { data: snapshot, isLoading: loadingSnapshot } = useQuery({
+  const snapshotQuery = useQuery({
     queryKey: [
       "dashboard",
-      "preview",
-      selectedProject?.id ?? "",
+      "quality",
+      selectedProductId,
       selectedSource,
-      selectedBranch?.name ?? "",
+      search.branch ?? "",
+      search.range ?? "",
     ],
-    enabled: Boolean(selectedProject && selectedBranch),
     queryFn: () =>
-      getDashboardPort().getPreviewSnapshot({
-        projectId: selectedProject?.id ?? "",
+      getDashboardPort().getQualitySnapshot({
+        productId: selectedProductId,
         source: selectedSource,
-        branch: selectedBranch?.name ?? "",
+        branch: search.branch,
+        rangeId: search.range,
       }),
   });
 
-  function updateFilters(next: {
-    project?: string;
+  const snapshot = snapshotQuery.data;
+
+  useEffect(() => {
+    if (!snapshot) {
+      return;
+    }
+    const sourceLabel = snapshot.source === "git" ? "Git 端" : "DB 端";
+    setSubLabel(`${snapshot.product.name} · ${sourceLabel}`);
+  }, [snapshot, setSubLabel]);
+
+  useEffect(() => {
+    return () => {
+      setSubLabel(null);
+    };
+  }, [setSubLabel]);
+
+  function updateRouteSearch(next: {
+    product?: string;
     source?: DashboardDataSource;
     branch?: string;
+    range?: string;
   }) {
     void navigate({
       to: "/dashboard",
@@ -50,170 +102,184 @@ export function DashboardPage() {
     });
   }
 
+  function handleSelectProduct(productId: string) {
+    setDrillFilter(INITIAL_DRILLDOWN_FILTER);
+    updateRouteSearch({
+      product: productId,
+      source: selectedSource,
+    });
+  }
+
+  function handleChangeSource(source: DashboardDataSource) {
+    setDrillFilter((prev) => ({
+      ...prev,
+      reviewStatusId: source === "git" ? null : prev.reviewStatusId,
+      category: source === "git" && prev.category === "review" ? "all" : prev.category,
+    }));
+    updateRouteSearch({
+      product: selectedProductId,
+      source,
+      branch: source === "git" ? snapshot?.branch?.name : undefined,
+      range: source === "git" ? snapshot?.range?.id : undefined,
+    });
+  }
+
+  function handleChangeBranch(branchName: string) {
+    setDrillFilter(INITIAL_DRILLDOWN_FILTER);
+    updateRouteSearch({
+      product: selectedProductId,
+      source: "git",
+      branch: branchName,
+      range: "latest",
+    });
+  }
+
+  function handleChangeRange(rangeId: string) {
+    setDrillFilter(INITIAL_DRILLDOWN_FILTER);
+    updateRouteSearch({
+      product: selectedProductId,
+      source: "git",
+      branch: snapshot?.branch?.name,
+      range: rangeId,
+    });
+  }
+
+  function handleSelectRule(ruleId: DashboardIssueRuleId) {
+    setDrillFilter((prev) => {
+      const nextRule = prev.ruleId === ruleId ? null : ruleId;
+      return {
+        ...prev,
+        ruleId: nextRule,
+        reviewStatusId: null,
+        category: nextRule ? "eval" : "all",
+      };
+    });
+  }
+
+  function handleSelectReviewStatus(statusId: DashboardReviewStatusId) {
+    setDrillFilter((prev) => {
+      const nextStatus = prev.reviewStatusId === statusId ? null : statusId;
+      return {
+        ...prev,
+        reviewStatusId: nextStatus,
+        ruleId: null,
+        category: nextStatus ? "review" : "all",
+      };
+    });
+  }
+
+  function handleSelectModule(moduleName: string) {
+    setDrillFilter((prev) => ({
+      ...prev,
+      moduleName: prev.moduleName === moduleName ? null : moduleName,
+      filePath: null,
+    }));
+  }
+
+  function handleJumpToEntries(entryIds: string[], filterSummary: string) {
+    if (!snapshot) return;
+    const jumpSearch = buildEntriesJumpSearch({
+      productId: snapshot.product.id,
+      entryIds,
+      source: snapshot.source,
+      branch: snapshot.branch?.name,
+      filterSummary,
+      createdAt: new Date().toISOString(),
+    });
+    void navigate({
+      to: "/entries",
+      search: jumpSearch,
+    });
+  }
+
   return (
-    <section className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <select
-          aria-label="选择项目"
-          value={selectedProject?.id ?? ""}
-          onChange={(e) => {
-            const nextProj = projects.find((p) => p.id === e.target.value);
-            updateFilters({
-              project: e.target.value,
-              source: selectedSource,
-              branch: nextProj?.branches[0]?.name ?? "",
-            });
-          }}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
-        >
-          {projects.map((proj) => (
-            <option key={proj.id} value={proj.id}>
-              项目：{proj.name}
-            </option>
-          ))}
-        </select>
+    <section className="flex items-start gap-4">
+      <DashboardProductTree
+        tree={treeQuery.data ?? []}
+        selectedProductId={snapshot?.product.id ?? selectedProductId}
+        onSelectProduct={handleSelectProduct}
+        loading={treeQuery.isLoading}
+      />
 
-        <fieldset
-          aria-label="选择数据源"
-          className="inline-flex m-0 rounded-lg border border-slate-300 bg-white p-0.5 text-xs"
-        >
-          <button
-            type="button"
-            onClick={() =>
-              updateFilters({
-                project: selectedProject?.id,
-                source: "git",
-                branch: selectedBranch?.name,
-              })
-            }
-            className={`rounded-md px-2.5 py-1 font-medium cursor-pointer transition-colors ${
-              selectedSource === "git"
-                ? "bg-blue-600 text-white"
-                : "text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            Git 端
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              updateFilters({
-                project: selectedProject?.id,
-                source: "db",
-                branch: selectedBranch?.name,
-              })
-            }
-            className={`rounded-md px-2.5 py-1 font-medium cursor-pointer transition-colors ${
-              selectedSource === "db"
-                ? "bg-blue-600 text-white"
-                : "text-slate-600 hover:bg-slate-100"
-            }`}
-          >
-            DB 端
-          </button>
-        </fieldset>
+      <div className="flex-1 min-w-0 space-y-4">
+        {snapshotQuery.isLoading || !snapshot ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
+            正在加载翻译质量仪表盘...
+          </div>
+        ) : (
+          <>
+            <DashboardToolbar
+              snapshot={snapshot}
+              selectedSource={selectedSource}
+              onChangeSource={handleChangeSource}
+              onChangeBranch={handleChangeBranch}
+              onChangeRange={handleChangeRange}
+            />
 
-        <select
-          aria-label="选择分支"
-          value={selectedBranch?.name ?? ""}
-          onChange={(e) =>
-            updateFilters({
-              project: selectedProject?.id,
-              source: selectedSource,
-              branch: e.target.value,
-            })
-          }
-          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-mono text-slate-800 focus:border-blue-600 focus:outline-none"
-        >
-          {(selectedProject?.branches ?? []).map((branch) => (
-            <option key={branch.name} value={branch.name}>
-              分支：{branch.name}
-            </option>
-          ))}
-        </select>
+            {snapshot.isEmptyProduct ? (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center space-y-3">
+                <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-500">
+                  <PackageX className="h-5 w-5" />
+                </div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  产品「{snapshot.product.name}」暂无词条与翻译体检记录
+                </h3>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">{snapshot.note}</p>
+                <div className="flex items-center justify-center gap-3 pt-1 text-xs">
+                  <Link
+                    to="/sync"
+                    search={{ product: snapshot.product.name }}
+                    className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-medium text-white hover:bg-blue-700"
+                  >
+                    前往同步管理绑定分支
+                  </Link>
+                  <Link
+                    to="/entries"
+                    search={{ product: snapshot.product.id }}
+                    className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    查看词条管理
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+                  <div className="xl:col-span-6">
+                    <CompletenessCard
+                      activeScope={completenessScope}
+                      completeness={snapshot.completeness}
+                      selectedModuleName={drillFilter.moduleName}
+                      onChangeScope={setCompletenessScope}
+                      onSelectModule={handleSelectModule}
+                    />
+                  </div>
+                  <div className="xl:col-span-6">
+                    <CredibilityAndReviewCards
+                      source={snapshot.source}
+                      credibility={snapshot.credibility}
+                      reviewSummary={snapshot.reviewSummary}
+                      activeRuleId={drillFilter.ruleId}
+                      activeReviewStatusId={drillFilter.reviewStatusId}
+                      onSelectRule={handleSelectRule}
+                      onSelectReviewStatus={handleSelectReviewStatus}
+                    />
+                  </div>
+                </div>
+
+                <IssueDrilldownPanel
+                  key={`${snapshot.product.id}|${snapshot.source}|${snapshot.branch?.name ?? ""}|${snapshot.range?.id ?? ""}`}
+                  snapshot={snapshot}
+                  filter={drillFilter}
+                  onUpdateFilter={(patch) => setDrillFilter((prev) => ({ ...prev, ...patch }))}
+                  onClearFilter={() => setDrillFilter(INITIAL_DRILLDOWN_FILTER)}
+                  onJumpToEntries={handleJumpToEntries}
+                />
+              </>
+            )}
+          </>
+        )}
       </div>
-
-      {loadingProjects || loadingSnapshot || !snapshot ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
-          正在加载...
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-800">版本概览</h3>
-              <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
-                {snapshot.source === "git" ? "Git 交付态" : "DB 编辑态"}
-              </span>
-            </div>
-            <div className="space-y-1.5 text-xs text-slate-600">
-              <div>
-                项目路径：
-                <span className="text-slate-900 font-medium">{snapshot.project.path}</span>
-              </div>
-              <div>
-                目标分支：<span className="font-mono text-slate-900">{snapshot.branch.name}</span>
-              </div>
-              <div>
-                同步状态：
-                <span className="font-medium text-slate-900">{snapshot.branch.syncState}</span>
-                （+{snapshot.branch.aheadCount} / -{snapshot.branch.behindCount}）
-              </div>
-              <div>
-                最近提交：<span className="font-mono">{snapshot.branch.lastCommitHash}</span>
-              </div>
-              <div>
-                综合完成率：
-                <span className="text-sm font-bold text-slate-900 ml-1">
-                  {snapshot.overallRate}%
-                </span>
-                （共 {snapshot.totalEntries} 条）
-              </div>
-            </div>
-            <div className="pt-2 border-t border-slate-100">
-              <Link to="/sync" className="text-xs font-medium text-blue-600 hover:underline">
-                前往同步管理 →
-              </Link>
-            </div>
-          </div>
-
-          <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                  <th className="py-2.5 px-3">语种</th>
-                  <th className="py-2.5 px-3">已翻译 / 总词条</th>
-                  <th className="py-2.5 px-3">完成率</th>
-                  <th className="py-2.5 px-3">进度预览</th>
-                </tr>
-              </thead>
-              <tbody>
-                {snapshot.languages.map((row) => (
-                  <tr key={row.language} className="border-b border-slate-100">
-                    <td className="py-2.5 px-3 font-mono font-medium text-slate-800">
-                      {row.language}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-600">
-                      {row.translatedCount} / {row.totalCount}
-                    </td>
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">
-                      {row.completionRate}%
-                    </td>
-                    <td className="py-2.5 px-3 w-44">
-                      <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
-                        <div
-                          className="h-full bg-blue-600"
-                          style={{ width: `${row.completionRate}%` }}
-                        />
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
     </section>
   );
 }

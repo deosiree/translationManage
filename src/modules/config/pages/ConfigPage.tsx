@@ -1,12 +1,25 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link, useSearch } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { findProductById, PRODUCT_TREE_SEED } from "@/modules/entries/adapters/productTreeSeed";
 import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 import { getConfigPort } from "../adapters";
 import { EnvironmentConfigPanel } from "../components/EnvironmentConfigPanel";
 import type { ConfigTabId } from "../domain/types";
 
+const CONFIG_TAB_IDS: readonly ConfigTabId[] = [
+  "tasks",
+  "users",
+  "roles",
+  "dictionaries",
+  "environment",
+];
+
 export function ConfigPage() {
-  const [activeTab, setActiveTab] = useState<ConfigTabId>("tasks");
+  const search = useSearch({ strict: false }) as { product?: string; tab?: ConfigTabId };
+  const [activeTab, setActiveTab] = useState<ConfigTabId>(
+    search.tab && CONFIG_TAB_IDS.includes(search.tab) ? search.tab : "tasks"
+  );
   const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
 
   const { data, isLoading } = useQuery({
@@ -15,6 +28,12 @@ export function ConfigPage() {
   });
 
   const activeInfo = data?.tabs.find((tab) => tab.id === activeTab);
+
+  useEffect(() => {
+    if (search.tab && CONFIG_TAB_IDS.includes(search.tab)) setActiveTab(search.tab);
+  }, [search.tab]);
+
+  const focusedProduct = search.product ? findProductById(PRODUCT_TREE_SEED, search.product) : null;
 
   useEffect(() => {
     setSubLabel(activeInfo?.label ?? null);
@@ -36,6 +55,18 @@ export function ConfigPage() {
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
+      {search.product?.trim() && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-100 bg-indigo-50 px-3 py-2 text-xs text-indigo-800">
+          <span>来自首页仪表盘 · 当前配置关注产品：{focusedProduct?.name ?? search.product}</span>
+          <Link
+            to="/dashboard"
+            search={{ product: search.product }}
+            className="font-medium hover:underline"
+          >
+            返回首页仪表盘
+          </Link>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3" role="tablist">
         {data.tabs.map((tab) => (
           <button

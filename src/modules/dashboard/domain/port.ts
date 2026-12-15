@@ -1,10 +1,7 @@
-import type {
-  DashboardFilterQuery,
-  DashboardPreviewSnapshot,
-  DashboardProjectOption,
-} from "./types";
+import type { ProductTreeNode } from "@/modules/entries";
+import type { DashboardQualityQuery, DashboardQualitySnapshot } from "./types";
 
 export interface DashboardPort {
-  listProjectOptions(): Promise<DashboardProjectOption[]>;
-  getPreviewSnapshot(query: DashboardFilterQuery): Promise<DashboardPreviewSnapshot>;
+  getProductTree(): Promise<ProductTreeNode[]>;
+  getQualitySnapshot(query: DashboardQualityQuery): Promise<DashboardQualitySnapshot>;
 }

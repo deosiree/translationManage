@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getEntriesPort } from "../adapters";
 import {
   DEFAULT_VISIBLE_COLUMN_KEYS,
@@ -81,22 +81,71 @@ export interface EntriesBanner {
   showSyncLink: boolean;
 }
 
+export interface EntriesWorkspaceInitialOptions {
+  productId?: string;
+  entryIds?: readonly string[];
+  onlySelected?: boolean;
+  fromDashboard?: boolean;
+  filterSummary?: string;
+}
+
 export type PreTranslateTarget = { mode: "batch" } | { mode: "single"; entry: EntryRecord } | null;
 
-export function useEntriesWorkspace(initialProductId?: string) {
+export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOptions) {
+  const initialOptions = typeof initial === "string" ? { productId: initial } : (initial ?? {});
+  const initProductId = initialOptions.productId?.trim() || undefined;
+  const entryIdsSignature = initialOptions.entryIds?.join(",") ?? "";
+  const initEntryIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          entryIdsSignature
+            .split(",")
+            .map((id) => id.trim())
+            .filter(Boolean)
+        )
+      ),
+    [entryIdsSignature]
+  );
+  const initOnlySelected = Boolean(initialOptions.onlySelected);
+  const initFromDashboard = Boolean(initialOptions.fromDashboard);
+  const initFilterSummary = initialOptions.filterSummary?.trim() || undefined;
+  const jumpSignature = JSON.stringify([
+    initProductId,
+    initOnlySelected,
+    initFromDashboard,
+    initEntryIds,
+    initFilterSummary,
+  ]);
   const queryClient = useQueryClient();
 
-  const [selectedProductId, setSelectedProductId] = useState(initialProductId || "prod-develop");
+  const [selectedProductId, setSelectedProductId] = useState(initProductId || "prod-develop");
   const [draftFilter, setDraftFilter] = useState<EntryQueryFilter>({});
   const [appliedFilter, setAppliedFilter] = useState<EntryQueryFilter>({});
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [selection, setSelection] = useState<CrossPageSelection>(() => createEmptySelection());
+  const [jumpIncludeIds, setJumpIncludeIds] = useState<string[] | null>(() =>
+    initOnlySelected && initEntryIds.length > 0 ? initEntryIds : null
+  );
+  const [jumpMeta, setJumpMeta] = useState<{
+    fromDashboard: boolean;
+    filterSummary?: string;
+  } | null>(() =>
+    initOnlySelected && initEntryIds.length > 0
+      ? { fromDashboard: initFromDashboard, filterSummary: initFilterSummary }
+      : null
+  );
+  const [selection, setSelection] = useState<CrossPageSelection>(() =>
+    initOnlySelected && initEntryIds.length > 0
+      ? { mode: "include", ids: new Set(initEntryIds) }
+      : createEmptySelection()
+  );
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [preTranslateTarget, setPreTranslateTarget] = useState<PreTranslateTarget>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [commitModalOpen, setCommitModalOpen] = useState(false);
   const [banner, setBanner] = useState<EntriesBanner | null>(null);
+  const lastAppliedJumpRef = useRef<string | null>(null);
 
   const [visibleFilters, setVisibleFiltersState] = useState<FilterConditionKey[]>(() =>
     readStoredKeys(FILTER_PREF_KEY, DEFAULT_VISIBLE_FILTER_KEYS, [
@@ -139,30 +188,48 @@ export function useEntriesWorkspace(initialProductId?: string) {
   });
 
   useEffect(() => {
-    if (!initialProductId || !treeQuery.data) {
+    if (!treeQuery.data || lastAppliedJumpRef.current === jumpSignature) {
       return;
     }
-    const matched = findProductNode(treeQuery.data, initialProductId);
+    const [productId, onlySelected, fromDashboard, entryIds, filterSummary] = JSON.parse(
+      jumpSignature
+    ) as [string | undefined, boolean, boolean, string[], string | undefined];
+    const matched = productId ? findProductNode(treeQuery.data, productId) : null;
     if (matched) {
       setSelectedProductId(matched.id);
-      setPage(1);
-      setSelection(createEmptySelection());
-      setEditingEntryId(null);
     }
-  }, [initialProductId, treeQuery.data]);
+    if (onlySelected && entryIds.length > 0) {
+      setJumpIncludeIds(entryIds);
+      setJumpMeta({ fromDashboard, filterSummary });
+      setSelection({ mode: "include", ids: new Set(entryIds) });
+      setPage(1);
+      setEditingEntryId(null);
+    } else {
+      setJumpIncludeIds(null);
+      setJumpMeta(null);
+    }
+    lastAppliedJumpRef.current = jumpSignature;
+  }, [jumpSignature, treeQuery.data]);
 
   const selectedProduct = useMemo(
     () => findProductNode(treeQuery.data ?? [], selectedProductId),
     [treeQuery.data, selectedProductId]
   );
 
+  const effectiveFilter = useMemo<EntryQueryFilter>(() => {
+    if (jumpIncludeIds && jumpIncludeIds.length > 0) {
+      return { ...appliedFilter, includeIds: jumpIncludeIds };
+    }
+    return appliedFilter;
+  }, [appliedFilter, jumpIncludeIds]);
+
   const entriesQuery = useQuery({
-    queryKey: ["entries", "list", selectedProductId, appliedFilter, page, pageSize],
+    queryKey: ["entries", "list", selectedProductId, effectiveFilter, page, pageSize],
     enabled: Boolean(selectedProductId),
     queryFn: () =>
       getEntriesPort().queryEntries({
         productId: selectedProductId,
-        filter: appliedFilter,
+        filter: effectiveFilter,
         page,
         pageSize,
       }),
@@ -191,6 +258,16 @@ export function useEntriesWorkspace(initialProductId?: string) {
     setSelection(createEmptySelection());
     setEditingEntryId(null);
     setBanner(null);
+    setJumpIncludeIds(null);
+    setJumpMeta(null);
+  }, []);
+
+  const exitJumpSelection = useCallback(() => {
+    setJumpIncludeIds(null);
+    setJumpMeta(null);
+    setSelection(createEmptySelection());
+    setPage(1);
+    setEditingEntryId(null);
   }, []);
 
   const applySearch = useCallback(
@@ -306,6 +383,10 @@ export function useEntriesWorkspace(initialProductId?: string) {
     tree: treeQuery.data ?? [],
     loadingTree: treeQuery.isLoading,
     selectedProductId,
+    jumpIncludeIds,
+    isJumpSelectionActive: Boolean(jumpIncludeIds && jumpIncludeIds.length > 0),
+    jumpMeta,
+    exitJumpSelection,
     selectedProduct,
     draftFilter,
     setDraftFilter,

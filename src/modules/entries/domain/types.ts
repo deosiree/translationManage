@@ -42,6 +42,7 @@ export interface EntryEditablePatch {
 }
 
 export interface EntryQueryFilter {
+  includeIds?: readonly string[];
   entry?: string;
   language?: EntryLanguageCode | "";
   translateStatus?: TranslateStatus | "";
