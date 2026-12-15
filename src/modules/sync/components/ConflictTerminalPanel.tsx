@@ -8,6 +8,7 @@ interface ConflictTerminalPanelProps {
   branch: string;
   remoteUrl: string;
   permissions: SyncEffectivePermissions;
+  onCollapsedChange: (collapsed: boolean) => void;
   onAppendLogs: (
     logs: readonly { text: string; tone: "info" | "command" | "error" }[]
   ) => Promise<void>;
@@ -19,6 +20,7 @@ export function ConflictTerminalPanel({
   branch,
   remoteUrl,
   permissions,
+  onCollapsedChange,
   onAppendLogs,
   onAbortMerge,
 }: ConflictTerminalPanelProps) {
@@ -38,7 +40,10 @@ export function ConflictTerminalPanel({
 
   async function runCommand(cmdText: string) {
     if (!cmdText.trim()) return;
-    setCollapsed(false);
+    if (collapsed) {
+      setCollapsed(false);
+      onCollapsedChange(false);
+    }
     const result = evaluateTerminalCommand({
       command: cmdText,
       branch,
@@ -54,11 +59,11 @@ export function ConflictTerminalPanel({
   }
 
   return (
-    <section className="rounded-lg border border-slate-700 bg-slate-900 text-slate-200 overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 bg-slate-800 px-3 py-2">
+    <section className="h-full min-h-0 flex flex-col rounded-lg border border-slate-700 bg-slate-900 text-slate-200 overflow-hidden">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 bg-slate-800 px-3 py-2">
         <div className="flex items-center gap-2 text-[11px] font-semibold">
           <Terminal className="h-3.5 w-3.5 text-emerald-400" />
-          <span>Bash · 隔离工作树（白名单 Git）</span>
+          <span>终端 · 隔离工作树（白名单 Git）</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1">
@@ -75,7 +80,11 @@ export function ConflictTerminalPanel({
           <button
             type="button"
             aria-label={collapsed ? "展开终端" : "折叠终端"}
-            onClick={() => setCollapsed((v) => !v)}
+            onClick={() => {
+              const next = !collapsed;
+              setCollapsed(next);
+              onCollapsedChange(next);
+            }}
             className="ml-1 rounded p-1 text-slate-300 hover:bg-slate-700 cursor-pointer"
           >
             {collapsed ? (
@@ -88,7 +97,7 @@ export function ConflictTerminalPanel({
       </div>
 
       {!collapsed && (
-        <div className="p-3 space-y-2">
+        <div className="flex-1 min-h-0 flex flex-col p-3 space-y-2 overflow-hidden">
           {notice && (
             <div className="rounded bg-rose-950/70 border border-rose-700 px-2.5 py-1 text-[11px] text-rose-200">
               {notice}
@@ -96,7 +105,7 @@ export function ConflictTerminalPanel({
           )}
           <div
             aria-live="polite"
-            className="max-h-28 overflow-y-auto space-y-1 font-mono text-[11px] leading-relaxed"
+            className="min-h-0 flex-1 overflow-y-auto space-y-1 font-mono text-[11px] leading-relaxed"
           >
             {session.terminalLogs.map((line) => (
               <div
@@ -121,14 +130,14 @@ export function ConflictTerminalPanel({
               setInput("");
               void runCommand(cmd);
             }}
-            className="flex gap-2"
+            className="shrink-0 flex gap-2"
           >
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="输入白名单 Git 命令（如 git status）"
-              aria-label="Git 命令"
+              aria-label="终端命令"
               className="flex-1 rounded border border-slate-600 bg-slate-800 px-2.5 py-1.5 font-mono text-[11px] text-slate-100 focus:border-blue-400 focus:outline-none"
             />
             <button

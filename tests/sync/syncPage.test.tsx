@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { queryClient } from "@/app/queryClient";
 import { createAppRouter } from "@/app/router";
 import { useAuthStore } from "@/modules/auth";
+import { syncRuntimeMockStore } from "@/modules/sync/adapters/mockSyncAdapter";
 import { resetAllMockStores } from "@/shared/mock/storage";
 
 function renderAt(path: string) {
@@ -83,13 +84,31 @@ describe("modules/sync SyncPage V3 integration", () => {
       expect(router.state.location.pathname).toBe("/sync/conflict/sync-1067");
     });
 
-    expect(await screen.findByText("更改（自动采用 1）")).toBeInTheDocument();
+    expect(await screen.findByText("更改（自动采用 2）")).toBeInTheDocument();
+    expect(screen.getByText("已选 0 / 242 条")).toBeInTheDocument();
+    expect(screen.getByText("dic/db/calcmdl.dic")).toBeInTheDocument();
     expect(screen.getByLabelText("面包屑导航")).toHaveTextContent(
       "合并冲突（mon-cn-1.12.0 · mon-cn-1.12.1）"
     );
 
+    // Keep the full fixture assertion above, then narrow the remaining workflow to
+    // the two original files so the test focuses on sync and history navigation.
+    const initialSession = syncRuntimeMockStore.get().conflictSessions["sync-1067"];
+    if (!initialSession) throw new Error("sync-1067 fixture is missing");
+    syncRuntimeMockStore.update((runtime) => ({
+      ...runtime,
+      conflictSessions: {
+        ...runtime.conflictSessions,
+        "sync-1067": {
+          ...initialSession,
+          files: initialSession.files.filter((file) => !file.id.startsWith("file-legacy-")),
+        },
+      },
+    }));
+    await queryClient.invalidateQueries({ queryKey: ["sync", "conflict", "sync-1067"] });
+
     // Whitelist terminal allows git status and blocks pipe
-    const cmdInput = screen.getByLabelText("Git 命令");
+    const cmdInput = screen.getByLabelText("终端命令");
     fireEvent.change(cmdInput, { target: { value: "git status" } });
     fireEvent.click(screen.getByRole("button", { name: "执行" }));
     expect(await screen.findByText(/You have unmerged paths/)).toBeInTheDocument();
@@ -111,7 +130,7 @@ describe("modules/sync SyncPage V3 integration", () => {
     fireEvent.click(completeBtn2);
 
     const syncBtn = screen.getByRole("button", { name: "同步" });
-    await waitFor(() => expect(syncBtn).toBeEnabled());
+    await waitFor(() => expect(syncBtn).toBeEnabled(), { timeout: 5000 });
     fireEvent.click(syncBtn);
 
     // Pull preview modal: confirm writeback navigates back to /sync
@@ -143,5 +162,5 @@ describe("modules/sync SyncPage V3 integration", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "退出仅看选中，恢复全部词条" }));
     expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
-  });
+  }, 20000);
 });

@@ -72,6 +72,8 @@ export function SyncConflictPage() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(300);
   const [codeSplitPct, setCodeSplitPct] = useState(50);
+  const [terminalHeightPx, setTerminalHeightPx] = useState(236);
+  const [terminalCollapsed, setTerminalCollapsed] = useState(false);
 
   const workspaceQuery = useQuery({
     queryKey: ["sync", "workspace"],
@@ -282,442 +284,471 @@ export function SyncConflictPage() {
       </header>
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        <div className="flex-1 min-w-0 flex flex-col min-h-0 overflow-y-auto p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
-            <div>
-              当前文件：<strong className="font-mono text-slate-900">{activeFile.path}</strong>
-              {activeFile.noConflictAutoMerged && (
-                <span className="ml-2 rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
-                  无冲突已自动采用
-                </span>
-              )}
-              {activeFile.completed && !activeFile.noConflictAutoMerged && (
-                <span className="ml-2 rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
-                  已完成并锁定
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                disabled={
-                  !permissions.canConflict ||
-                  fileBlockedByMapping ||
-                  activeFile.completed ||
-                  Boolean(activeFile.noConflictAutoMerged)
-                }
-                onClick={() =>
-                  void getSyncPort()
-                    .applyAllConflictFile(taskId, activeFile.id, "incoming")
-                    .then(refreshAll)
-                }
-                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
-              >
-                全部接受传入
-              </button>
-              <button
-                type="button"
-                disabled={
-                  !permissions.canConflict ||
-                  fileBlockedByMapping ||
-                  activeFile.completed ||
-                  Boolean(activeFile.noConflictAutoMerged)
-                }
-                onClick={() =>
-                  void getSyncPort()
-                    .applyAllConflictFile(taskId, activeFile.id, "current")
-                    .then(refreshAll)
-                }
-                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
-              >
-                全部接受当前
-              </button>
-              <button
-                type="button"
-                disabled={
-                  !permissions.canConflict ||
-                  fileBlockedByMapping ||
-                  Boolean(activeFile.noConflictAutoMerged)
-                }
-                onClick={() =>
-                  void getSyncPort().resetConflictFile(taskId, activeFile.id).then(refreshAll)
-                }
-                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
-              >
-                重置本文件
-              </button>
-            </div>
-          </div>
-
-          {fileBlockedByMapping ? (
-            <div className="rounded-lg border border-rose-300 bg-rose-50 p-4 space-y-2 text-xs text-rose-900">
-              <div className="flex items-center gap-2 font-semibold">
-                <AlertTriangle className="h-4 w-4 text-rose-600" />
-                <span>映射错误（只读阻断）：请先在 GitLab 修正源文件后重新打开冲突</span>
-              </div>
-              {activeFile.mappingErrors.map((err) => (
-                <div
-                  key={err.id}
-                  className="rounded border border-rose-200 bg-white p-2.5 space-y-1"
-                >
-                  <div className="font-mono text-[11px] text-rose-700">
-                    {err.filePath}:{err.line}
-                  </div>
-                  <div>{err.message}</div>
-                  <pre className="rounded bg-slate-900 p-2 font-mono text-[11px] text-rose-200 overflow-x-auto">
-                    {err.codeSnippet}
-                  </pre>
-                </div>
-              ))}
-            </div>
-          ) : activeFile.noConflictAutoMerged ? (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
-              该文件仅包含远端新增或无冲突变更，系统已自动采用候选结果，无需人工逐项解决。
-            </div>
-          ) : viewMode === "entry" ? (
-            <div className="space-y-3">
-              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2 text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="search"
-                    value={keyword}
-                    onChange={(e) => setKeyword(e.target.value)}
-                    placeholder="搜索原文或译文..."
-                    aria-label="筛选冲突词条"
-                    className="w-48 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
-                  />
-                  <select
-                    aria-label="匹配模式"
-                    value={matchMode}
-                    onChange={(e) => setMatchMode(e.target.value as EntryMatchMode)}
-                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                  >
-                    <option value="fuzzy">模糊匹配</option>
-                    <option value="exact">精确匹配</option>
-                  </select>
-                  <label className="inline-flex items-center gap-1 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={caseSensitive}
-                      onChange={(e) => setCaseSensitive(e.target.checked)}
-                    />
-                    <span>区分大小写</span>
-                  </label>
-                  <label className="inline-flex items-center gap-1 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={useRegex}
-                      onChange={(e) => setUseRegex(e.target.checked)}
-                    />
-                    <span>正则</span>
-                  </label>
-                  <select
-                    aria-label="差异筛选"
-                    value={diffKind}
-                    onChange={(e) => setDiffKind(e.target.value as "all" | EntryDiffKind)}
-                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                  >
-                    <option value="all">全部差异</option>
-                    <option value="remote_only">仅远端更新</option>
-                    <option value="local_only">仅本地更新</option>
-                    <option value="both">双方均更新</option>
-                  </select>
-                  <select
-                    aria-label="翻译状态筛选"
-                    value={translateStatus}
-                    onChange={(e) =>
-                      setTranslateStatus(
-                        e.target.value as "all" | ConflictEntryDiffRow["translateStatus"]
-                      )
-                    }
-                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                  >
-                    <option value="all">全部翻译状态</option>
-                    <option value="translated">已翻译</option>
-                    <option value="pending_review">待审核</option>
-                    <option value="approved">已审核</option>
-                    <option value="untranslated">未翻译</option>
-                  </select>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-slate-500">语种（多选并集）：</span>
-                    {ALL_LANGS.map((lang) => (
-                      <label
-                        key={lang}
-                        className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] cursor-pointer"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selectedLangs.includes(lang)}
-                          onChange={() => toggleLang(lang)}
-                        />
-                        <span>{lang}</span>
-                      </label>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-slate-500">
-                      已选 {selectedVisibleIds.length} / {filteredResult.rows.length} 条
-                    </span>
-                    <button
-                      type="button"
-                      disabled={
-                        selectedVisibleIds.length === 0 ||
-                        !permissions.canConflict ||
-                        activeFile.completed
-                      }
-                      onClick={() =>
-                        void getSyncPort()
-                          .batchDecideConflictEntries(
-                            taskId,
-                            activeFile.id,
-                            selectedVisibleIds,
-                            "incoming"
-                          )
-                          .then(refreshAll)
-                      }
-                      className="rounded border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] text-sky-800 disabled:opacity-40 cursor-pointer"
-                    >
-                      批量接受远端
-                    </button>
-                    <button
-                      type="button"
-                      disabled={
-                        selectedVisibleIds.length === 0 ||
-                        !permissions.canConflict ||
-                        activeFile.completed
-                      }
-                      onClick={() =>
-                        void getSyncPort()
-                          .batchDecideConflictEntries(
-                            taskId,
-                            activeFile.id,
-                            selectedVisibleIds,
-                            "current"
-                          )
-                          .then(refreshAll)
-                      }
-                      className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 disabled:opacity-40 cursor-pointer"
-                    >
-                      批量接受本地
-                    </button>
-                  </div>
-                </div>
-
-                {filteredResult.regexError && (
-                  <div role="alert" className="text-rose-600 text-[11px]">
-                    {filteredResult.regexError}
-                  </div>
+        <div className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden p-4">
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+              <div>
+                当前文件：<strong className="font-mono text-slate-900">{activeFile.path}</strong>
+                {activeFile.noConflictAutoMerged && (
+                  <span className="ml-2 rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                    无冲突已自动采用
+                  </span>
+                )}
+                {activeFile.completed && !activeFile.noConflictAutoMerged && (
+                  <span className="ml-2 rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                    已完成并锁定
+                  </span>
                 )}
               </div>
-
-              <div className="overflow-x-auto rounded-lg border border-slate-200">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                      <th className="p-2 w-8">
-                        <input
-                          type="checkbox"
-                          aria-label="全选可见冲突词条"
-                          checked={
-                            visibleRowIds.length > 0 &&
-                            selectedVisibleIds.length === visibleRowIds.length
-                          }
-                          onChange={(e) => setSelectedRowIds(e.target.checked ? visibleRowIds : [])}
-                        />
-                      </th>
-                      <th className="p-2">词条原文</th>
-                      <th className="p-2">语种</th>
-                      <th className="p-2">远端译文</th>
-                      <th className="p-2">本地译文</th>
-                      <th className="p-2">合并结果</th>
-                      <th className="p-2">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredResult.rows.map((row) => (
-                      <tr key={row.id} className="border-b border-slate-100">
-                        <td className="p-2">
-                          <input
-                            type="checkbox"
-                            aria-label={`选择词条 ${row.sourceText}`}
-                            checked={selectedRowIds.includes(row.id)}
-                            onChange={(e) =>
-                              setSelectedRowIds((prev) =>
-                                e.target.checked
-                                  ? [...prev, row.id]
-                                  : prev.filter((id) => id !== row.id)
-                              )
-                            }
-                          />
-                        </td>
-                        <td className="p-2 font-medium text-slate-800">{row.sourceText}</td>
-                        <td className="p-2 font-mono">{row.language}</td>
-                        <td className="p-2 text-sky-800">{row.remoteTranslation}</td>
-                        <td className="p-2 text-amber-800">{row.localTranslation}</td>
-                        <td className="p-2 font-medium text-emerald-800">
-                          {row.decision === "unresolved" ? "待决定" : row.resultTranslation}
-                        </td>
-                        <td className="p-2 whitespace-nowrap space-x-1">
-                          <button
-                            type="button"
-                            disabled={!permissions.canConflict || activeFile.completed}
-                            onClick={() =>
-                              void getSyncPort()
-                                .decideConflictEntry(taskId, activeFile.id, row.id, "incoming")
-                                .then(refreshAll)
-                            }
-                            className="rounded border border-sky-300 px-2 py-0.5 text-[11px] text-sky-700 hover:bg-sky-50 disabled:opacity-40 cursor-pointer"
-                          >
-                            用远端
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!permissions.canConflict || activeFile.completed}
-                            onClick={() =>
-                              void getSyncPort()
-                                .decideConflictEntry(taskId, activeFile.id, row.id, "current")
-                                .then(refreshAll)
-                            }
-                            className="rounded border border-amber-300 px-2 py-0.5 text-[11px] text-amber-700 hover:bg-amber-50 disabled:opacity-40 cursor-pointer"
-                          >
-                            用本地
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-600">
-                  剩余未解决代码块：<strong>{unresolvedBlocks.length}</strong> /{" "}
-                  {activeFile.blocks.length}
-                </span>
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={unresolvedBlocks.length === 0}
-                  onClick={() => setActiveBlockCursor((c) => c + 1)}
-                  className="rounded border border-slate-300 px-2.5 py-1 text-[11px] hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  disabled={
+                    !permissions.canConflict ||
+                    fileBlockedByMapping ||
+                    activeFile.completed ||
+                    Boolean(activeFile.noConflictAutoMerged)
+                  }
+                  onClick={() =>
+                    void getSyncPort()
+                      .applyAllConflictFile(taskId, activeFile.id, "incoming")
+                      .then(refreshAll)
+                  }
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
                 >
-                  下一个冲突块
+                  全部接受传入
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    !permissions.canConflict ||
+                    fileBlockedByMapping ||
+                    activeFile.completed ||
+                    Boolean(activeFile.noConflictAutoMerged)
+                  }
+                  onClick={() =>
+                    void getSyncPort()
+                      .applyAllConflictFile(taskId, activeFile.id, "current")
+                      .then(refreshAll)
+                  }
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                >
+                  全部接受当前
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    !permissions.canConflict ||
+                    fileBlockedByMapping ||
+                    Boolean(activeFile.noConflictAutoMerged)
+                  }
+                  onClick={() =>
+                    void getSyncPort().resetConflictFile(taskId, activeFile.id).then(refreshAll)
+                  }
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                >
+                  重置本文件
                 </button>
               </div>
+            </div>
 
-              {activeFile.blocks.map((block) => {
-                const resolved = isBlockResolved(block.decision);
-                const isHighlighted = block.id === highlightedBlockId;
-                return (
+            {fileBlockedByMapping ? (
+              <div className="rounded-lg border border-rose-300 bg-rose-50 p-4 space-y-2 text-xs text-rose-900">
+                <div className="flex items-center gap-2 font-semibold">
+                  <AlertTriangle className="h-4 w-4 text-rose-600" />
+                  <span>映射错误（只读阻断）：请先在 GitLab 修正源文件后重新打开冲突</span>
+                </div>
+                {activeFile.mappingErrors.map((err) => (
                   <div
-                    key={block.id}
-                    className={`rounded-lg border p-3 space-y-2 text-xs ${
-                      isHighlighted
-                        ? "border-blue-400 bg-blue-50/30"
-                        : resolved
-                          ? "border-emerald-200 bg-emerald-50/20"
-                          : "border-slate-200"
-                    }`}
+                    key={err.id}
+                    className="rounded border border-rose-200 bg-white p-2.5 space-y-1"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-800">{block.indexLabel}</span>
-                      <div className="flex flex-wrap items-center gap-1">
-                        {(
-                          [
-                            ["incoming", "接受传入", "border-sky-300 bg-sky-50 text-sky-800"],
-                            ["current", "接受当前", "border-amber-300 bg-amber-50 text-amber-800"],
-                            ["both", "组合双方", "border-indigo-300 bg-indigo-50 text-indigo-800"],
-                            ["ignored_incoming", "仅忽略传入", "border-slate-300 text-slate-600"],
-                            [
-                              "ignored_both_base",
-                              "双方忽略回基线",
-                              "border-slate-300 text-slate-700",
-                            ],
-                          ] as [ConflictBlockDecision, string, string][]
-                        ).map(([decision, label, cls]) => (
-                          <button
-                            key={decision}
-                            type="button"
-                            disabled={!permissions.canConflict || activeFile.completed}
-                            onClick={() =>
-                              void getSyncPort()
-                                .decideConflictBlock(taskId, activeFile.id, block.id, decision)
-                                .then(refreshAll)
-                            }
-                            className={`rounded border px-2 py-0.5 text-[11px] disabled:opacity-40 cursor-pointer ${cls}`}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
+                    <div className="font-mono text-[11px] text-rose-700">
+                      {err.filePath}:{err.line}
                     </div>
-
-                    <div className="flex items-stretch font-mono text-[11px]">
-                      <div
-                        style={{ width: `${codeSplitPct}%` }}
-                        className="rounded-l bg-sky-50 border border-sky-200 p-2 min-w-[140px]"
-                      >
-                        <div className="text-[10px] text-sky-700 mb-1">传入 Incoming（远端）</div>
-                        <div className="break-all">{block.incomingText}</div>
-                      </div>
-                      <SplitResizer
-                        orientation="vertical"
-                        ariaLabel="调整传入与当前代码块宽度"
-                        onDelta={(d) =>
-                          setCodeSplitPct((pct) => Math.min(75, Math.max(25, pct + d * 0.15)))
-                        }
+                    <div>{err.message}</div>
+                    <pre className="rounded bg-slate-900 p-2 font-mono text-[11px] text-rose-200 overflow-x-auto">
+                      {err.codeSnippet}
+                    </pre>
+                  </div>
+                ))}
+              </div>
+            ) : activeFile.noConflictAutoMerged ? (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
+                该文件仅包含远端新增或无冲突变更，系统已自动采用候选结果，无需人工逐项解决。
+              </div>
+            ) : viewMode === "entry" ? (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="search"
+                      value={keyword}
+                      onChange={(e) => setKeyword(e.target.value)}
+                      placeholder="搜索原文或译文..."
+                      aria-label="筛选冲突词条"
+                      className="w-48 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                    />
+                    <select
+                      aria-label="匹配模式"
+                      value={matchMode}
+                      onChange={(e) => setMatchMode(e.target.value as EntryMatchMode)}
+                      className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                    >
+                      <option value="fuzzy">模糊匹配</option>
+                      <option value="exact">精确匹配</option>
+                    </select>
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={caseSensitive}
+                        onChange={(e) => setCaseSensitive(e.target.checked)}
                       />
-                      <div className="flex-1 rounded-r bg-amber-50 border border-amber-200 p-2 min-w-[140px]">
-                        <div className="text-[10px] text-amber-700 mb-1">当前 Current（本地）</div>
-                        <div className="break-all">{block.currentText}</div>
-                      </div>
+                      <span>区分大小写</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={useRegex}
+                        onChange={(e) => setUseRegex(e.target.checked)}
+                      />
+                      <span>正则</span>
+                    </label>
+                    <select
+                      aria-label="差异筛选"
+                      value={diffKind}
+                      onChange={(e) => setDiffKind(e.target.value as "all" | EntryDiffKind)}
+                      className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                    >
+                      <option value="all">全部差异</option>
+                      <option value="remote_only">仅远端更新</option>
+                      <option value="local_only">仅本地更新</option>
+                      <option value="both">双方均更新</option>
+                    </select>
+                    <select
+                      aria-label="翻译状态筛选"
+                      value={translateStatus}
+                      onChange={(e) =>
+                        setTranslateStatus(
+                          e.target.value as "all" | ConflictEntryDiffRow["translateStatus"]
+                        )
+                      }
+                      className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                    >
+                      <option value="all">全部翻译状态</option>
+                      <option value="translated">已翻译</option>
+                      <option value="pending_review">待审核</option>
+                      <option value="approved">已审核</option>
+                      <option value="untranslated">未翻译</option>
+                    </select>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-slate-500">语种（多选并集）：</span>
+                      {ALL_LANGS.map((lang) => (
+                        <label
+                          key={lang}
+                          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedLangs.includes(lang)}
+                            onChange={() => toggleLang(lang)}
+                          />
+                          <span>{lang}</span>
+                        </label>
+                      ))}
                     </div>
 
-                    <div className="rounded bg-slate-900 text-emerald-200 p-2 font-mono text-[11px]">
-                      <span className="text-slate-400 mr-2">
-                        结果（{resolved ? "已解决" : "未解决"}）：
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-slate-500">
+                        已选 {selectedVisibleIds.length} / {filteredResult.rows.length} 条
                       </span>
-                      {block.resultText}
+                      <button
+                        type="button"
+                        disabled={
+                          selectedVisibleIds.length === 0 ||
+                          !permissions.canConflict ||
+                          activeFile.completed
+                        }
+                        onClick={() =>
+                          void getSyncPort()
+                            .batchDecideConflictEntries(
+                              taskId,
+                              activeFile.id,
+                              selectedVisibleIds,
+                              "incoming"
+                            )
+                            .then(refreshAll)
+                        }
+                        className="rounded border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] text-sky-800 disabled:opacity-40 cursor-pointer"
+                      >
+                        批量接受远端
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          selectedVisibleIds.length === 0 ||
+                          !permissions.canConflict ||
+                          activeFile.completed
+                        }
+                        onClick={() =>
+                          void getSyncPort()
+                            .batchDecideConflictEntries(
+                              taskId,
+                              activeFile.id,
+                              selectedVisibleIds,
+                              "current"
+                            )
+                            .then(refreshAll)
+                        }
+                        className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 disabled:opacity-40 cursor-pointer"
+                      >
+                        批量接受本地
+                      </button>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
 
-          <div className="flex justify-end">
-            <button
-              type="button"
-              disabled={!fileCanComplete}
-              onClick={() =>
-                void getSyncPort().completeConflictFile(taskId, activeFile.id).then(refreshAll)
-              }
-              className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-            >
-              {activeFile.completed ? "本文件已完成" : "完成本文件合并"}
-            </button>
+                  {filteredResult.regexError && (
+                    <div role="alert" className="text-rose-600 text-[11px]">
+                      {filteredResult.regexError}
+                    </div>
+                  )}
+                </div>
+
+                <div className="overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                        <th className="p-2 w-8">
+                          <input
+                            type="checkbox"
+                            aria-label="全选可见冲突词条"
+                            checked={
+                              visibleRowIds.length > 0 &&
+                              selectedVisibleIds.length === visibleRowIds.length
+                            }
+                            onChange={(e) =>
+                              setSelectedRowIds(e.target.checked ? visibleRowIds : [])
+                            }
+                          />
+                        </th>
+                        <th className="p-2">词条原文</th>
+                        <th className="p-2">语种</th>
+                        <th className="p-2">远端译文</th>
+                        <th className="p-2">本地译文</th>
+                        <th className="p-2">合并结果</th>
+                        <th className="p-2">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredResult.rows.map((row) => (
+                        <tr key={row.id} className="border-b border-slate-100">
+                          <td className="p-2">
+                            <input
+                              type="checkbox"
+                              aria-label={`选择词条 ${row.sourceText}`}
+                              checked={selectedRowIds.includes(row.id)}
+                              onChange={(e) =>
+                                setSelectedRowIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, row.id]
+                                    : prev.filter((id) => id !== row.id)
+                                )
+                              }
+                            />
+                          </td>
+                          <td className="p-2 font-medium text-slate-800">{row.sourceText}</td>
+                          <td className="p-2 font-mono">{row.language}</td>
+                          <td className="p-2 text-sky-800">{row.remoteTranslation}</td>
+                          <td className="p-2 text-amber-800">{row.localTranslation}</td>
+                          <td className="p-2 font-medium text-emerald-800">
+                            {row.decision === "unresolved" ? "待决定" : row.resultTranslation}
+                          </td>
+                          <td className="p-2 whitespace-nowrap space-x-1">
+                            <button
+                              type="button"
+                              disabled={!permissions.canConflict || activeFile.completed}
+                              onClick={() =>
+                                void getSyncPort()
+                                  .decideConflictEntry(taskId, activeFile.id, row.id, "incoming")
+                                  .then(refreshAll)
+                              }
+                              className="rounded border border-sky-300 px-2 py-0.5 text-[11px] text-sky-700 hover:bg-sky-50 disabled:opacity-40 cursor-pointer"
+                            >
+                              用远端
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!permissions.canConflict || activeFile.completed}
+                              onClick={() =>
+                                void getSyncPort()
+                                  .decideConflictEntry(taskId, activeFile.id, row.id, "current")
+                                  .then(refreshAll)
+                              }
+                              className="rounded border border-amber-300 px-2 py-0.5 text-[11px] text-amber-700 hover:bg-amber-50 disabled:opacity-40 cursor-pointer"
+                            >
+                              用本地
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-600">
+                    剩余未解决代码块：<strong>{unresolvedBlocks.length}</strong> /{" "}
+                    {activeFile.blocks.length}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={unresolvedBlocks.length === 0}
+                    onClick={() => setActiveBlockCursor((c) => c + 1)}
+                    className="rounded border border-slate-300 px-2.5 py-1 text-[11px] hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  >
+                    下一个冲突块
+                  </button>
+                </div>
+
+                {activeFile.blocks.map((block) => {
+                  const resolved = isBlockResolved(block.decision);
+                  const isHighlighted = block.id === highlightedBlockId;
+                  return (
+                    <div
+                      key={block.id}
+                      className={`rounded-lg border p-3 space-y-2 text-xs ${
+                        isHighlighted
+                          ? "border-blue-400 bg-blue-50/30"
+                          : resolved
+                            ? "border-emerald-200 bg-emerald-50/20"
+                            : "border-slate-200"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-800">{block.indexLabel}</span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {(
+                            [
+                              ["incoming", "接受传入", "border-sky-300 bg-sky-50 text-sky-800"],
+                              [
+                                "current",
+                                "接受当前",
+                                "border-amber-300 bg-amber-50 text-amber-800",
+                              ],
+                              [
+                                "both",
+                                "组合双方",
+                                "border-indigo-300 bg-indigo-50 text-indigo-800",
+                              ],
+                              ["ignored_incoming", "仅忽略传入", "border-slate-300 text-slate-600"],
+                              [
+                                "ignored_both_base",
+                                "双方忽略回基线",
+                                "border-slate-300 text-slate-700",
+                              ],
+                            ] as [ConflictBlockDecision, string, string][]
+                          ).map(([decision, label, cls]) => (
+                            <button
+                              key={decision}
+                              type="button"
+                              disabled={!permissions.canConflict || activeFile.completed}
+                              onClick={() =>
+                                void getSyncPort()
+                                  .decideConflictBlock(taskId, activeFile.id, block.id, decision)
+                                  .then(refreshAll)
+                              }
+                              className={`rounded border px-2 py-0.5 text-[11px] disabled:opacity-40 cursor-pointer ${cls}`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex items-stretch font-mono text-[11px]">
+                        <div
+                          style={{ width: `${codeSplitPct}%` }}
+                          className="rounded-l bg-sky-50 border border-sky-200 p-2 min-w-[140px]"
+                        >
+                          <div className="text-[10px] text-sky-700 mb-1">传入 Incoming（远端）</div>
+                          <div className="break-all">{block.incomingText}</div>
+                        </div>
+                        <SplitResizer
+                          orientation="vertical"
+                          ariaLabel="调整传入与当前代码块宽度"
+                          onDelta={(d) =>
+                            setCodeSplitPct((pct) => Math.min(75, Math.max(25, pct + d * 0.15)))
+                          }
+                        />
+                        <div className="flex-1 rounded-r bg-amber-50 border border-amber-200 p-2 min-w-[140px]">
+                          <div className="text-[10px] text-amber-700 mb-1">
+                            当前 Current（本地）
+                          </div>
+                          <div className="break-all">{block.currentText}</div>
+                        </div>
+                      </div>
+
+                      <div className="rounded bg-slate-900 text-emerald-200 p-2 font-mono text-[11px]">
+                        <span className="text-slate-400 mr-2">
+                          结果（{resolved ? "已解决" : "未解决"}）：
+                        </span>
+                        {block.resultText}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={!fileCanComplete}
+                onClick={() =>
+                  void getSyncPort().completeConflictFile(taskId, activeFile.id).then(refreshAll)
+                }
+                className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {activeFile.completed ? "本文件已完成" : "完成本文件合并"}
+              </button>
+            </div>
           </div>
 
-          <ConflictTerminalPanel
-            session={session}
-            branch={binding?.branch ?? "main"}
-            remoteUrl={binding?.remoteUrl ?? "git@10.17.196.23:platform/lang.git"}
-            permissions={permissions}
-            onAppendLogs={async (logs) => {
-              await getSyncPort().appendTerminalOutput(taskId, logs);
-              await refreshAll();
-            }}
-            onAbortMerge={async () => {
-              await getSyncPort().abortConflictMerge(taskId);
-              await refreshAll();
-              await navigate({ to: "/sync" });
-            }}
-          />
+          <div
+            className="shrink-0 min-h-0 flex flex-col overflow-hidden"
+            style={terminalCollapsed ? undefined : { height: `${terminalHeightPx + 6}px` }}
+          >
+            {!terminalCollapsed && (
+              <SplitResizer
+                orientation="horizontal"
+                ariaLabel="调整表格编辑区与终端高度"
+                onDelta={(d) => setTerminalHeightPx((h) => Math.min(420, Math.max(160, h - d)))}
+              />
+            )}
+            <div className="flex-1 min-h-0 overflow-hidden">
+              <ConflictTerminalPanel
+                session={session}
+                branch={binding?.branch ?? "main"}
+                remoteUrl={binding?.remoteUrl ?? "git@10.17.196.23:platform/lang.git"}
+                permissions={permissions}
+                onCollapsedChange={setTerminalCollapsed}
+                onAppendLogs={async (logs) => {
+                  await getSyncPort().appendTerminalOutput(taskId, logs);
+                  await refreshAll();
+                }}
+                onAbortMerge={async () => {
+                  await getSyncPort().abortConflictMerge(taskId);
+                  await refreshAll();
+                  await navigate({ to: "/sync" });
+                }}
+              />
+            </div>
+          </div>
         </div>
 
         <SplitResizer
