@@ -33,8 +33,9 @@ describe("modules/config environment tab", () => {
     const mockSwitch = screen.getByRole("switch", { name: "启用 Mock 模式" });
     expect(mockSwitch).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("button", { name: "重置全部 Mock 数据" })).toBeInTheDocument();
-    expect(screen.getByText("同步绑定数据")).toBeInTheDocument();
-    expect(screen.getByText("词条列表数据")).toBeInTheDocument();
+    expect(await screen.findByText("同步绑定数据")).toBeInTheDocument();
+    expect(await screen.findByText("词条列表数据")).toBeInTheDocument();
+    expect(await screen.findByText("术语库数据")).toBeInTheDocument();
 
     syncBindingsMockStore.set([]);
     expect(syncBindingsMockStore.get()).toEqual([]);

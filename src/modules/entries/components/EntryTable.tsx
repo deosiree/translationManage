@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  getProductSelection,
+  type MultiProductSelection,
+} from "@/shared/selection/multiProductSelection";
+import {
   ENTRY_LANGUAGES,
   type EntryColumnKey,
   TRANSLATE_STATUS_OPTIONS,
 } from "../domain/constants";
-import { type CrossPageSelection, type HeaderCheckState, isRowSelected } from "../domain/selection";
+import { type HeaderCheckState, isRowSelected } from "../domain/selection";
 import type { EntryEditablePatch, EntryLanguageCode, EntryRecord } from "../domain/types";
 
 interface EntryTableProps {
@@ -13,13 +17,13 @@ interface EntryTableProps {
   page: number;
   pageSize: number;
   loading: boolean;
-  selection: CrossPageSelection;
+  selection: MultiProductSelection;
   headerCheckState: HeaderCheckState;
   visibleColumns: readonly EntryColumnKey[];
   editingEntryId: string | null;
   savingInline: boolean;
   onToggleSelectAll: () => void;
-  onToggleRow: (entryId: string) => void;
+  onToggleRow: (entry: EntryRecord) => void;
   onStartEdit: (entry: EntryRecord) => void;
   onCancelEdit: () => void;
   onSaveEdit: (entryId: string, patch: EntryEditablePatch) => Promise<unknown>;
@@ -83,10 +87,10 @@ export function EntryTable({
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-      <div className="overflow-x-auto">
+    <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-slate-200 bg-white overflow-hidden">
+      <div className="min-h-0 flex-1 overflow-auto">
         <table className="w-full text-left border-collapse text-xs">
-          <thead>
+          <thead className="sticky top-0 z-10">
             <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
               <th className="py-2.5 px-3 w-10">
                 <input
@@ -137,7 +141,10 @@ export function EntryTable({
               </tr>
             ) : (
               items.map((row, idx) => {
-                const checked = isRowSelected(selection, row.id);
+                const checked = isRowSelected(
+                  getProductSelection(selection, row.productId),
+                  row.id
+                );
                 const isEditing = editingEntryId === row.id && editDraft !== null;
                 return (
                   <tr
@@ -151,7 +158,7 @@ export function EntryTable({
                         type="checkbox"
                         aria-label={`选择词条 ${row.entry}`}
                         checked={checked}
-                        onChange={() => onToggleRow(row.id)}
+                        onChange={() => onToggleRow(row)}
                         className="cursor-pointer"
                       />
                     </td>

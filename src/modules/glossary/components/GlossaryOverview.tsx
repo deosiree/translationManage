@@ -19,7 +19,7 @@ export function GlossaryOverview({
   onSelectView,
 }: GlossaryOverviewProps) {
   return (
-    <div className="space-y-4">
+    <div className="min-h-0 flex-1 overflow-y-auto space-y-4">
       <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0" />
@@ -57,16 +57,10 @@ export function GlossaryOverview({
               <span className="rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700">
                 {loading ? "..." : `${stats?.entryTermCount ?? 0} 条`}
               </span>
-              {(stats?.pendingReviewEntryCount ?? 0) > 0 && (
-                <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
-                  待审 {stats?.pendingReviewEntryCount}
-                </span>
-              )}
             </div>
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
-            审核「词条管理」流转来的待审新词条，一步通过并自动沉淀为标准词条术语；支持编辑译文、跨页删除与
-            6 列产品引用溯源。
+            维护标准词条术语并为词条质检提供复用建议；支持修改译文、跨页删除与 6 列产品引用溯源。
           </p>
           <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-mono text-slate-700">
             例：断路器分闸闭锁 → Breaker Opening Interlock
@@ -98,8 +92,8 @@ export function GlossaryOverview({
             </span>
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
-            选定产品树按「词条 +
-            comment」字典序聚合比对整句译文冲突；支持跨页全选后一键对齐库（回流词条管理）、更新术语库、不通过或豁免。
+            按「词条 +
+            comment」聚合异译冲突，展开后按相同产品译文归组；每组可选择以产品或术语翻译为准，也可修改、不通过或豁免。
           </p>
           <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-mono text-slate-700">
             冲突：Breaker [Open] vs [Opening] Interlock
@@ -185,16 +179,16 @@ export function GlossaryOverview({
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-1">
-          <div className="font-semibold text-slate-900">对齐库 / 按词元校准</div>
+          <div className="font-semibold text-slate-900">以术语翻译为准</div>
           <p className="text-slate-600">
             自动回写词条管理待提交补丁并自动消警（已累计回流 {stats?.syncedToEntriesTotal ?? 0}{" "}
             条）。
           </p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-1">
-          <div className="font-semibold text-slate-900">通过审定 / 更新术语库</div>
+          <div className="font-semibold text-slate-900">以产品翻译为准</div>
           <p className="text-slate-600">
-            沉淀为标准术语资产并立即消警，与已有术语一致的译文自动免审直通。
+            将产品译文沉淀为标准术语并立即消警，与已有术语一致的译文自动复用。
           </p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-1">

@@ -57,6 +57,13 @@ describe("modules/auth", () => {
     const adminSession = await adapter.login({ username: "admin", password: "123" });
     expect(adminSession.user.isAdmin).toBe(true);
     expect(adminSession.menus.length).toBe(5);
+    expect(adminSession.user.permissions).toContain("entries:review");
+
+    const reviewerSession = await adapter.quickLogin("reviewer");
+    expect(reviewerSession.user.permissions).toContain("entries:review");
+
+    const translatorSession = await adapter.quickLogin("translator");
+    expect(translatorSession.user.permissions).not.toContain("entries:review");
 
     const nopermSession = await adapter.login({ username: "noperm", password: "123" });
     expect(nopermSession.menus).toEqual([]);

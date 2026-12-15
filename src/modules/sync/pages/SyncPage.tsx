@@ -38,7 +38,7 @@ export function SyncPage() {
     filtered.find((b) => b.id === selectedId) ?? filtered[0] ?? null;
 
   return (
-    <section className="space-y-4">
+    <section className="flex h-full min-h-0 min-w-0 flex-col gap-4 overflow-hidden">
       <div className="flex justify-end">
         <input
           type="search"
@@ -50,12 +50,12 @@ export function SyncPage() {
       </div>
 
       {isLoading ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
+        <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
           正在加载...
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-auto lg:grid-cols-12">
+          <div className="min-h-0 overflow-auto rounded-xl border border-slate-200 bg-white p-4 space-y-3 lg:col-span-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-800">
                 执行队列 ({activeQueue.length})
@@ -86,9 +86,9 @@ export function SyncPage() {
             </div>
           </div>
 
-          <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white overflow-x-auto">
+          <div className="min-h-0 overflow-auto rounded-xl border border-slate-200 bg-white lg:col-span-8">
             <table className="w-full text-left border-collapse text-xs">
-              <thead>
+              <thead className="sticky top-0 z-10">
                 <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
                   <th className="py-2.5 px-3">状态</th>
                   <th className="py-2.5 px-3">产品名称</th>

@@ -56,31 +56,15 @@ export interface EntryTermQueryParams {
   canSwitchScope: boolean;
 }
 
-/** Pending-review product entry that does not yet exist in the standard entry glossary. */
-export interface PendingReviewEntryItem {
-  id: string;
-  productId: string;
-  productName: string;
-  entryId: string;
-  term: string;
-  translate: string;
+export interface SimilarTermQueryParams {
+  keyword: string;
   language: GlossaryLanguage;
-  comment: string;
-  source: string;
-  updater: string;
-  updatedAt: string;
+  threshold: number;
 }
 
-export interface PendingEntryFilter {
-  productId?: string;
-  language?: GlossaryLanguage | "";
-  keyword?: string;
-}
-
-export interface PendingEntryQueryParams {
-  filter: PendingEntryFilter;
-  page: number;
-  pageSize: number;
+export interface SimilarTermResult<T> {
+  term: T;
+  similarity: number;
 }
 
 /** 6-column read-only relation record linking a term/token to product entries. */
@@ -91,7 +75,6 @@ export interface TermRelationRecord {
   entry: string;
   entryStatus: "启用" | "停用";
   translate: string;
-  translateStatus: "已审核" | "待审核" | "已同步";
   source: string;
   dictionaryName: string;
   version: string;
@@ -116,6 +99,12 @@ export interface EntryConflictItem {
   translateStatus: "pending_review" | "rejected";
   exempt: boolean;
   exemptReason?: string;
+  module?: string;
+  tag?: string;
+  dictionaryName?: string;
+  version?: string;
+  updater?: string;
+  updatedAt?: string;
 }
 
 export interface ConflictGroupMeta {
@@ -128,10 +117,14 @@ export type GroupedEntryConflictItem = EntryConflictItem & ConflictGroupMeta;
 
 export interface EntryConflictFilter {
   productId: string;
+  productIds?: string[];
   language: GlossaryQaLanguage;
   keyword?: string;
   view: "pending" | "exempt";
   translateStatusFilter?: "" | "pending_review" | "rejected";
+  moduleIds?: string[];
+  selectedIds?: string[];
+  excludedIds?: string[];
 }
 
 export interface EntryConflictQueryParams {
@@ -141,6 +134,7 @@ export interface EntryConflictQueryParams {
 }
 
 export interface EntryConflictPageResult extends PagedResult<GroupedEntryConflictItem> {
+  groupTotal: number;
   pendingCount: number;
   exemptCount: number;
   weeklyAutoResolvedCount: number;
@@ -262,10 +256,21 @@ export interface TokenClusterBucket {
 
 export interface TokenConflictFilter {
   productId: string;
+  productIds?: string[];
   language: GlossaryQaLanguage;
   tokenId?: string;
   keyword?: string;
   view: "pending" | "exempt";
+  moduleIds?: string[];
+  selectedIds?: string[];
+  excludedIds?: string[];
+}
+
+export interface QaScopeNode {
+  id: string;
+  name: string;
+  kind: "company" | "department" | "product" | "module";
+  children?: QaScopeNode[];
 }
 
 export interface TokenConflictQueryParams {
@@ -275,6 +280,7 @@ export interface TokenConflictQueryParams {
 }
 
 export interface TokenConflictPageResult extends PagedResult<GroupedTokenConflictItem> {
+  groupTotal: number;
   pendingCount: number;
   exemptCount: number;
   buckets: TokenClusterBucket[];
@@ -284,7 +290,6 @@ export interface TokenConflictPageResult extends PagedResult<GroupedTokenConflic
 
 export interface GlossaryOverviewStats {
   entryTermCount: number;
-  pendingReviewEntryCount: number;
   entryConflictPendingCount: number;
   tokenTermCount: number;
   clusterPendingCount: number;

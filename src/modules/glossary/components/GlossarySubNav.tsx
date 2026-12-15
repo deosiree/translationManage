@@ -15,7 +15,7 @@ export function GlossarySubNav({ activeView, onChangeView }: GlossarySubNavProps
   }
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+    <div className="shrink-0 rounded-xl border border-slate-200 bg-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
       <button
         type="button"
         onClick={() => onChangeView("overview")}

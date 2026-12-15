@@ -1,14 +1,31 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "@/app/queryClient";
 import { createAppRouter } from "@/app/router";
 import { useAuthStore } from "@/modules/auth";
+import { getGlossaryPort } from "@/modules/glossary/adapters";
+import { getGlossaryProductOptions } from "@/modules/glossary/adapters/glossaryGenerator";
+import { EntryQaView } from "@/modules/glossary/components/EntryQaView";
+import { TokenQaView } from "@/modules/glossary/components/TokenQaView";
 import { resetAllMockStores } from "@/shared/mock/storage";
+
+async function findCollapsedQaGroupButton(): Promise<HTMLButtonElement> {
+  return await waitFor(() => {
+    const button = screen
+      .getAllByRole("button")
+      .find((candidate) => candidate.getAttribute("aria-expanded") === "false");
+    if (!(button instanceof HTMLButtonElement)) {
+      throw new Error("Expected a collapsed QA entity row");
+    }
+    return button;
+  });
+}
 
 describe("modules/glossary 2x2 workspace & UX flow", () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     useAuthStore.getState().clearSession();
     queryClient.clear();
     resetAllMockStores();
@@ -48,7 +65,7 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
     expect(await screen.findByRole("button", { name: /删除（0）/ })).toBeInTheDocument();
   });
 
-  it("supports inline edit, 6-column relation modal, and one-step approval in 待审核词条", async () => {
+  it("supports inline edit, 6-column relation modal, and input-gated similarity recommendations", async () => {
     await useAuthStore.getState().quickLogin("admin");
     const router = createAppRouter(
       createMemoryHistory({ initialEntries: ["/glossary?view=entry-sediment"] })
@@ -68,11 +85,14 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
     expect(dialog).toHaveTextContent("版本 / Tag");
     fireEvent.click(screen.getByRole("button", { name: "关闭关联词条弹窗" }));
 
-    // Tab 2: 待审核词条 -> 通过
-    fireEvent.click(screen.getByRole("tab", { name: /待审核词条/ }));
-    const approveBtns = await screen.findAllByRole("button", { name: "通过" });
-    fireEvent.click(approveBtns[0]);
-    expect(await screen.findByRole("status")).toHaveTextContent(/已通过 1 条待审核词条/);
+    expect(screen.queryByRole("tab", { name: /待审核词条/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "词条推荐" }));
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "输入待查词条" }), {
+      target: { value: "断路器分闸闭锁" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "查询相似术语" }));
+    expect(await screen.findByText("断路器分闸闭锁")).toBeInTheDocument();
   });
 
   it("supports cross-page align auto-resolution and jump to /entries?product=...", async () => {
@@ -87,19 +107,25 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
     );
 
     expect(await screen.findByRole("button", { name: /待消警（1008）/ })).toBeInTheDocument();
-    expect(screen.getByText(/同词条 2 项待消歧/)).toBeInTheDocument();
+    const collapsedEntryGroup = await findCollapsedQaGroupButton();
+    expect(collapsedEntryGroup).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(collapsedEntryGroup);
+    expect(collapsedEntryGroup).toHaveAttribute("aria-expanded", "true");
+    expect((await screen.findAllByRole("button", { name: /详情\(\d+\)/ })).length).toBeGreaterThan(
+      0
+    );
 
-    // Toolbar buttons have no "批量" prefix
-    expect(screen.getByRole("button", { name: "对齐库（0）" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "更新术语库（0）" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /批量对齐库/ })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "以 产品 翻译为准" }).length).toBeGreaterThan(1);
+    expect(screen.getAllByRole("button", { name: "以 术语 翻译为准" }).length).toBeGreaterThan(1);
 
     // Check first row and align -> auto-resolves & reveals entries link
     const rowBoxes = screen
       .getAllByRole("checkbox")
-      .filter((el) => el.getAttribute("aria-label")?.startsWith("选择冲突 "));
+      .filter((el) => el.getAttribute("aria-label")?.startsWith("选择译文 "));
     fireEvent.click(rowBoxes[0]);
-    fireEvent.click(screen.getByRole("button", { name: "对齐库（1）" }));
+    const alignAction = screen.getAllByRole("button", { name: /以 术语 翻译为准/ })[0];
+    if (!alignAction) throw new Error("Expected the batch align action");
+    fireEvent.click(alignAction);
 
     expect(await screen.findByRole("button", { name: /待消警（1007）/ })).toBeInTheDocument();
     const jumpLink = await screen.findByText(/已回流 1 条至词条管理待提交/);
@@ -111,7 +137,69 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
     expect(await screen.findByRole("button", { name: /提交（1）/ })).toBeInTheDocument();
   });
 
-  it("supports manual cluster discovery, 光字牌 disambiguation, and token QA calibration", async () => {
+  it("updates the only-selected QA filter when a preselected row is unchecked", async () => {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <EntryQaView
+          productOptions={getGlossaryProductOptions()}
+          initialSelectedIds={["ec-prod-develop-en-0001"]}
+          initialProductIds={["prod-develop"]}
+          initialOnlySelected
+          onMutated={async () => undefined}
+        />
+      </QueryClientProvider>
+    );
+
+    const onlySelectedCheckbox = await screen.findByRole("checkbox", { name: "仅显示已选" });
+    expect(onlySelectedCheckbox).toBeChecked();
+    const collapsedGroup = await findCollapsedQaGroupButton();
+    fireEvent.click(collapsedGroup);
+    const selectedVariant = await screen.findByRole("checkbox", {
+      name: /选择译文/,
+    });
+    fireEvent.click(selectedVariant);
+
+    expect(await screen.findByText(/当前产品该语种暂无待消警冲突/)).toBeInTheDocument();
+    expect(onlySelectedCheckbox).toBeChecked();
+  });
+
+  it("counts exclude-mode selections once when only displaying selected QA rows", async () => {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <EntryQaView
+          productOptions={getGlossaryProductOptions()}
+          onMutated={async () => undefined}
+        />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByRole("button", { name: /待消警（1008）/ })).toBeInTheDocument();
+    const headerCheckbox = await screen.findByRole("checkbox", {
+      name: "全选当前筛选词条冲突",
+    });
+    fireEvent.click(headerCheckbox);
+    const collapsedGroup = await findCollapsedQaGroupButton();
+    fireEvent.click(collapsedGroup);
+    const selectedVariant = (await screen.findAllByRole("checkbox", { name: /选择译文/ }))[0];
+    expect(selectedVariant).toBeDefined();
+    if (!selectedVariant) return;
+    fireEvent.click(selectedVariant);
+
+    const onlySelectedCheckbox = screen.getByRole("checkbox", { name: "仅显示已选" });
+    fireEvent.click(onlySelectedCheckbox);
+
+    expect(await screen.findByRole("button", { name: "不通过（1007）" })).toBeInTheDocument();
+    expect(headerCheckbox).toBeChecked();
+
+    await waitFor(() => expect(headerCheckbox).toBeEnabled());
+    fireEvent.click(headerCheckbox);
+    expect(await screen.findByRole("button", { name: "不通过（0）" })).toBeInTheDocument();
+    expect(
+      await screen.findByText("当前产品该语种暂无待消警冲突（已对齐与一致项自动消警）")
+    ).toBeInTheDocument();
+  });
+
+  it("supports manual cluster discovery, 光字牌 disambiguation, and collapsed token QA groups", async () => {
     await useAuthStore.getState().quickLogin("admin");
     const router = createAppRouter(
       createMemoryHistory({ initialEntries: ["/glossary?view=token-sediment"] })
@@ -138,16 +226,135 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
 
     // Switch to 词元质检 using top sub-nav toggle
     fireEvent.click(screen.getByRole("button", { name: "术语质检" }));
+    expect(screen.queryByText(/→ Annunciator（15）/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "翻译状态" })).not.toBeInTheDocument();
+    const collapsedTokenGroup = await findCollapsedQaGroupButton();
+    expect(collapsedTokenGroup).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(collapsedTokenGroup);
+    expect(collapsedTokenGroup).toHaveAttribute("aria-expanded", "true");
+    expect((await screen.findAllByRole("button", { name: /详情\(\d+\)/ })).length).toBeGreaterThan(
+      0
+    );
     expect(
-      await screen.findByRole("button", { name: /光字牌 → Annunciator（15）/ })
-    ).toBeInTheDocument();
+      (await screen.findAllByRole("button", { name: "以 术语 翻译为准" })).length
+    ).toBeGreaterThan(0);
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: /光字牌 → Annunciator（15）/ }));
-    expect(await screen.findByText(/共 15 条/)).toBeInTheDocument();
-    const selectAllTokenConflicts = screen.getByLabelText("全选当前筛选词元冲突");
-    fireEvent.click(selectAllTokenConflicts);
-    fireEvent.click(screen.getByRole("button", { name: "按词元校准（15）" }));
+  it("filters token QA to include and exclude selections and clears them without selection drift", async () => {
+    const adapter = getGlossaryPort();
+    const queryTokenConflicts = adapter.queryTokenConflicts.bind(adapter);
+    const baseline = await queryTokenConflicts({
+      filter: { productId: "prod-develop", language: "english", view: "pending" },
+      page: 1,
+      pageSize: 20,
+    });
+    const queriedFilters: Array<{
+      selectedIds?: string[];
+      excludedIds?: string[];
+    }> = [];
+    const fullTotal = baseline.total;
+    let selectedTotal = 0;
+    vi.spyOn(adapter, "queryTokenConflicts").mockImplementation(async (params) => {
+      queriedFilters.push(params.filter);
+      const result = await queryTokenConflicts(params);
+      if (params.filter.selectedIds || params.filter.excludedIds) selectedTotal = result.total;
+      return result;
+    });
 
-    expect(await screen.findByText(/已按标准词元校准 15 条译文并自动消警/)).toBeInTheDocument();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TokenQaView
+          productOptions={getGlossaryProductOptions()}
+          onMutated={async () => undefined}
+        />
+      </QueryClientProvider>
+    );
+
+    const headerCheckbox = await screen.findByRole("checkbox", {
+      name: "全选当前筛选词元冲突",
+    });
+    const onlySelectedCheckbox = screen.getByRole("checkbox", { name: "仅显示已选" });
+    let collapsedGroup = await findCollapsedQaGroupButton();
+    fireEvent.click(collapsedGroup);
+    let variantCheckbox = (await screen.findAllByRole("checkbox", { name: /选择词元译文/ }))[0];
+    expect(variantCheckbox).toBeDefined();
+    if (!variantCheckbox) throw new Error("Expected a token translation checkbox");
+    fireEvent.click(variantCheckbox);
+
+    fireEvent.click(onlySelectedCheckbox);
+    await waitFor(() => expect(queriedFilters.at(-1)?.selectedIds?.length).toBeGreaterThan(0));
+    expect(onlySelectedCheckbox).toBeChecked();
+    expect(selectedTotal).toBeGreaterThan(0);
+
+    variantCheckbox = (await screen.findAllByRole("checkbox", { name: /选择词元译文/ }))[0];
+    expect(variantCheckbox).toBeDefined();
+    if (!variantCheckbox) throw new Error("Expected a selected token translation checkbox");
+    fireEvent.click(variantCheckbox);
+    await waitFor(() => expect(queriedFilters.at(-1)?.selectedIds).toEqual([]));
+    expect(await screen.findByText("当前产品暂无待校准词元告警")).toBeInTheDocument();
+    expect(onlySelectedCheckbox).toBeChecked();
+
+    fireEvent.click(onlySelectedCheckbox);
+    expect(fullTotal).toBeGreaterThan(0);
+    fireEvent.click(headerCheckbox);
+    expect(headerCheckbox).toBeChecked();
+    fireEvent.click(onlySelectedCheckbox);
+    await waitFor(() => expect(queriedFilters.at(-1)?.excludedIds).toEqual([]));
+    expect(onlySelectedCheckbox).toBeChecked();
+
+    collapsedGroup = await findCollapsedQaGroupButton();
+    fireEvent.click(collapsedGroup);
+    variantCheckbox = (await screen.findAllByRole("checkbox", { name: /选择词元译文/ }))[0];
+    expect(variantCheckbox).toBeDefined();
+    if (!variantCheckbox) throw new Error("Expected an included token translation checkbox");
+    fireEvent.click(variantCheckbox);
+    await waitFor(() => expect(queriedFilters.at(-1)?.excludedIds?.length).toBeGreaterThan(0));
+    expect(selectedTotal).toBeLessThan(fullTotal);
+    expect(headerCheckbox).toBeChecked();
+
+    fireEvent.click(headerCheckbox);
+    expect(onlySelectedCheckbox).not.toBeChecked();
+    expect(await screen.findByRole("button", { name: "不通过（0）" })).toBeInTheDocument();
+  });
+
+  it("uses the adapter-clamped token QA page for the footer and previous-page target", async () => {
+    const adapter = getGlossaryPort();
+    const queryTokenConflicts = adapter.queryTokenConflicts.bind(adapter);
+    const requestedPages: number[] = [];
+    let groupTotal = 41;
+    vi.spyOn(adapter, "queryTokenConflicts").mockImplementation(async (params) => {
+      requestedPages.push(params.page);
+      if (params.page >= 3) groupTotal = 21;
+      const result = await queryTokenConflicts({ ...params, page: 1 });
+      return {
+        ...result,
+        groupTotal,
+        page: Math.min(params.page, Math.ceil(groupTotal / params.pageSize)),
+      };
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TokenQaView
+          productOptions={getGlossaryProductOptions()}
+          onMutated={async () => undefined}
+        />
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => expect(requestedPages).toContain(1));
+    await waitFor(() =>
+      expect(screen.getByText(/第 \d+ \/ \d+ 页/)).toHaveTextContent("第 1 / 3 页")
+    );
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    expect(await screen.findByText("第 2 / 3 页")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+
+    expect(await screen.findByText("第 2 / 2 页")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下一页" })).toBeDisabled();
+    expect(requestedPages).toContain(3);
+
+    fireEvent.click(screen.getByRole("button", { name: "上一页" }));
+    expect(await screen.findByText("第 1 / 3 页")).toBeInTheDocument();
   });
 });

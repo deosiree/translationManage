@@ -28,15 +28,15 @@ export function ConfigPage() {
 
   if (isLoading || !data) {
     return (
-      <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
+      <div className="h-full overflow-auto rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
         正在加载...
       </div>
     );
   }
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3" role="tablist">
+    <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-4">
+      <div className="shrink-0 flex flex-wrap gap-2 border-b border-slate-200 pb-3" role="tablist">
         {data.tabs.map((tab) => (
           <button
             key={tab.id}
@@ -55,13 +55,15 @@ export function ConfigPage() {
         ))}
       </div>
 
-      {activeTab === "environment" ? (
-        <EnvironmentConfigPanel />
-      ) : (
-        <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-5 text-xs text-slate-600">
-          {activeInfo?.label} · 当前记录数：{activeInfo?.count ?? 0}
-        </div>
-      )}
+      <div className="min-h-0 flex-1 overflow-auto pt-4">
+        {activeTab === "environment" ? (
+          <EnvironmentConfigPanel />
+        ) : (
+          <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-5 text-xs text-slate-600">
+            {activeInfo?.label} · 当前记录数：{activeInfo?.count ?? 0}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

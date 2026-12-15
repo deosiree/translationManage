@@ -51,7 +51,7 @@ export function DashboardPage() {
   }
 
   return (
-    <section className="space-y-4">
+    <section className="flex h-full min-h-0 min-w-0 flex-col gap-4 overflow-hidden">
       <div className="flex flex-wrap items-center gap-2">
         <select
           aria-label="选择项目"
@@ -134,11 +134,11 @@ export function DashboardPage() {
       </div>
 
       {loadingProjects || loadingSnapshot || !snapshot ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
+        <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
           正在加载...
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-auto lg:grid-cols-12">
           <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-slate-800">版本概览</h3>
@@ -177,9 +177,9 @@ export function DashboardPage() {
             </div>
           </div>
 
-          <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white overflow-x-auto">
+          <div className="min-h-0 overflow-auto rounded-xl border border-slate-200 bg-white lg:col-span-8">
             <table className="w-full text-left border-collapse text-xs">
-              <thead>
+              <thead className="sticky top-0 z-10">
                 <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
                   <th className="py-2.5 px-3">语种</th>
                   <th className="py-2.5 px-3">已翻译 / 总词条</th>

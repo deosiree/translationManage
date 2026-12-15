@@ -12,7 +12,12 @@ import { useGlossaryWorkspace, VIEW_BREADCRUMB_MAP } from "../hooks/useGlossaryW
 
 export function GlossaryPage() {
   const navigate = useNavigate();
-  const search = useSearch({ strict: false }) as { view?: GlossaryViewMode };
+  const search = useSearch({ strict: false }) as {
+    view?: GlossaryViewMode;
+    selectedIds?: string[];
+    productIds?: string[];
+    onlySelected?: boolean;
+  };
   const activeView: GlossaryViewMode = search.view ?? "overview";
   const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
   const ws = useGlossaryWorkspace();
@@ -35,7 +40,7 @@ export function GlossaryPage() {
   }
 
   return (
-    <section className="space-y-3">
+    <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
       {activeView === "overview" ? (
         <GlossaryOverview
           stats={ws.overviewStats}
@@ -51,16 +56,17 @@ export function GlossaryPage() {
           {activeView === "entry-sediment" && (
             <EntrySedimentView
               userDepartment={ws.userDepartment}
-              reviewerName={ws.reviewerName}
               canSwitchScope={ws.canSwitchScope}
               canDelete={ws.canDelete}
-              productOptions={ws.productOptions}
               onMutated={ws.invalidateGlossaryAndEntries}
             />
           )}
           {activeView === "entry-qa" && (
             <EntryQaView
               productOptions={ws.productOptions}
+              initialSelectedIds={search.selectedIds ?? []}
+              initialProductIds={search.productIds ?? []}
+              initialOnlySelected={search.onlySelected ?? false}
               onMutated={ws.invalidateGlossaryAndEntries}
             />
           )}

@@ -14,7 +14,10 @@ import type { ProductTreeNode } from "../domain/types";
 interface EntryProductTreeProps {
   tree: readonly ProductTreeNode[];
   selectedProductId: string;
+  selectedModuleName: string | null;
+  selectedProductIds: readonly string[];
   onSelectProduct: (productId: string) => void;
+  onSelectModule: (productId: string, moduleName: string) => void;
   loading?: boolean;
 }
 
@@ -51,7 +54,10 @@ function collectExpandableIds(nodes: readonly ProductTreeNode[]): string[] {
 export function EntryProductTree({
   tree,
   selectedProductId,
+  selectedModuleName,
+  selectedProductIds,
   onSelectProduct,
+  onSelectModule,
   loading = false,
 }: EntryProductTreeProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -78,80 +84,109 @@ export function EntryProductTree({
     });
   }
 
-  function renderNodes(nodes: readonly ProductTreeNode[], depth = 0) {
+  function renderNodes(nodes: readonly ProductTreeNode[], depth = 0, parentProductId?: string) {
     return nodes.map((node) => {
       const hasChildren = Boolean(node.children && node.children.length > 0);
       const isExpanded =
         keyword.trim().length > 0 ||
         (allExpandableIds.has(node.id) && !manualCollapsedIds.has(node.id));
       const isProduct = node.kind === "product";
-      const isSelected = isProduct && node.id === selectedProductId;
+      const isModule = node.kind === "module";
+      const moduleProductId = isProduct ? node.id : parentProductId;
+      const isSelected = isProduct
+        ? node.id === selectedProductId && selectedModuleName === null
+        : isModule &&
+          moduleProductId === selectedProductId &&
+          node.moduleName === selectedModuleName;
+      const moduleLabel =
+        isModule && selectedProductIds.length > 1 && moduleProductId
+          ? `${findProductName(tree, moduleProductId)}/${node.name}`
+          : node.name;
 
       return (
         <div key={node.id} className="space-y-0.5">
-          <button
-            type="button"
-            onClick={() => {
-              if (isProduct) {
-                onSelectProduct(node.id);
-              } else if (hasChildren) {
-                toggleExpand(node.id);
-              }
-            }}
-            style={{ paddingLeft: `${depth * 12 + 8}px` }}
-            className={`w-full flex items-center justify-between gap-1.5 rounded-md pr-2 py-1.5 text-left text-xs cursor-pointer transition-colors ${
-              isSelected
-                ? "bg-blue-600 text-white font-medium"
-                : isProduct
-                  ? "text-slate-700 hover:bg-slate-100"
-                  : "text-slate-800 hover:bg-slate-100/70 font-medium"
-            }`}
-          >
-            <span className="flex items-center gap-1.5 min-w-0">
-              {hasChildren ? (
-                isExpanded ? (
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                )
-              ) : (
-                <span className="w-3.5 shrink-0" />
-              )}
-              {node.kind === "company" && (
-                <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-              )}
-              {node.kind === "department" && (
-                <FolderTree className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-              )}
-              {node.kind === "product" && (
-                <Package
-                  className={`h-3.5 w-3.5 shrink-0 ${
-                    isSelected ? "text-white" : "text-emerald-600"
-                  }`}
-                />
-              )}
-              <span className="truncate" title={node.path}>
-                {node.name}
-              </span>
-            </span>
-
-            {isProduct && (
-              <span
-                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono ${
-                  isSelected
-                    ? "bg-blue-500 text-white"
-                    : node.entryCount > 0
-                      ? "bg-emerald-50 text-emerald-700"
-                      : "bg-slate-100 text-slate-400"
-                }`}
+          <div className="flex items-center gap-1">
+            {hasChildren ? (
+              <button
+                type="button"
+                aria-label={`${isExpanded ? "收起" : "展开"} ${node.name}`}
+                onClick={() => toggleExpand(node.id)}
+                style={{ marginLeft: `${depth * 12 + 4}px` }}
+                className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
               >
-                {node.entryCount}
-              </span>
+                {isExpanded ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+              </button>
+            ) : (
+              <span className="w-5 shrink-0" style={{ marginLeft: `${depth * 12 + 4}px` }} />
             )}
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (isProduct) {
+                  onSelectProduct(node.id);
+                } else if (isModule && moduleProductId && node.moduleName) {
+                  onSelectModule(moduleProductId, node.moduleName);
+                } else if (hasChildren) {
+                  toggleExpand(node.id);
+                }
+              }}
+              className={`min-w-0 flex-1 flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-left text-xs cursor-pointer transition-colors ${
+                isSelected
+                  ? "bg-blue-600 text-white font-medium"
+                  : isProduct || isModule
+                    ? "text-slate-700 hover:bg-slate-100"
+                    : "text-slate-800 hover:bg-slate-100/70 font-medium"
+              }`}
+              aria-label={node.kind === "module" ? `模块 ${moduleLabel}` : node.name}
+            >
+              <span className="flex items-center gap-1.5 min-w-0">
+                {node.kind === "company" && (
+                  <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                )}
+                {node.kind === "department" && (
+                  <FolderTree className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                )}
+                {node.kind === "product" && (
+                  <Package
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      isSelected ? "text-white" : "text-emerald-600"
+                    }`}
+                  />
+                )}
+                {isModule && (
+                  <FolderTree
+                    className={`h-3.5 w-3.5 shrink-0 ${isSelected ? "text-white" : "text-blue-500"}`}
+                  />
+                )}
+                <span className="truncate" title={node.path}>
+                  {moduleLabel}
+                </span>
+              </span>
+
+              {isProduct && (
+                <span
+                  className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono ${
+                    isSelected
+                      ? "bg-blue-500 text-white"
+                      : node.entryCount > 0
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "bg-slate-100 text-slate-400"
+                  }`}
+                >
+                  {node.entryCount}
+                </span>
+              )}
+            </button>
+          </div>
 
           {hasChildren && isExpanded && node.children && (
-            <div className="space-y-0.5">{renderNodes(node.children, depth + 1)}</div>
+            <div className="space-y-0.5">
+              {renderNodes(node.children, depth + 1, isProduct ? node.id : parentProductId)}
+            </div>
           )}
         </div>
       );
@@ -201,7 +236,7 @@ export function EntryProductTree({
         />
       </div>
 
-      <div className="overflow-y-auto max-h-[calc(100vh-240px)] space-y-0.5 pr-0.5">
+      <div className="min-h-0 flex-1 overflow-y-auto space-y-0.5 pr-0.5">
         {loading ? (
           <div className="py-6 text-center text-xs text-slate-400">正在加载产品树...</div>
         ) : filteredTree.length === 0 ? (
@@ -212,4 +247,13 @@ export function EntryProductTree({
       </div>
     </aside>
   );
+}
+
+function findProductName(nodes: readonly ProductTreeNode[], productId: string): string {
+  for (const node of nodes) {
+    if (node.id === productId) return node.name;
+    const found = findProductName(node.children ?? [], productId);
+    if (found) return found;
+  }
+  return productId;
 }

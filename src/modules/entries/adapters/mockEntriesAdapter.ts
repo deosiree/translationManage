@@ -1,3 +1,8 @@
+import { getGlossaryPort } from "@/modules/glossary/adapters";
+import type {
+  EntryReviewApprovalResult,
+  EntryReviewCandidate,
+} from "@/shared/contracts/entryReview";
 import { createMockStore } from "@/shared/mock/storage";
 import type { EntriesPort } from "../domain/port";
 import type {
@@ -8,6 +13,7 @@ import type {
   EntryQueryParams,
   EntryRecord,
   ProductTreeNode,
+  TranslateStatus,
 } from "../domain/types";
 import { getGeneratedProductEntries } from "./entryGenerator";
 import { PRODUCT_TREE_SEED } from "./productTreeSeed";
@@ -26,6 +32,38 @@ export const entriesMockStore = createMockStore<EntriesPatchState>({
 });
 
 const textEncoder = new TextEncoder();
+
+function getEntryModuleName(record: EntryRecord): string {
+  const segments = record.entrySource.split("/").filter(Boolean);
+  const fileName = segments[segments.length - 1] ?? record.diFileName;
+  const modulePath =
+    segments.length > 1 ? segments.slice(0, -1).join("/") : fileName.replace(/\.[^.]+$/, "");
+  return modulePath || record.diFileName;
+}
+
+function addProductModules(nodes: readonly ProductTreeNode[]): ProductTreeNode[] {
+  return nodes.map((node) => {
+    if (node.kind === "product") {
+      const counts = new Map<string, number>();
+      for (const entry of listProductEntriesMerged(node.id)) {
+        const moduleName = getEntryModuleName(entry);
+        counts.set(moduleName, (counts.get(moduleName) ?? 0) + 1);
+      }
+      const modules: ProductTreeNode[] = [...counts]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([moduleName, entryCount]) => ({
+          id: `${node.id}:module:${moduleName}`,
+          name: moduleName,
+          kind: "module",
+          moduleName,
+          path: `${node.path} / ${moduleName}`,
+          entryCount,
+        }));
+      return { ...node, children: modules };
+    }
+    return node.children ? { ...node, children: addProductModules(node.children) } : node;
+  });
+}
 
 function matchText(actual: string, expected: string | undefined, exactMatch: boolean): boolean {
   const query = expected?.trim() ?? "";
@@ -74,6 +112,11 @@ function matchesFilter(record: EntryRecord, filter: EntryQueryFilter): boolean {
   if (filter.translate?.trim()) {
     const candidates = getTargetTranslationTexts(record, filter.language);
     if (!candidates.some((text) => matchText(text, filter.translate, exact))) {
+      return false;
+    }
+  }
+  if (filter.moduleNames) {
+    if (!filter.moduleNames.includes(getEntryModuleName(record))) {
       return false;
     }
   }
@@ -188,7 +231,12 @@ export function applyExternalEntryPatch(
 
 export class MockEntriesAdapter implements EntriesPort {
   async getProductTree(): Promise<ProductTreeNode[]> {
-    return structuredClone([...PRODUCT_TREE_SEED]);
+    return structuredClone(addProductModules(PRODUCT_TREE_SEED));
+  }
+
+  async getProductModules(productId: string): Promise<string[]> {
+    const moduleNames = new Set(listProductEntriesMerged(productId).map(getEntryModuleName));
+    return [...moduleNames].sort((left, right) => left.localeCompare(right));
   }
 
   async queryEntries(params: EntryQueryParams): Promise<EntryPageResult> {
@@ -215,11 +263,110 @@ export class MockEntriesAdapter implements EntriesPort {
     entryId: string,
     patch: EntryEditablePatch
   ): Promise<EntryRecord> {
-    const updated = applyExternalEntryPatch(productId, entryId, patch, { markDirty: true });
+    const current = listProductEntriesMerged(productId).find((item) => item.id === entryId);
+    const changedTranslation = Object.entries(patch.translations ?? {}).some(
+      ([language, translation]) =>
+        translation !== undefined &&
+        translation !== current?.translations[language as EntryLanguageCode]
+    );
+    const normalizedPatch =
+      current?.translateStatus === "rejected" && changedTranslation
+        ? { ...patch, translateStatus: "pending_review" as const }
+        : patch;
+    const updated = applyExternalEntryPatch(productId, entryId, normalizedPatch, {
+      markDirty: true,
+    });
     if (!updated) {
       throw new Error(`Entry ${entryId} not found in product ${productId}`);
     }
     return updated;
+  }
+
+  async preTranslateEntries(
+    productId: string,
+    entryIds: string[],
+    languages: readonly EntryLanguageCode[],
+    status: TranslateStatus
+  ): Promise<{
+    updatedCount: number;
+    dirtyCount: number;
+    conflicts: EntryReviewApprovalResult["conflicts"];
+  }> {
+    if (languages.length === 0) {
+      throw new Error("请至少选择一个目标语种");
+    }
+    const entries = listProductEntriesMerged(productId);
+    const selectedIds = new Set(entryIds);
+    let updatedCount = 0;
+    const reviewCandidates: EntryReviewCandidate[] = [];
+    for (const entry of entries) {
+      if (!selectedIds.has(entry.id)) continue;
+      const translations: Partial<Record<EntryLanguageCode, string>> = {};
+      for (const language of languages) {
+        translations[language] = `Mock ${language}: ${entry.entry}`;
+      }
+      applyExternalEntryPatch(productId, entry.id, { translations }, { markDirty: true });
+      if (status === "approved" && languages.length > 0) {
+        for (const language of languages) {
+          reviewCandidates.push({
+            productId,
+            entryId: entry.id,
+            term: entry.entry,
+            language,
+            translation: translations[language] ?? "",
+            comment: entry.comment,
+            source: entry.entrySource,
+            updater: entry.updater,
+            updatedAt: entry.updatedAt,
+          });
+        }
+      } else {
+        applyExternalEntryPatch(
+          productId,
+          entry.id,
+          { translateStatus: status },
+          { markDirty: true }
+        );
+      }
+      updatedCount += 1;
+    }
+    const approval =
+      status === "approved"
+        ? await this.reviewEntryTranslations(reviewCandidates, status)
+        : { approvedCount: 0, conflicts: [] };
+    const dirtyCount = entriesMockStore.get().dirtyByProduct[productId]?.length ?? 0;
+    return { updatedCount, dirtyCount, conflicts: approval.conflicts };
+  }
+
+  async reviewEntryTranslations(
+    candidates: readonly EntryReviewCandidate[],
+    status: TranslateStatus
+  ): Promise<EntryReviewApprovalResult> {
+    const approval =
+      status === "approved"
+        ? await getGlossaryPort().approveEntryTranslations([...candidates])
+        : { approvedCount: 0, conflicts: [] };
+    const conflictKeys = new Set(
+      approval.conflicts.map((item) => `${item.productId}:${item.entryId}`)
+    );
+    let approvedCount = 0;
+    const uniqueCandidates = new Map<string, EntryReviewCandidate>();
+    for (const candidate of candidates) {
+      const key = `${candidate.productId}:${candidate.entryId}`;
+      if (!uniqueCandidates.has(key)) uniqueCandidates.set(key, candidate);
+    }
+    for (const candidate of uniqueCandidates.values()) {
+      const isConflict = conflictKeys.has(`${candidate.productId}:${candidate.entryId}`);
+      const candidateStatus = status === "approved" && isConflict ? "pending_review" : status;
+      const updated = applyExternalEntryPatch(
+        candidate.productId,
+        candidate.entryId,
+        { translateStatus: candidateStatus },
+        { markDirty: true }
+      );
+      if (updated && candidateStatus === "approved") approvedCount += 1;
+    }
+    return { approvedCount, conflicts: approval.conflicts };
   }
 
   async markProductDirty(productId: string, entryIds: string[]): Promise<{ dirtyCount: number }> {
