@@ -42,7 +42,8 @@ export interface LoginCredentials {
   password: string;
 }
 
-export type MockPresetAccount = "admin" | "reviewer" | "translator";
+export type MockPresetAccount =
+  "admin" | "reviewer" | "businessUser" | "translator" | "readOnlyAuditor";
 
 export const DEFAULT_WORKBENCH_MENUS: readonly MenuNode[] = [
   { id: "dashboard", name: "首页", path: "/dashboard" },

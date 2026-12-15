@@ -6,6 +6,7 @@ export const RUNTIME_CONFIG_STORAGE_KEY = "tm_runtime_config_v1";
 
 const RuntimeConfigStorageSchema = z.object({
   mockEnabled: z.boolean(),
+  mockAuthEnabled: z.boolean().optional().default(env.enableMockAuth),
   moduleProviders: z.object({
     dashboard: ProviderSchema,
     sync: ProviderSchema,
@@ -22,6 +23,7 @@ function buildDefaultConfig(): PersistedRuntimeConfig {
   const anyMock = Object.values(env.moduleProviders).some((p) => p === "mock");
   return {
     mockEnabled: env.dataProvider === "mock" || anyMock,
+    mockAuthEnabled: env.enableMockAuth,
     moduleProviders: { ...env.moduleProviders },
     goApiTarget: env.goApiTarget,
   };
@@ -57,6 +59,7 @@ function persistRuntimeConfig(config: PersistedRuntimeConfig): void {
 
 interface RuntimeConfigState extends PersistedRuntimeConfig {
   setMockEnabled: (enabled: boolean) => void;
+  setMockAuthEnabled: (enabled: boolean) => void;
   setModuleProvider: (moduleName: BusinessModuleName, provider: ProviderType) => void;
   resetRuntimeConfig: () => void;
 }
@@ -70,6 +73,7 @@ export const useRuntimeConfigStore = create<RuntimeConfigState>((set, get) => ({
     const nextProvider: ProviderType = enabled ? "mock" : "go";
     const nextState: PersistedRuntimeConfig = {
       mockEnabled: enabled,
+      mockAuthEnabled: get().mockAuthEnabled,
       moduleProviders: {
         dashboard: nextProvider,
         sync: nextProvider,
@@ -77,6 +81,20 @@ export const useRuntimeConfigStore = create<RuntimeConfigState>((set, get) => ({
         glossary: nextProvider,
         config: nextProvider,
       },
+      goApiTarget: get().goApiTarget,
+    };
+    persistRuntimeConfig(nextState);
+    set(nextState);
+  },
+
+  setMockAuthEnabled(enabled) {
+    if (!import.meta.env.DEV) {
+      return;
+    }
+    const nextState: PersistedRuntimeConfig = {
+      mockEnabled: get().mockEnabled,
+      mockAuthEnabled: enabled,
+      moduleProviders: { ...get().moduleProviders },
       goApiTarget: get().goApiTarget,
     };
     persistRuntimeConfig(nextState);
@@ -91,6 +109,7 @@ export const useRuntimeConfigStore = create<RuntimeConfigState>((set, get) => ({
     const nextMockEnabled = Object.values(nextProviders).some((item) => item === "mock");
     const nextState: PersistedRuntimeConfig = {
       mockEnabled: nextMockEnabled,
+      mockAuthEnabled: get().mockAuthEnabled,
       moduleProviders: nextProviders,
       goApiTarget: get().goApiTarget,
     };

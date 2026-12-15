@@ -11,7 +11,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoginPage } from "@/modules/auth";
 import { GoAuthAdapter } from "@/modules/auth/adapters/goAuthAdapter";
 import { MockAuthAdapter } from "@/modules/auth/adapters/mockAuthAdapter";
+import { isMockQuickLoginVisible } from "@/modules/auth/pages/LoginPage";
 import { AUTH_STORAGE_KEY, resolveSafeRedirect, useAuthStore } from "@/modules/auth/store";
+import { useRuntimeConfigStore } from "@/shared/config/runtimeConfig";
 import { AppError, SessionExpiredError } from "@/shared/http/errors";
 
 function renderLoginWithRouter(ui: ReactNode, initialEntry = "/login") {
@@ -64,6 +66,16 @@ describe("modules/auth", () => {
 
     const translatorSession = await adapter.quickLogin("translator");
     expect(translatorSession.user.permissions).not.toContain("entries:review");
+    expect(translatorSession.user.department).toBe("翻译科");
+
+    const businessUser = await adapter.quickLogin("businessUser");
+    expect(businessUser.user.department).toBe("业务部门");
+    expect(businessUser.user.permissions).toEqual([]);
+
+    const readOnlyAuditor = await adapter.quickLogin("readOnlyAuditor");
+    expect(readOnlyAuditor.user.department).toBe("测试科");
+    expect(readOnlyAuditor.user.roleNames).toContain("只读审计员");
+    expect(readOnlyAuditor.user.permissions).toEqual([]);
 
     const nopermSession = await adapter.login({ username: "noperm", password: "123" });
     expect(nopermSession.menus).toEqual([]);
@@ -143,5 +155,38 @@ describe("modules/auth", () => {
     await waitFor(() => {
       expect(screen.getByText("DASHBOARD_TARGET")).toBeInTheDocument();
     });
+  });
+
+  it("keeps the Mock Auth setting independent from business data Mock", () => {
+    const before = useRuntimeConfigStore.getState().mockEnabled;
+    const nextMockAuth = !useRuntimeConfigStore.getState().mockAuthEnabled;
+
+    useRuntimeConfigStore.getState().setMockAuthEnabled(nextMockAuth);
+
+    expect(useRuntimeConfigStore.getState().mockAuthEnabled).toBe(nextMockAuth);
+    expect(useRuntimeConfigStore.getState().mockEnabled).toBe(before);
+    expect(JSON.parse(window.localStorage.getItem("tm_runtime_config_v1") ?? "{}")).toMatchObject({
+      mockEnabled: before,
+      mockAuthEnabled: nextMockAuth,
+    });
+  });
+
+  it("only exposes quick Mock login in DEV builds", () => {
+    expect(isMockQuickLoginVisible(true, true)).toBe(true);
+    expect(isMockQuickLoginVisible(true, false)).toBe(false);
+    expect(isMockQuickLoginVisible(false, true)).toBe(false);
+    expect(isMockQuickLoginVisible(false, false)).toBe(false);
+  });
+
+  it("uses the independent runtime Mock Auth setting on the login page", async () => {
+    useRuntimeConfigStore.getState().setMockAuthEnabled(true);
+    const first = renderLoginWithRouter(<LoginPage />);
+    await screen.findByRole("button", { name: "一键登录（管理员）" });
+    first.unmount();
+
+    useRuntimeConfigStore.getState().setMockAuthEnabled(false);
+    renderLoginWithRouter(<LoginPage />);
+    await screen.findByText("词条翻译工具");
+    expect(screen.queryByRole("button", { name: "一键登录（管理员）" })).not.toBeInTheDocument();
   });
 });

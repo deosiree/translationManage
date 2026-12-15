@@ -11,6 +11,7 @@ import {
 const PRESET_PROFILES: Record<
   MockPresetAccount,
   {
+    id: string;
     username: string;
     displayName: string;
     department: string;
@@ -20,6 +21,7 @@ const PRESET_PROFILES: Record<
   }
 > = {
   admin: {
+    id: "u-admin",
     username: "admin",
     displayName: "系统管理员",
     department: "通用平台部",
@@ -28,18 +30,38 @@ const PRESET_PROFILES: Record<
     permissions: ["entries:review", "glossary:switchScope", "glossary:delete"],
   },
   reviewer: {
+    id: "u-reviewer",
     username: "reviewer",
     displayName: "跨部门审核员",
-    department: "测试部",
+    department: "跨部门审校组",
     roleNames: ["术语审核员"],
     isAdmin: false,
     permissions: ["entries:review", "glossary:switchScope"],
   },
+  businessUser: {
+    id: "u-business-user",
+    username: "business-user",
+    displayName: "普通业务用户",
+    department: "业务部门",
+    roleNames: ["普通业务用户"],
+    isAdmin: false,
+    permissions: [],
+  },
   translator: {
+    id: "u-translator",
     username: "translator",
     displayName: "普通译员",
-    department: "通用平台部",
+    department: "翻译科",
     roleNames: ["翻译员"],
+    isAdmin: false,
+    permissions: [],
+  },
+  readOnlyAuditor: {
+    id: "u-read-only-auditor",
+    username: "read-only-auditor",
+    displayName: "测试科只读审计员",
+    department: "测试科",
+    roleNames: ["只读审计员"],
     isAdmin: false,
     permissions: [],
   },
@@ -52,9 +74,12 @@ function buildMockSession(preset: MockPresetAccount, customUsername?: string): A
     token: `mock-jwt-${preset}-${Date.now()}`,
     provider: "mock",
     user: {
-      id: preset === "admin" ? "u-admin" : preset === "reviewer" ? "u-reviewer" : `u-${username}`,
+      id: customUsername && preset === "translator" ? `u-${username}` : profile.id,
       username,
-      displayName: customUsername && preset === "translator" ? customUsername : profile.displayName,
+      displayName:
+        customUsername && (preset === "translator" || preset === "businessUser")
+          ? customUsername
+          : profile.displayName,
       department: profile.department,
       roleNames: [...profile.roleNames],
       isAdmin: profile.isAdmin,

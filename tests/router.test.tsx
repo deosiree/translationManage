@@ -34,11 +34,11 @@ describe("app/router guards", () => {
       </QueryClientProvider>
     );
 
-    expect(await screen.findByRole("tab", { name: /任务管理/ })).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: /权限与路径/ })).toBeInTheDocument();
     const breadcrumb = screen.getByLabelText("面包屑导航");
     expect(breadcrumb).toHaveTextContent("工作台");
     expect(breadcrumb).toHaveTextContent("配置管理");
-    expect(breadcrumb).toHaveTextContent("任务管理");
+    expect(breadcrumb).toHaveTextContent("权限与路径");
     expect(screen.queryByText("重置 Mock 数据")).not.toBeInTheDocument();
     expect(screen.queryByText(/底座预览/)).not.toBeInTheDocument();
     expect(screen.getByLabelText("主功能导航").parentElement).toHaveClass("w-[120px]");

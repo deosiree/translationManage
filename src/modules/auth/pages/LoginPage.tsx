@@ -2,18 +2,29 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { KeyRound, Lock, ShieldCheck, User } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { env } from "@/shared/config/env";
+import { useRuntimeConfigStore } from "@/shared/config/runtimeConfig";
 import type { MockPresetAccount } from "../domain/types";
 import { resolveSafeRedirect, useAuthStore } from "../store";
 
 export interface LoginPageProps {
+  /** Test override for the DEV-only runtime Mock Auth setting. */
   enableMockAuth?: boolean;
 }
 
-export function LoginPage({ enableMockAuth = env.enableMockAuth }: LoginPageProps = {}) {
+export function isMockQuickLoginVisible(isDevelopment: boolean, enabled: boolean): boolean {
+  return isDevelopment && enabled;
+}
+
+export function LoginPage({ enableMockAuth }: LoginPageProps = {}) {
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as { redirect?: string };
   const login = useAuthStore((s) => s.login);
   const quickLogin = useAuthStore((s) => s.quickLogin);
+  const runtimeMockAuthEnabled = useRuntimeConfigStore((s) => s.mockAuthEnabled);
+  const showMockQuickLogin = isMockQuickLoginVisible(
+    import.meta.env.DEV,
+    enableMockAuth ?? runtimeMockAuthEnabled
+  );
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -133,7 +144,7 @@ export function LoginPage({ enableMockAuth = env.enableMockAuth }: LoginPageProp
           </button>
         </form>
 
-        {enableMockAuth && (
+        {showMockQuickLogin && (
           <div className="border-t border-slate-200 pt-4 space-y-2.5">
             <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
               <KeyRound className="h-3.5 w-3.5 text-amber-600" />

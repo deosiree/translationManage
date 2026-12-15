@@ -21,9 +21,11 @@ export function EnvironmentConfigPanel() {
   const quickLogin = useAuthStore((s) => s.quickLogin);
 
   const mockEnabled = useRuntimeConfigStore((s) => s.mockEnabled);
+  const mockAuthEnabled = useRuntimeConfigStore((s) => s.mockAuthEnabled);
   const moduleProviders = useRuntimeConfigStore((s) => s.moduleProviders);
   const goApiTarget = useRuntimeConfigStore((s) => s.goApiTarget);
   const setMockEnabled = useRuntimeConfigStore((s) => s.setMockEnabled);
+  const setMockAuthEnabled = useRuntimeConfigStore((s) => s.setMockAuthEnabled);
   const setModuleProvider = useRuntimeConfigStore((s) => s.setModuleProvider);
   const resetRuntimeConfig = useRuntimeConfigStore((s) => s.resetRuntimeConfig);
 
@@ -96,7 +98,9 @@ export function EnvironmentConfigPanel() {
     const labelMap: Record<MockPresetAccount, string> = {
       admin: "系统管理员（全术语权限）",
       reviewer: "跨部门审核员（可切可见范围、无删除权）",
+      businessUser: "普通业务用户（仅授权部门）",
       translator: "普通译员（锁本部门、无删除权）",
+      readOnlyAuditor: "测试科只读审计员",
     };
     showNotice(`已切换体验身份为：${labelMap[preset]}`);
   }
@@ -199,6 +203,50 @@ export function EnvironmentConfigPanel() {
         </div>
       </div>
 
+      <div className="rounded-lg border border-violet-200 bg-violet-50/50 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-semibold text-slate-800">Mock 登录开关</div>
+            <p className="mt-1 text-[11px] text-slate-500">
+              独立于业务数据 Mock；只控制开发构建中的快捷登录。
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-label="启用 Mock 快捷登录"
+            aria-checked={mockAuthEnabled}
+            onClick={() => setMockAuthEnabled(!mockAuthEnabled)}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${mockAuthEnabled ? "bg-violet-600" : "bg-slate-300"}`}
+          >
+            <span
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${mockAuthEnabled ? "translate-x-5" : "translate-x-0"}`}
+            />
+          </button>
+        </div>
+        {mockAuthEnabled && (
+          <div className="mt-3 flex flex-wrap gap-2 border-t border-violet-200 pt-3">
+            {(
+              [
+                ["admin", "切为管理员"],
+                ["businessUser", "切为普通业务用户"],
+                ["translator", "切为翻译科译员"],
+                ["readOnlyAuditor", "切为测试科只读"],
+              ] as const
+            ).map(([preset, label]) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => void handleSwitchIdentity(preset)}
+                className="rounded-md border border-violet-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-violet-50"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
       {mockEnabled ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4">
@@ -225,27 +273,6 @@ export function EnvironmentConfigPanel() {
                 <UserCog className="h-3.5 w-3.5" />
                 当前身份：{user?.displayName || user?.username}（{user?.department || "默认部门"}）
               </span>
-              <button
-                type="button"
-                onClick={() => handleSwitchIdentity("admin")}
-                className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                切为管理员
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchIdentity("reviewer")}
-                className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                切为跨部门审核员
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchIdentity("translator")}
-                className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                切为普通译员
-              </button>
             </div>
           </div>
 
