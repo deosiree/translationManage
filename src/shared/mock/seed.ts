@@ -252,31 +252,3 @@ export function createGlossarySeed(): SeedGlossaryItem[] {
     },
   ];
 }
-
-export interface SeedConfigSummary {
-  taskCount: number;
-  userCount: number;
-  roleCount: number;
-  dictionaryCount: number;
-  tabs: readonly {
-    id: "tasks" | "users" | "roles" | "dictionaries" | "environment";
-    label: string;
-    count?: number;
-  }[];
-}
-
-export function createConfigSeed(): SeedConfigSummary {
-  return {
-    taskCount: 6,
-    userCount: 12,
-    roleCount: 5,
-    dictionaryCount: 3,
-    tabs: [
-      { id: "tasks", label: "任务管理", count: 6 },
-      { id: "users", label: "用户管理", count: 12 },
-      { id: "roles", label: "角色管理", count: 5 },
-      { id: "dictionaries", label: "辞典管理", count: 3 },
-      { id: "environment", label: "环境配置" },
-    ],
-  };
-}
