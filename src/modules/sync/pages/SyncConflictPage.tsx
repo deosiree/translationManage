@@ -112,6 +112,7 @@ export function SyncConflictPage() {
   const [pendingStrategy, setPendingStrategy] = useState<ConflictRepairStrategy | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(300);
+  const [sidebarMergeHeight, setSidebarMergeHeight] = useState(300);
   const [codeSplitPct, setCodeSplitPct] = useState(50);
   const [terminalHeightPx, setTerminalHeightPx] = useState(236);
   const [terminalCollapsed, setTerminalCollapsed] = useState(false);
@@ -900,7 +901,7 @@ export function SyncConflictPage() {
 
         <aside
           style={{ width: `${sidebarWidth}px` }}
-          className="shrink-0 bg-slate-50 p-4 flex flex-col gap-4 overflow-y-auto text-xs"
+          className="shrink-0 min-h-0 bg-slate-50 p-4 flex flex-col gap-2 overflow-hidden text-xs"
         >
           <div className="space-y-2">
             <label
@@ -945,7 +946,7 @@ export function SyncConflictPage() {
           </div>
 
           {mappingErrorFiles.length > 0 && (
-            <div className="space-y-1.5">
+            <div className="shrink-0 max-h-40 space-y-1.5 overflow-y-auto">
               <div className="font-semibold text-rose-700">
                 映射错误 ({mappingErrorFiles.length})
               </div>
@@ -974,9 +975,12 @@ export function SyncConflictPage() {
             </div>
           )}
 
-          <div className="space-y-1.5">
+          <div
+            className="min-h-20 flex flex-col space-y-1.5 overflow-hidden"
+            style={{ flex: `0 1 ${sidebarMergeHeight}px` }}
+          >
             <div className="font-semibold text-slate-800">合并更改 ({mergeChangeFiles.length})</div>
-            <ul className="space-y-1">
+            <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
               {mergeChangeFiles.map((file) => (
                 <li key={file.id}>
                   <button
@@ -1007,11 +1011,19 @@ export function SyncConflictPage() {
           </div>
 
           {autoChangedFiles.length > 0 && (
-            <div className="space-y-1.5">
+            <SplitResizer
+              orientation="horizontal"
+              ariaLabel="调整合并更改与自动采用列表高度"
+              onDelta={(d) => setSidebarMergeHeight((height) => Math.max(80, height + d))}
+            />
+          )}
+
+          {autoChangedFiles.length > 0 && (
+            <div className="min-h-20 flex-1 flex flex-col space-y-1.5 overflow-hidden">
               <div className="font-semibold text-slate-700">
                 更改（自动采用 {autoChangedFiles.length}）
               </div>
-              <ul className="space-y-1">
+              <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
                 {autoChangedFiles.map((file) => (
                   <li key={file.id}>
                     <button
@@ -1036,7 +1048,7 @@ export function SyncConflictPage() {
             </div>
           )}
 
-          <div className="border-t border-slate-200 pt-3">
+          <div className="shrink-0 border-t border-slate-200 pt-2">
             <button
               type="button"
               onClick={() => setRepairExpanded((v) => !v)}

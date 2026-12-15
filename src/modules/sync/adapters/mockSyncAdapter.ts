@@ -47,7 +47,7 @@ interface SyncRuntimeState {
 
 export const syncRuntimeMockStore = createMockStore<SyncRuntimeState>({
   key: "tm_sync_runtime_v1",
-  version: 4,
+  version: 6,
   label: "同步队列与冲突会话状态",
   module: "sync",
   createSeed: () => ({

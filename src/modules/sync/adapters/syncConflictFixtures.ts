@@ -143,6 +143,8 @@ const localeDirectory: Record<LegacyLanguage, string> = {
   "zh-CN": "zh_CN",
 };
 const tsLanguages: readonly LegacyLanguage[] = ["en-US", "es-ES", "ru-RU", "zh-CN"];
+const legacyConflictSampleTermCount = 2;
+const featuredConflictSampleTermCount = 220;
 const legacyTsModules = [
   "apitesttool",
   "app_login",
@@ -264,7 +266,7 @@ function createLegacyConflictRowsForLanguages(
         translateStatus,
         baseTranslation,
         remoteTranslation: translateStatus === "untranslated" ? "" : remoteTranslation,
-        localTranslation,
+        localTranslation: translateStatus === "untranslated" ? "" : localTranslation,
         resultTranslation: baseTranslation,
         decision: "unresolved" as const,
       };
@@ -505,8 +507,18 @@ export function createConflictSessionFixture(
       physicalPaths: module.physicalPaths,
       completed: false,
       mappingErrors: [],
-      blocks: createLegacyConflictBlocks(index, id, module.languages[0], 2),
-      entries: createLegacyConflictRowsForLanguages(index, id, module.languages, 2),
+      blocks: createLegacyConflictBlocks(
+        index,
+        id,
+        module.languages[0],
+        legacyConflictSampleTermCount
+      ),
+      entries: createLegacyConflictRowsForLanguages(
+        index,
+        id,
+        module.languages,
+        legacyConflictSampleTermCount
+      ),
     });
   });
 
@@ -515,14 +527,20 @@ export function createConflictSessionFixture(
     ...defaultFile,
     blocks: [
       ...defaultFile.blocks,
-      ...createLegacyConflictBlocks(legacyConflictModules.length, "file-alarm-legacy"),
+      ...createLegacyConflictBlocks(
+        legacyConflictModules.length,
+        "file-alarm-legacy",
+        "en-US",
+        featuredConflictSampleTermCount
+      ),
     ],
     entries: [
       ...defaultFile.entries,
       ...createLegacyConflictRowsForLanguages(
         legacyConflictModules.length,
         "file-alarm-legacy",
-        tsLanguages
+        tsLanguages,
+        featuredConflictSampleTermCount
       ),
     ],
   };
@@ -666,13 +684,18 @@ export function createConflictSessionFixture(
           resultText: "<message><source>报警阈值</source></message>",
           decision: "unresolved",
         },
-        ...createLegacyConflictBlocks(legacyConflictModules.length, "file-mapping-err", "es-ES", 2),
+        ...createLegacyConflictBlocks(
+          legacyConflictModules.length,
+          "file-mapping-err",
+          "es-ES",
+          legacyConflictSampleTermCount
+        ),
       ],
       entries: createLegacyConflictRowsForLanguages(
         legacyConflictModules.length,
         "file-mapping-err",
         tsLanguages,
-        2
+        legacyConflictSampleTermCount
       ),
     });
   }

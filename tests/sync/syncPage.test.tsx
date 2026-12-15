@@ -86,9 +86,18 @@ describe("modules/sync SyncPage V3 integration", () => {
 
     expect(await screen.findByText("合并更改 (40)")).toBeInTheDocument();
     expect(screen.getByText("更改（自动采用 20）")).toBeInTheDocument();
-    expect(screen.getByText("已选 0 / 322 条")).toBeInTheDocument();
+    expect(screen.getByText("已选 0 / 882 条")).toBeInTheDocument();
     expect(screen.getByText("dic/db/calcmdl.dic")).toBeInTheDocument();
     expect(screen.getAllByText("alarm_panel")).toHaveLength(2);
+    expect(
+      screen.getByRole("separator", { name: "调整合并更改与自动采用列表高度" })
+    ).toBeInTheDocument();
+    expect(screen.getByText("合并更改 (40)").parentElement?.querySelector("ul")).toHaveClass(
+      "overflow-y-auto"
+    );
+    expect(screen.getByText("更改（自动采用 20）").parentElement?.querySelector("ul")).toHaveClass(
+      "overflow-y-auto"
+    );
     expect(screen.getByLabelText("面包屑导航")).toHaveTextContent(
       "合并冲突（mon-cn-1.12.0 · mon-cn-1.12.1）"
     );
@@ -118,9 +127,24 @@ describe("modules/sync SyncPage V3 integration", () => {
     expect(new Set(mergeModules.map((file) => file.path)).size).toBe(40);
     expect(autoAdoptedModules).toHaveLength(20);
     expect(alarmModule?.physicalPaths).toHaveLength(4);
+    expect(
+      initialSession.files
+        .filter((file) => file.id.startsWith("file-legacy-"))
+        .every(
+          (file) =>
+            file.entries.length === (file.physicalPaths?.length === 4 ? 8 : 6) &&
+            file.blocks.length === 2
+        )
+    ).toBe(true);
+    expect(alarmModule?.entries).toHaveLength(882);
     expect(new Set(alarmModule?.entries.map((row) => row.language))).toEqual(
       new Set(["en-US", "es-ES", "ru-RU", "zh-CN"])
     );
+    expect(
+      alarmModule?.entries.some(
+        (row) => row.translateStatus === "untranslated" && row.localTranslation === ""
+      )
+    ).toBe(true);
     syncRuntimeMockStore.update((runtime) => ({
       ...runtime,
       conflictSessions: {
@@ -188,5 +212,5 @@ describe("modules/sync SyncPage V3 integration", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "退出仅看选中，恢复全部词条" }));
     expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
-  }, 20000);
+  }, 30000);
 });
