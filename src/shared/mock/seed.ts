@@ -66,18 +66,27 @@ export interface SeedSyncBinding {
   productId: string;
   productName: string;
   productPath: string;
+  departmentName?: string;
   remoteUrl: string;
   branch: string;
+  branchUrl?: string;
   state: SeedSyncState;
+  stableState?: "synced" | "upload" | "download" | "pending" | "conflict";
   operation?: "pull" | "push";
   taskId?: string;
   aheadCount: number;
   behindCount: number;
+  syncBaseCommit?: string;
+  localHeadCommit?: string;
+  remoteHeadCommit?: string;
+  workingTreeDirtyCount?: number;
   lastCommitHash: string;
   lastCommitMessage: string;
   lastSyncedAt: string;
+  lastCheckedAt?: string;
   errorMessage?: string;
   locked?: boolean;
+  createdBy?: string;
 }
 
 export function createSyncSeed(): SeedSyncBinding[] {
@@ -87,63 +96,150 @@ export function createSyncSeed(): SeedSyncBinding[] {
       productId: "prod-develop",
       productName: "develop",
       productPath: "思源宏瑞 / 通用平台部 / develop",
+      departmentName: "通用平台部",
       remoteUrl: "git@10.17.196.23:platform/lang.git",
       branch: "develop",
+      branchUrl: "http://10.17.196.23/platform/lang/-/tree/develop",
       state: "running",
+      stableState: "upload",
       operation: "push",
       taskId: "sync-1068",
       aheadCount: 4,
       behindCount: 0,
+      syncBaseCommit: "49a1c22",
+      localHeadCommit: "7d2a9b1",
+      remoteHeadCommit: "49a1c22",
+      workingTreeDirtyCount: 0,
       lastCommitHash: "a81d42c",
       lastCommitMessage: "feat(i18n): 更新 develop 分支的通用平台词条",
       lastSyncedAt: "2026-12-14 08:28",
+      lastCheckedAt: "2026-12-15 03:00",
       errorMessage: "流水线正在推送，本地提交 7d2a9b1 领先远端 4 条词条。",
       locked: true,
+      createdBy: "admin",
     },
     {
       id: "bind-mon-cn",
       productId: "prod-mon-cn",
       productName: "mon-cn-1.12.0",
       productPath: "思源宏瑞 / 通用平台部 / mon-cn-1.12.0",
+      departmentName: "通用平台部",
       remoteUrl: "git@10.17.196.23:platform/lang.git",
       branch: "mon-cn-1.12.1",
+      branchUrl: "http://10.17.196.23/platform/lang/-/tree/mon-cn-1.12.1",
       state: "conflict",
+      stableState: "conflict",
       operation: "pull",
       taskId: "sync-1067",
       aheadCount: 2,
       behindCount: 3,
+      syncBaseCommit: "810bc33",
+      localHeadCommit: "d4c19a2",
+      remoteHeadCommit: "f5b90e1",
+      workingTreeDirtyCount: 0,
       lastCommitHash: "f5b90e1",
       lastCommitMessage: "feat(i18n): 更新通用平台多语言状态提示",
       lastSyncedAt: "2026-12-13 16:10",
-      errorMessage: "本地与远端版本存在 3 处词条冲突，需要逐条合并处理。",
+      lastCheckedAt: "2026-12-15 03:00",
+      errorMessage: "本地与远端版本存在多文件词条冲突，需要逐项合并处理。",
+      locked: true,
+      createdBy: "admin",
+    },
+    {
+      id: "bind-develop-shared",
+      productId: "prod-mon-620",
+      productName: "6.2.0",
+      productPath: "思源宏瑞 / 监控系统部 / 6.2.0",
+      departmentName: "监控系统部",
+      remoteUrl: "git@10.17.196.23:platform/lang.git",
+      branch: "develop",
+      branchUrl: "http://10.17.196.23/platform/lang/-/tree/develop",
+      state: "upload",
+      stableState: "upload",
+      operation: "push",
+      aheadCount: 2,
+      behindCount: 0,
+      syncBaseCommit: "49a1c22",
+      localHeadCommit: "b21f7d0",
+      remoteHeadCommit: "49a1c22",
+      workingTreeDirtyCount: 0,
+      lastCommitHash: "b21f7d0",
+      lastCommitMessage: "docs(i18n): 补充监控 6.2.0 共享分支词条",
+      lastSyncedAt: "2026-12-14 08:12",
+      lastCheckedAt: "2026-12-15 03:00",
+      errorMessage: "同仓库分支 develop 当前有活动流水线，发起同步将进入排队。",
+      createdBy: "admin",
+    },
+    {
+      id: "bind-pending",
+      productId: "prod-toolbox",
+      productName: "toolBox_develop版本",
+      productPath: "思源宏瑞 / 通用平台部 / toolBox_develop版本",
+      departmentName: "通用平台部",
+      remoteUrl: "git@10.17.196.23:platform/toolbox-i18n.git",
+      branch: "release/1.15",
+      branchUrl: "http://10.17.196.23/platform/toolbox-i18n/-/tree/release/1.15",
+      state: "pending",
+      stableState: "pending",
+      aheadCount: 0,
+      behindCount: 0,
+      syncBaseCommit: "7f4c821",
+      localHeadCommit: "7f4c821",
+      remoteHeadCommit: "7f4c821",
+      workingTreeDirtyCount: 4,
+      lastCommitHash: "7f4c821",
+      lastCommitMessage: "feat(i18n): 更新诊断工具箱提示文案",
+      lastSyncedAt: "2026-12-13 17:22",
+      lastCheckedAt: "2026-12-15 03:00",
+      errorMessage: "提交点未变，但 B 端工作区存在 4 条未提交修改。",
+      createdBy: "translator",
     },
     {
       id: "bind-edge",
       productId: "prod-edge",
       productName: "edge-gateway",
       productPath: "思源宏瑞 / 通用平台部 / edge-gateway",
+      departmentName: "通用平台部",
       remoteUrl: "git@10.17.196.23:platform/edge-i18n.git",
       branch: "main",
+      branchUrl: "http://10.17.196.23/platform/edge-i18n/-/tree/main",
       state: "synced",
+      stableState: "synced",
       aheadCount: 0,
       behindCount: 0,
+      syncBaseCommit: "c902a11",
+      localHeadCommit: "c902a11",
+      remoteHeadCommit: "c902a11",
+      workingTreeDirtyCount: 0,
       lastCommitHash: "c902a11",
       lastCommitMessage: "chore(i18n): 完成发版前术语校对",
       lastSyncedAt: "2026-12-14 09:05",
+      lastCheckedAt: "2026-12-15 03:00",
+      createdBy: "admin",
     },
     {
       id: "bind-common",
       productId: "common-lib",
       productName: "公共词条库",
       productPath: "公共词条库",
+      departmentName: "公共词条库",
       remoteUrl: "git@10.17.196.23:platform/common-dict.git",
       branch: "main",
+      branchUrl: "http://10.17.196.23/platform/common-dict/-/tree/main",
       state: "download",
+      stableState: "download",
+      operation: "pull",
       aheadCount: 0,
       behindCount: 6,
+      syncBaseCommit: "3a81e04",
+      localHeadCommit: "3a81e04",
+      remoteHeadCommit: "91e4f0b",
+      workingTreeDirtyCount: 0,
       lastCommitHash: "91e4f0b",
       lastCommitMessage: "feat(common): 新增设备离线错误码译文",
       lastSyncedAt: "2026-12-12 11:40",
+      lastCheckedAt: "2026-12-15 03:00",
+      createdBy: "admin",
     },
   ];
 }

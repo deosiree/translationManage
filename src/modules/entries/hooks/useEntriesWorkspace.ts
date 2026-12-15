@@ -83,15 +83,31 @@ export interface EntriesBanner {
 
 export type PreTranslateTarget = { mode: "batch" } | { mode: "single"; entry: EntryRecord } | null;
 
-export function useEntriesWorkspace(initialProductId?: string) {
+export interface EntriesJumpContext {
+  entryIds: string[];
+  onlySelected: boolean;
+  from?: "sync" | "dashboard";
+  filterSummary?: string;
+}
+
+export function useEntriesWorkspace(initialProductId?: string, jumpContext?: EntriesJumpContext) {
   const queryClient = useQueryClient();
 
   const [selectedProductId, setSelectedProductId] = useState(initialProductId || "prod-develop");
+  const initialIncludeIds =
+    jumpContext?.onlySelected && jumpContext.entryIds.length > 0 ? jumpContext.entryIds : undefined;
   const [draftFilter, setDraftFilter] = useState<EntryQueryFilter>({});
-  const [appliedFilter, setAppliedFilter] = useState<EntryQueryFilter>({});
+  const [appliedFilter, setAppliedFilter] = useState<EntryQueryFilter>(() =>
+    initialIncludeIds ? { includeIds: initialIncludeIds } : {}
+  );
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [selection, setSelection] = useState<CrossPageSelection>(() => createEmptySelection());
+  const [selection, setSelection] = useState<CrossPageSelection>(() =>
+    initialIncludeIds
+      ? { mode: "include", ids: new Set(initialIncludeIds) }
+      : createEmptySelection()
+  );
+  const [onlySelectedActive, setOnlySelectedActive] = useState(Boolean(initialIncludeIds));
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [preTranslateTarget, setPreTranslateTarget] = useState<PreTranslateTarget>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
@@ -188,9 +204,26 @@ export function useEntriesWorkspace(initialProductId?: string) {
   const selectProduct = useCallback((productId: string) => {
     setSelectedProductId(productId);
     setPage(1);
+    setOnlySelectedActive(false);
+    setAppliedFilter((prev) => {
+      if (!prev.includeIds) return prev;
+      const { includeIds: _removed, ...rest } = prev;
+      return rest;
+    });
     setSelection(createEmptySelection());
     setEditingEntryId(null);
     setBanner(null);
+  }, []);
+
+  const exitOnlySelected = useCallback(() => {
+    setOnlySelectedActive(false);
+    setAppliedFilter((prev) => {
+      if (!prev.includeIds) return prev;
+      const { includeIds: _removed, ...rest } = prev;
+      return rest;
+    });
+    setPage(1);
+    setSelection(createEmptySelection());
   }, []);
 
   const applySearch = useCallback(
@@ -333,6 +366,8 @@ export function useEntriesWorkspace(initialProductId?: string) {
     setCommitModalOpen,
     banner,
     setBanner,
+    onlySelectedActive,
+    exitOnlySelected,
     actionScope,
     selectProduct,
     applySearch,

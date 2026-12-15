@@ -12,6 +12,7 @@ import { type DashboardDataSource, DashboardPage } from "@/modules/dashboard";
 import { EntriesPage } from "@/modules/entries";
 import { GlossaryPage } from "@/modules/glossary";
 import { SyncPage } from "@/modules/sync";
+import type { EntriesJumpSearch } from "@/shared/contracts/entriesJump";
 import { WorkspaceLayout } from "@/shared/layout/WorkspaceLayout";
 
 function NotFoundView() {
@@ -120,8 +121,17 @@ const syncRoute = createRoute({
 const entriesRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/entries",
-  validateSearch: (search: Record<string, unknown>): { product?: string } => ({
+  validateSearch: (search: Record<string, unknown>): EntriesJumpSearch => ({
     product: typeof search.product === "string" ? search.product : undefined,
+    selectedIds: Array.isArray(search.selectedIds)
+      ? search.selectedIds.filter((item): item is string => typeof item === "string")
+      : typeof search.selectedIds === "string"
+        ? [search.selectedIds]
+        : undefined,
+    selectionRef: typeof search.selectionRef === "string" ? search.selectionRef : undefined,
+    onlySelected: search.onlySelected === true || search.onlySelected === "true" ? true : undefined,
+    from: search.from === "sync" || search.from === "dashboard" ? search.from : undefined,
+    filterSummary: typeof search.filterSummary === "string" ? search.filterSummary : undefined,
   }),
   component: EntriesPage,
 });
@@ -151,6 +161,10 @@ const glossaryRoute = createRoute({
 const configRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/config",
+  validateSearch: (search: Record<string, unknown>): { product?: string; tab?: string } => ({
+    product: typeof search.product === "string" ? search.product : undefined,
+    tab: typeof search.tab === "string" ? search.tab : undefined,
+  }),
   component: ConfigPage,
 });
 

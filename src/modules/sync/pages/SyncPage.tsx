@@ -1,13 +1,40 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearch } from "@tanstack/react-router";
+import { Plus, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useAuthStore } from "@/modules/auth";
 import { getSyncPort } from "../adapters";
-import type { SyncBindingItem } from "../domain/types";
+import { BindingDetailDrawer } from "../components/BindingDetailDrawer";
+import { BindingTablePanel } from "../components/BindingTablePanel";
+import { ConflictWorkbenchDialog } from "../components/ConflictWorkbenchDialog";
+import { CreateBindingDialog } from "../components/CreateBindingDialog";
+import { PendingCommitDialog } from "../components/PendingCommitDialog";
+import { PullPreviewDialog } from "../components/PullPreviewDialog";
+import { SyncQueuePanel } from "../components/SyncQueuePanel";
+import { evaluateSyncPermissions } from "../domain/permissions";
+import type {
+  ConflictBlockDecision,
+  ConflictRepairStrategy,
+  CreateBindingInput,
+  PullSyncMode,
+  SyncBindingItem,
+  SyncOperation,
+} from "../domain/types";
 
 export function SyncPage() {
+  const queryClient = useQueryClient();
+  const user = useAuthStore((s) => s.user);
   const search = useSearch({ strict: false }) as { product?: string };
+
   const [keyword, setKeyword] = useState(() => search.product ?? "");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [pendingCommitBinding, setPendingCommitBinding] = useState<SyncBindingItem | null>(null);
+  const [activeConflictTaskId, setActiveConflictTaskId] = useState<string | null>(null);
+  const [activePreviewTaskId, setActivePreviewTaskId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
     if (search.product !== undefined) {
@@ -15,10 +42,41 @@ export function SyncPage() {
     }
   }, [search.product]);
 
-  const { data: bindings = [], isLoading } = useQuery({
-    queryKey: ["sync", "bindings"],
-    queryFn: () => getSyncPort().listBindings(),
+  const workspaceQuery = useQuery({
+    queryKey: ["sync", "workspace"],
+    queryFn: () => getSyncPort().getWorkspaceSnapshot(),
   });
+
+  const conflictQuery = useQuery({
+    queryKey: ["sync", "conflict", activeConflictTaskId ?? ""],
+    enabled: Boolean(activeConflictTaskId),
+    queryFn: () => getSyncPort().getConflictSession(activeConflictTaskId ?? ""),
+  });
+
+  const previewQuery = useQuery({
+    queryKey: ["sync", "pull-preview", activePreviewTaskId ?? ""],
+    enabled: Boolean(activePreviewTaskId),
+    queryFn: () => getSyncPort().getPullPreview(activePreviewTaskId ?? ""),
+  });
+
+  useEffect(() => {
+    let lastTriggeredDay = "";
+    const timer = window.setInterval(() => {
+      const now = new Date();
+      const dayKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+      if (now.getHours() === 3 && now.getMinutes() === 0 && lastTriggeredDay !== dayKey) {
+        lastTriggeredDay = dayKey;
+        void getSyncPort()
+          .refreshBindings("scheduled")
+          .then(() => queryClient.invalidateQueries({ queryKey: ["sync"] }));
+      }
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [queryClient]);
+
+  const bindings = workspaceQuery.data?.bindings ?? [];
+  const tasks = workspaceQuery.data?.tasks ?? [];
+  const globalPerms = evaluateSyncPermissions(user, null);
 
   const filtered = bindings.filter((item) => {
     const q = keyword.trim().toLowerCase();
@@ -31,112 +89,312 @@ export function SyncPage() {
     );
   });
 
-  const activeQueue = bindings.filter(
-    (b) => b.state === "running" || b.state === "conflict" || b.state === "stopping"
-  );
-  const selectedBinding: SyncBindingItem | null =
-    filtered.find((b) => b.id === selectedId) ?? filtered[0] ?? null;
+  const selectedBinding = filtered.find((b) => b.id === selectedId) ?? filtered[0] ?? null;
+
+  const conflictTask = tasks.find((t) => t.id === activeConflictTaskId);
+  const conflictBinding = bindings.find((b) => b.id === conflictTask?.bindingId);
+  const conflictPerms = evaluateSyncPermissions(user, conflictBinding);
+
+  async function invalidateSync() {
+    await queryClient.invalidateQueries({ queryKey: ["sync"] });
+  }
+
+  async function handleRefresh() {
+    setBusy(true);
+    try {
+      await getSyncPort().refreshBindings("manual");
+      await invalidateSync();
+      setToast("已完成状态检查（只查差异，未自动拉取）");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateBinding(input: CreateBindingInput) {
+    setBusy(true);
+    setCreateError(null);
+    try {
+      const next = await getSyncPort().createBinding(input, user?.username ?? "admin");
+      await invalidateSync();
+      setCreateOpen(false);
+      setSelectedId(next.bindings[0]?.id ?? null);
+      setToast("绑定已创建，已自动入队首次 Pull 预览");
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : "新建绑定失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleStartSync(bindingId: string, operation: SyncOperation) {
+    setBusy(true);
+    try {
+      const res = await getSyncPort().startSync(bindingId, operation, user?.username ?? "admin");
+      await invalidateSync();
+      if (res.openedTaskId) {
+        setActivePreviewTaskId(res.openedTaskId);
+      } else {
+        setToast(operation === "push" ? "已完成推送并更新同步基线" : "任务已入队");
+      }
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "发起同步失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePendingCommit(bindingId: string, commitMessage: string) {
+    setBusy(true);
+    try {
+      await getSyncPort().submitPendingAndPush(bindingId, commitMessage, user?.username ?? "admin");
+      setPendingCommitBinding(null);
+      await invalidateSync();
+      setToast("已提交并推送本地修改");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRequestAbort(taskId: string) {
+    await getSyncPort().requestAbortTask(taskId);
+    await invalidateSync();
+    setToast("已发起安全终止请求，等待检查点确认后释放锁");
+  }
+
+  async function handleCompleteStopping(taskId: string) {
+    await getSyncPort().completeStoppingCheckpoint(taskId);
+    await invalidateSync();
+    setToast("安全检查点已完成，分支锁已释放");
+  }
+
+  async function handleRetryTask(taskId: string) {
+    await getSyncPort().retryTask(taskId, user?.username ?? "admin");
+    await invalidateSync();
+  }
+
+  async function handleConfirmWriteback(options: {
+    mode: PullSyncMode;
+    selectedModules: readonly string[];
+    sharedSelections: Readonly<Record<string, "remote" | "local">>;
+    confirmDeleteRedundant: boolean;
+  }) {
+    if (!activePreviewTaskId) return;
+    setBusy(true);
+    try {
+      await getSyncPort().confirmPullWriteback(activePreviewTaskId, options);
+      setActivePreviewTaskId(null);
+      await invalidateSync();
+      setToast("已确认写入 B 端分类并更新同步基线");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <section className="space-y-4">
-      <div className="flex justify-end">
-        <input
-          type="search"
-          value={keyword}
-          onChange={(e) => setKeyword(e.target.value)}
-          placeholder="搜索产品、路径、分支或提交..."
-          className="w-64 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900">GitLab 同步管理工作台</h2>
+          <p className="text-[11px] text-slate-500">
+            刷新只查差异不自动拉取 · 每日 03:00 自动检查 · 上次检查：
+            {workspaceQuery.data?.lastCheckedAt ?? "—"}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleRefresh()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>刷新</span>
+          </button>
+          <button
+            type="button"
+            disabled={!globalPerms.canCreate}
+            title={globalPerms.reasons.create}
+            onClick={() => {
+              setCreateError(null);
+              setCreateOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>新建绑定</span>
+          </button>
+        </div>
+      </div>
+
+      {toast && (
+        <div
+          role="status"
+          className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-xs text-blue-900 flex items-center justify-between"
+        >
+          <span>{toast}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="text-blue-700 hover:underline cursor-pointer"
+          >
+            知道了
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <SyncQueuePanel
+          tasks={tasks}
+          bindings={bindings}
+          user={user}
+          onSelectBinding={setSelectedId}
+          onOpenConflict={(taskId) => setActiveConflictTaskId(taskId)}
+          onOpenPullPreview={(taskId) => setActivePreviewTaskId(taskId)}
+          onRequestAbort={(taskId) => void handleRequestAbort(taskId)}
+          onCompleteStopping={(taskId) => void handleCompleteStopping(taskId)}
+          onRetryTask={(taskId) => void handleRetryTask(taskId)}
+        />
+
+        <BindingTablePanel
+          bindings={filtered}
+          selectedBindingId={selectedBinding?.id ?? null}
+          keyword={keyword}
+          user={user}
+          onKeywordChange={setKeyword}
+          onSelectBinding={setSelectedId}
+          onStartSync={(id, op) => void handleStartSync(id, op)}
+          onOpenPendingCommit={(id) =>
+            setPendingCommitBinding(bindings.find((b) => b.id === id) ?? null)
+          }
+          onOpenConflict={(taskId) => setActiveConflictTaskId(taskId)}
         />
       </div>
 
-      {isLoading ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
-          正在加载...
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-800">
-                执行队列 ({activeQueue.length})
-              </h3>
-              <span className="text-[11px] text-slate-500">同仓库同分支互斥锁</span>
-            </div>
-            <div className="space-y-2">
-              {activeQueue.map((task) => (
-                <button
-                  key={task.id}
-                  type="button"
-                  onClick={() => setSelectedId(task.id)}
-                  className="w-full text-left cursor-pointer rounded-lg border border-slate-200 p-3 hover:bg-slate-50 space-y-1"
-                >
-                  <div className="flex items-center justify-between text-xs font-medium">
-                    <span>
-                      {task.productName} · {task.branch}
-                    </span>
-                    <span className="rounded bg-blue-50 px-2 py-0.5 text-blue-700">
-                      {task.state}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    {task.errorMessage || "同步进行中"}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
+      <BindingDetailDrawer
+        key={selectedBinding?.id ?? "none"}
+        binding={selectedBinding}
+        user={user}
+      />
 
-          <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                  <th className="py-2.5 px-3">状态</th>
-                  <th className="py-2.5 px-3">产品名称</th>
-                  <th className="py-2.5 px-3">分支</th>
-                  <th className="py-2.5 px-3">领先 / 落后</th>
-                  <th className="py-2.5 px-3">最近提交</th>
-                  <th className="py-2.5 px-3">最近同步</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((row) => (
-                  <tr
-                    key={row.id}
-                    onClick={() => setSelectedId(row.id)}
-                    className={`border-b border-slate-100 cursor-pointer hover:bg-slate-50 ${
-                      selectedBinding?.id === row.id ? "bg-blue-50/50" : ""
-                    }`}
-                  >
-                    <td className="py-2.5 px-3 font-medium">{row.state}</td>
-                    <td className="py-2.5 px-3">
-                      <div className="font-semibold text-slate-800">{row.productName}</div>
-                      <div className="text-[11px] text-slate-500">{row.productPath}</div>
-                    </td>
-                    <td className="py-2.5 px-3 font-mono">{row.branch}</td>
-                    <td className="py-2.5 px-3 text-slate-600">
-                      +{row.aheadCount} / -{row.behindCount}
-                    </td>
-                    <td className="py-2.5 px-3 max-w-xs truncate" title={row.lastCommitMessage}>
-                      {row.lastCommitMessage}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-500">{row.lastSyncedAt}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      <CreateBindingDialog
+        open={createOpen}
+        submitting={busy}
+        errorMessage={createError}
+        onClose={() => setCreateOpen(false)}
+        onSubmit={handleCreateBinding}
+      />
 
-      {selectedBinding && (
-        <div className="rounded-xl border border-slate-200 bg-white p-4 text-xs space-y-1">
-          <div className="font-semibold text-slate-800">
-            选中绑定详情：{selectedBinding.productName}（{selectedBinding.branch}）
-          </div>
-          <div className="text-slate-600">仓库：{selectedBinding.remoteUrl}</div>
-          <div className="text-slate-600">说明：{selectedBinding.errorMessage || "状态正常"}</div>
-        </div>
-      )}
+      <PendingCommitDialog
+        binding={pendingCommitBinding}
+        submitting={busy}
+        onClose={() => setPendingCommitBinding(null)}
+        onSubmit={handlePendingCommit}
+      />
+
+      <PullPreviewDialog
+        preview={previewQuery.data ?? null}
+        submitting={busy}
+        onClose={() => setActivePreviewTaskId(null)}
+        onConfirm={handleConfirmWriteback}
+      />
+
+      <ConflictWorkbenchDialog
+        session={conflictQuery.data ?? null}
+        branch={conflictBinding?.branch ?? "main"}
+        remoteUrl={conflictBinding?.remoteUrl ?? "git@10.17.196.23:platform/lang.git"}
+        permissions={conflictPerms}
+        onClose={() => setActiveConflictTaskId(null)}
+        onSelectFile={async (fileId) => {
+          if (!activeConflictTaskId) return;
+          await getSyncPort().setActiveConflictFile(activeConflictTaskId, fileId);
+          await invalidateSync();
+        }}
+        onDecideBlock={async (fileId, blockId, decision: ConflictBlockDecision) => {
+          if (!activeConflictTaskId) return;
+          await getSyncPort().decideConflictBlock(activeConflictTaskId, fileId, blockId, decision);
+          await invalidateSync();
+        }}
+        onDecideEntry={async (fileId, rowId, side) => {
+          if (!activeConflictTaskId) return;
+          await getSyncPort().decideConflictEntry(activeConflictTaskId, fileId, rowId, side);
+          await invalidateSync();
+        }}
+        onBatchDecideEntries={async (fileId, rowIds, side) => {
+          if (!activeConflictTaskId) return;
+          await getSyncPort().batchDecideConflictEntries(
+            activeConflictTaskId,
+            fileId,
+            rowIds,
+            side
+          );
+          await invalidateSync();
+        }}
+        onApplyAllFile={async (fileId, side) => {
+          if (!activeConflictTaskId) return;
+          await getSyncPort().applyAllConflictFile(activeConflictTaskId, fileId, side);
+          await invalidateSync();
+        }}
+        onResetFile={async (fileId) => {
+          if (!activeConflictTaskId) return;
+          await getSyncPort().resetConflictFile(activeConflictTaskId, fileId);
+          await invalidateSync();
+        }}
+        onUndo={async () => {
+          if (!activeConflictTaskId) return;
+          await getSyncPort().undoConflict(activeConflictTaskId);
+          await invalidateSync();
+        }}
+        onRedo={async () => {
+          if (!activeConflictTaskId) return;
+          await getSyncPort().redoConflict(activeConflictTaskId);
+          await invalidateSync();
+        }}
+        onCompleteFile={async (fileId) => {
+          if (!activeConflictTaskId) return;
+          await getSyncPort().completeConflictFile(activeConflictTaskId, fileId);
+          await invalidateSync();
+        }}
+        onUpdateCommitMessage={async (msg) => {
+          if (!activeConflictTaskId) return;
+          await getSyncPort().updateConflictCommitMessage(activeConflictTaskId, msg);
+          await invalidateSync();
+        }}
+        onApplyRepairStrategy={async (strategy: ConflictRepairStrategy) => {
+          if (!activeConflictTaskId) return;
+          const res = await getSyncPort().applyConflictRepairStrategy(
+            activeConflictTaskId,
+            strategy
+          );
+          if (!res.session) {
+            setActiveConflictTaskId(null);
+          }
+          await invalidateSync();
+        }}
+        onAppendTerminalLogs={async (logs) => {
+          if (!activeConflictTaskId) return;
+          await getSyncPort().appendTerminalOutput(activeConflictTaskId, logs);
+          await invalidateSync();
+        }}
+        onAbortMerge={async () => {
+          if (!activeConflictTaskId) return;
+          await getSyncPort().abortConflictMerge(activeConflictTaskId);
+          setActiveConflictTaskId(null);
+          await invalidateSync();
+          setToast("已中止冲突合并并释放分支锁");
+        }}
+        onExecuteSync={async () => {
+          if (!activeConflictTaskId) return;
+          const res = await getSyncPort().executeConflictSync(activeConflictTaskId);
+          setActiveConflictTaskId(null);
+          await invalidateSync();
+          if (res.previewTaskId) {
+            setActivePreviewTaskId(res.previewTaskId);
+          } else {
+            setToast("冲突已合并并推送到 GitLab");
+          }
+        }}
+      />
     </section>
   );
 }

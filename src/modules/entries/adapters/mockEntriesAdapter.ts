@@ -51,6 +51,10 @@ function getTargetTranslationTexts(
 function matchesFilter(record: EntryRecord, filter: EntryQueryFilter): boolean {
   const exact = Boolean(filter.exactMatch);
 
+  if (filter.includeIds && !filter.includeIds.includes(record.id)) {
+    return false;
+  }
+
   if (
     filter.entry?.trim() &&
     !matchText(record.entry, filter.entry, exact) &&
