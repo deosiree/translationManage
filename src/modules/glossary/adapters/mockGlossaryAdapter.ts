@@ -2,6 +2,10 @@ import {
   applyExternalEntryPatch,
   listProductEntriesMerged,
 } from "@/modules/entries/adapters/mockEntriesAdapter";
+import type {
+  EntryReviewApprovalResult,
+  EntryReviewCandidate,
+} from "@/shared/contracts/entryReview";
 import { createMockStore } from "@/shared/mock/storage";
 import { type CrossPageSelection, resolveSelectedIds } from "@/shared/selection/crossPageSelection";
 import { normalizeGlossaryScope, sortAndGroupConflicts } from "../domain/constants";
@@ -20,12 +24,11 @@ import type {
   GlossaryOverviewStats,
   GlossaryProductOption,
   GlossaryQaLanguage,
-  GlossaryScope,
   PagedResult,
-  PendingEntryFilter,
-  PendingEntryQueryParams,
-  PendingReviewEntryItem,
   QaActionResult,
+  QaScopeNode,
+  SimilarTermQueryParams,
+  SimilarTermResult,
   TermRelationRecord,
   TokenClusterBucket,
   TokenConflictFilter,
@@ -50,9 +53,9 @@ import {
 
 export interface GlossaryPatchStoreState {
   entryTermPatches: Record<string, string>;
+  entryTermReferencePatches: Record<string, number>;
   deletedEntryTermIds: string[];
   addedEntryTerms: EntryTermRecord[];
-  handledPendingEntryIds: string[];
 
   resolvedEntryConflictIds: string[];
   rejectedEntryConflictIds: string[];
@@ -71,6 +74,7 @@ export interface GlossaryPatchStoreState {
   rejectedTokenConflictIds: string[];
   exemptTokenConflictIds: string[];
   dynamicTokenConflicts: TokenConflictItem[];
+  dynamicEntryConflicts: EntryConflictItem[];
 
   weeklyAutoResolvedCount: number;
   syncedToEntriesByProduct: Record<string, number>;
@@ -79,9 +83,9 @@ export interface GlossaryPatchStoreState {
 function createInitialGlossaryPatchState(): GlossaryPatchStoreState {
   return {
     entryTermPatches: {},
+    entryTermReferencePatches: {},
     deletedEntryTermIds: [],
     addedEntryTerms: [],
-    handledPendingEntryIds: [],
 
     resolvedEntryConflictIds: [],
     rejectedEntryConflictIds: [],
@@ -100,6 +104,7 @@ function createInitialGlossaryPatchState(): GlossaryPatchStoreState {
     rejectedTokenConflictIds: [],
     exemptTokenConflictIds: [],
     dynamicTokenConflicts: [],
+    dynamicEntryConflicts: [],
 
     weeklyAutoResolvedCount: 62,
     syncedToEntriesByProduct: {},
@@ -108,11 +113,23 @@ function createInitialGlossaryPatchState(): GlossaryPatchStoreState {
 
 export const glossaryMockStore = createMockStore<GlossaryPatchStoreState>({
   key: "tm_glossary_v1",
-  version: 2,
+  version: 3,
   label: "术语库数据",
   module: "glossary",
   createSeed: createInitialGlossaryPatchState,
 });
+
+function getEntryModuleName(entry: { entrySource: string; diFileName: string }): string {
+  const segments = entry.entrySource.replaceAll("\\", "/").split("/").filter(Boolean);
+  const fileName = segments.at(-1) ?? entry.diFileName;
+  const modulePath =
+    segments.length > 1 ? segments.slice(0, -1).join("/") : fileName.replace(/\.[^.]+$/, "");
+  return modulePath || entry.diFileName;
+}
+
+function getEntryModuleId(productId: string, entry: { entrySource: string; diFileName: string }) {
+  return `${productId}:${getEntryModuleName(entry)}`;
+}
 
 function paginate<T>(items: readonly T[], page: number, pageSize: number): PagedResult<T> {
   const safeSize = Math.max(1, pageSize);
@@ -127,6 +144,32 @@ function paginate<T>(items: readonly T[], page: number, pageSize: number): Paged
   };
 }
 
+function paginateConflictGroups<T extends { groupKey: string }>(
+  items: readonly T[],
+  page: number,
+  pageSize: number
+): PagedResult<T> & { groupTotal: number } {
+  const grouped = new Map<string, T[]>();
+  for (const item of items) {
+    const group = grouped.get(item.groupKey) ?? [];
+    group.push(item);
+    grouped.set(item.groupKey, group);
+  }
+
+  const groups = Array.from(grouped.values());
+  const safeSize = Math.max(1, pageSize);
+  const totalPages = Math.max(1, Math.ceil(groups.length / safeSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const start = (safePage - 1) * safeSize;
+  return {
+    items: groups.slice(start, start + safeSize).flat(),
+    total: items.length,
+    groupTotal: groups.length,
+    page: safePage,
+    pageSize: safeSize,
+  };
+}
+
 function getMergedEntryTerms(state: GlossaryPatchStoreState): EntryTermRecord[] {
   const deleted = new Set(state.deletedEntryTermIds);
   const combined = [...state.addedEntryTerms, ...getGeneratedEntryTerms()];
@@ -134,7 +177,13 @@ function getMergedEntryTerms(state: GlossaryPatchStoreState): EntryTermRecord[] 
     .filter((item) => !deleted.has(item.id))
     .map((item) => {
       const patchedTranslate = state.entryTermPatches[item.id];
-      return patchedTranslate !== undefined ? { ...item, translate: patchedTranslate } : item;
+      return {
+        ...item,
+        ...(patchedTranslate !== undefined ? { translate: patchedTranslate } : {}),
+        ...(state.entryTermReferencePatches[item.id] !== undefined
+          ? { referenceCount: state.entryTermReferencePatches[item.id] }
+          : {}),
+      };
     });
 }
 
@@ -167,62 +216,6 @@ function filterEntryTerms(
   });
 }
 
-function collectPendingReviewEntries(
-  state: GlossaryPatchStoreState,
-  filter: PendingEntryFilter
-): PendingReviewEntryItem[] {
-  const handled = new Set(state.handledPendingEntryIds);
-  const existingTerms = new Set(getMergedEntryTerms(state).map((t) => t.term));
-  const products = getGlossaryProductOptions().filter((p) => p.entryCount > 0);
-  const targetProducts = filter.productId
-    ? products.filter((p) => p.id === filter.productId)
-    : products;
-
-  const targetLang: GlossaryQaLanguage =
-    filter.language && filter.language !== "chinese" ? filter.language : "english";
-  const q = filter.keyword?.trim().toLowerCase() ?? "";
-  const items: PendingReviewEntryItem[] = [];
-
-  for (const prod of targetProducts) {
-    const entries = listProductEntriesMerged(prod.id);
-    for (const entry of entries) {
-      if (entry.translateStatus !== "pending_review") {
-        continue;
-      }
-      const compositeId = `${prod.id}:${entry.id}`;
-      if (handled.has(compositeId) || existingTerms.has(entry.translations.chinese)) {
-        continue;
-      }
-      const translate = entry.translations[targetLang];
-      if (!translate.trim()) {
-        continue;
-      }
-      if (
-        q &&
-        !entry.entry.toLowerCase().includes(q) &&
-        !translate.toLowerCase().includes(q) &&
-        !entry.updater.toLowerCase().includes(q)
-      ) {
-        continue;
-      }
-      items.push({
-        id: compositeId,
-        productId: prod.id,
-        productName: prod.name,
-        entryId: entry.id,
-        term: entry.entry,
-        translate,
-        language: targetLang,
-        comment: entry.comment,
-        source: entry.entrySource,
-        updater: entry.updater,
-        updatedAt: entry.updatedAt,
-      });
-    }
-  }
-  return items;
-}
-
 function getMergedEntryConflicts(
   state: GlossaryPatchStoreState,
   productId: string
@@ -231,12 +224,30 @@ function getMergedEntryConflicts(
   const rejected = new Set(state.rejectedEntryConflictIds);
   const exempt = new Set(state.exemptEntryConflictIds);
 
-  return getGeneratedEntryConflicts(productId)
+  const entryById = new Map(listProductEntriesMerged(productId).map((entry) => [entry.id, entry]));
+  return [
+    ...state.dynamicEntryConflicts.filter((item) => item.productId === productId),
+    ...getGeneratedEntryConflicts(productId),
+  ]
     .filter((item) => !resolved.has(item.id))
     .map((item) => {
       const tweaked = state.tweakedEntryTranslates[item.id];
+      const entry = entryById.get(item.entryId);
       return {
         ...item,
+        ...(entry
+          ? {
+              module: getEntryModuleName(entry),
+              tag: entry.tag,
+              dictionaryName: entry.diFileName,
+              version: getGlossaryProductOptions()
+                .find((product) => product.id === productId)
+                ?.path.split(" / ")
+                .at(-1),
+              updater: entry.updater,
+              updatedAt: entry.updatedAt,
+            }
+          : {}),
         productTranslate: tweaked ?? item.productTranslate,
         translateStatus: rejected.has(item.id) ? "rejected" : item.translateStatus,
         exempt: exempt.has(item.id),
@@ -250,6 +261,14 @@ function filterEntryConflicts(
 ): EntryConflictItem[] {
   const q = filter.keyword?.trim().toLowerCase() ?? "";
   return merged.filter((item) => {
+    if (
+      filter.productIds &&
+      filter.productIds.length > 0 &&
+      !filter.productIds.includes(item.productId)
+    )
+      return false;
+    if (filter.selectedIds && !filter.selectedIds.includes(item.id)) return false;
+    if (filter.excludedIds?.includes(item.id)) return false;
     if (item.language !== filter.language) {
       return false;
     }
@@ -259,6 +278,15 @@ function filterEntryConflicts(
     }
     if (filter.translateStatusFilter && item.translateStatus !== filter.translateStatusFilter) {
       return false;
+    }
+    if (filter.moduleIds && filter.moduleIds.length > 0) {
+      const entry = listProductEntriesMerged(item.productId).find(
+        (candidate) => candidate.id === item.entryId
+      );
+      const moduleId = entry
+        ? getEntryModuleId(item.productId, entry)
+        : `${item.productId}:unknown`;
+      if (!filter.moduleIds.includes(moduleId)) return false;
     }
     if (
       q &&
@@ -340,6 +368,14 @@ function filterTokenConflicts(
 ): TokenConflictItem[] {
   const q = filter.keyword?.trim().toLowerCase() ?? "";
   return merged.filter((item) => {
+    if (
+      filter.productIds &&
+      filter.productIds.length > 0 &&
+      !filter.productIds.includes(item.productId)
+    )
+      return false;
+    if (filter.selectedIds && !filter.selectedIds.includes(item.id)) return false;
+    if (filter.excludedIds?.includes(item.id)) return false;
     if (item.language !== filter.language) {
       return false;
     }
@@ -349,6 +385,15 @@ function filterTokenConflicts(
     }
     if (filter.tokenId && item.tokenId !== filter.tokenId) {
       return false;
+    }
+    if (filter.moduleIds && filter.moduleIds.length > 0) {
+      const entry = listProductEntriesMerged(item.productId).find(
+        (candidate) => candidate.id === item.entryId
+      );
+      const moduleId = entry
+        ? getEntryModuleId(item.productId, entry)
+        : `${item.productId}:unknown`;
+      if (!filter.moduleIds.includes(moduleId)) return false;
     }
     if (
       q &&
@@ -360,6 +405,68 @@ function filterTokenConflicts(
     }
     return true;
   });
+}
+
+function getEntryConflictsForFilter(
+  state: GlossaryPatchStoreState,
+  filter: EntryConflictFilter
+): EntryConflictItem[] {
+  const productIds = filter.productIds?.length ? filter.productIds : [filter.productId];
+  return productIds.flatMap((productId) => getMergedEntryConflicts(state, productId));
+}
+
+function getTokenConflictsForFilter(
+  state: GlossaryPatchStoreState,
+  filter: TokenConflictFilter
+): TokenConflictItem[] {
+  const productIds = filter.productIds?.length ? filter.productIds : [filter.productId];
+  return productIds.flatMap((productId) => getMergedTokenConflicts(state, productId));
+}
+
+function buildQaScopeTree(): QaScopeNode[] {
+  const companies = new Map<string, Map<string, QaScopeNode>>();
+  for (const product of getGlossaryProductOptions()) {
+    const [companyName = "公司", departmentName = "部门"] = product.path.split(" / ");
+    let departments = companies.get(companyName);
+    if (!departments) {
+      departments = new Map();
+      companies.set(companyName, departments);
+    }
+    let department = departments.get(departmentName);
+    if (!department) {
+      department = {
+        id: `dept:${companyName}:${departmentName}`,
+        name: departmentName,
+        kind: "department",
+        children: [],
+      };
+      departments.set(departmentName, department);
+    }
+    const entries = listProductEntriesMerged(product.id);
+    const modules = new Map<string, string>();
+    for (const entry of entries) {
+      const moduleName = getEntryModuleName(entry);
+      modules.set(moduleName, moduleName);
+    }
+    department.children?.push({
+      id: product.id,
+      name: product.name,
+      kind: "product",
+      children: Array.from(modules.keys())
+        .sort()
+        .map((moduleName) => ({
+          id: `${product.id}:${moduleName}`,
+          name: `${product.name}/${moduleName}`,
+          kind: "module",
+        })),
+    });
+  }
+  return Array.from(companies, ([companyName, departments]) => ({
+    id: `company:${companyName}`,
+    name: companyName,
+    kind: "company" as const,
+    children: Array.from(departments.values()),
+  }));
 }
 
 function buildClusterState(state: GlossaryPatchStoreState): ClusterDiscoveryState {
@@ -382,11 +489,36 @@ function buildClusterState(state: GlossaryPatchStoreState): ClusterDiscoveryStat
   };
 }
 
+function normalizedText(value: string): string {
+  return value
+    .normalize("NFKC")
+    .toLocaleLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, "");
+}
+
+function editSimilarity(left: string, right: string): number {
+  const a = Array.from(normalizedText(left));
+  const b = Array.from(normalizedText(right));
+  if (a.length === 0 || b.length === 0) return 0;
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let row = 1; row <= a.length; row += 1) {
+    const current = [row];
+    for (let column = 1; column <= b.length; column += 1) {
+      current[column] = Math.min(
+        current[column - 1] + 1,
+        previous[column] + 1,
+        previous[column - 1] + (a[row - 1] === b[column - 1] ? 0 : 1)
+      );
+    }
+    previous = current;
+  }
+  return Math.round((1 - previous[b.length] / Math.max(a.length, b.length)) * 100);
+}
+
 export class MockGlossaryAdapter implements GlossaryPort {
   async getOverviewStats(scopeCtx: GlossaryScopeContext): Promise<GlossaryOverviewStats> {
     const state = glossaryMockStore.get();
     const entryTerms = filterEntryTerms(getMergedEntryTerms(state), {}, scopeCtx);
-    const pendingEntries = collectPendingReviewEntries(state, {});
     const entryConflicts = getMergedEntryConflicts(state, "prod-develop").filter(
       (c) => !c.exempt && c.language === "english"
     );
@@ -402,7 +534,6 @@ export class MockGlossaryAdapter implements GlossaryPort {
 
     return {
       entryTermCount: entryTerms.length,
-      pendingReviewEntryCount: pendingEntries.length,
       entryConflictPendingCount: entryConflicts.length,
       tokenTermCount: tokenTerms.length,
       clusterPendingCount: clusterState.snapshot.pendingCandidateCount,
@@ -414,6 +545,148 @@ export class MockGlossaryAdapter implements GlossaryPort {
 
   async listProductOptions(): Promise<GlossaryProductOption[]> {
     return [...getGlossaryProductOptions()];
+  }
+
+  async getQaScopeTree(): Promise<QaScopeNode[]> {
+    return buildQaScopeTree();
+  }
+
+  async querySimilarEntryTerms(
+    params: SimilarTermQueryParams,
+    scope: GlossaryScopeContext
+  ): Promise<SimilarTermResult<EntryTermRecord>[]> {
+    const keyword = params.keyword.trim();
+    if (!keyword) return [];
+    const threshold = Math.min(90, Math.max(50, params.threshold));
+    return filterEntryTerms(
+      getMergedEntryTerms(glossaryMockStore.get()),
+      { language: params.language },
+      scope
+    )
+      .map((term) => ({ term, similarity: editSimilarity(keyword, term.term) }))
+      .filter((result) => result.similarity >= threshold)
+      .sort(
+        (left, right) =>
+          right.similarity - left.similarity || left.term.term.localeCompare(right.term.term)
+      );
+  }
+
+  async querySimilarTokenTerms(
+    params: SimilarTermQueryParams,
+    scope: GlossaryScopeContext
+  ): Promise<SimilarTermResult<TokenTermRecord>[]> {
+    const keyword = params.keyword.trim();
+    if (!keyword) return [];
+    const threshold = Math.min(90, Math.max(50, params.threshold));
+    return filterTokenTerms(
+      getMergedTokenTerms(glossaryMockStore.get()),
+      { language: params.language },
+      scope
+    )
+      .map((term) => ({ term, similarity: editSimilarity(keyword, term.token) }))
+      .filter((result) => result.similarity >= threshold)
+      .sort(
+        (left, right) =>
+          right.similarity - left.similarity || left.term.token.localeCompare(right.term.token)
+      );
+  }
+
+  async approveEntryTranslations(
+    candidates: EntryReviewCandidate[]
+  ): Promise<EntryReviewApprovalResult> {
+    const state = glossaryMockStore.get();
+    const terms = getMergedEntryTerms(state);
+    const addedTerms: EntryTermRecord[] = [];
+    const referencePatches: Record<string, number> = {};
+    const conflicts: EntryReviewApprovalResult["conflicts"] = [];
+    const dynamicConflicts: EntryConflictItem[] = [];
+    let approvedCount = 0;
+
+    for (const candidate of candidates) {
+      const translation = candidate.translation.trim();
+      if (!translation) continue;
+      const existing = [...addedTerms, ...terms].find(
+        (term) => term.term === candidate.term && term.language === candidate.language
+      );
+      if (existing && existing.translate.trim() !== translation) {
+        const rows = getMergedEntryConflicts(state, candidate.productId).filter(
+          (item) => item.term === candidate.term && item.language === candidate.language
+        );
+        const matching = rows.find(
+          (item) =>
+            item.entryId === candidate.entryId && item.productTranslate.trim() === translation
+        );
+        const conflictId =
+          matching?.id ??
+          `ec-review-${candidate.productId}-${candidate.entryId}-${candidate.language}`;
+        if (!matching) {
+          const productName =
+            getGlossaryProductOptions().find((item) => item.id === candidate.productId)?.name ??
+            candidate.productId;
+          const dynamicConflict: EntryConflictItem = {
+            id: conflictId,
+            productId: candidate.productId,
+            productName,
+            entryId: candidate.entryId,
+            term: candidate.term,
+            comment: candidate.comment,
+            source: candidate.source,
+            language: candidate.language as GlossaryQaLanguage,
+            productTranslate: translation,
+            standardTermId: existing.id,
+            standardTranslate: existing.translate,
+            referenceCount: existing.referenceCount,
+            translateStatus: "pending_review",
+            exempt: false,
+          };
+          dynamicConflicts.push(dynamicConflict);
+        }
+        conflicts.push({ productId: candidate.productId, entryId: candidate.entryId, conflictId });
+        continue;
+      }
+
+      if (existing) {
+        referencePatches[existing.id] =
+          (referencePatches[existing.id] ?? existing.referenceCount) + 1;
+      } else {
+        const id = `review-${candidate.productId}-${candidate.entryId}`;
+        addedTerms.push({
+          id,
+          term: candidate.term,
+          translate: translation,
+          language: candidate.language,
+          visibleScope: normalizeGlossaryScope(undefined),
+          reviewer: candidate.updater,
+          referenceCount: 1,
+          comment: candidate.comment,
+          updatedAt: candidate.updatedAt,
+        });
+      }
+      applyExternalEntryPatch(
+        candidate.productId,
+        candidate.entryId,
+        { translateStatus: "approved" },
+        { markDirty: false }
+      );
+      approvedCount += 1;
+    }
+
+    if (
+      addedTerms.length > 0 ||
+      Object.keys(referencePatches).length > 0 ||
+      dynamicConflicts.length > 0
+    ) {
+      glossaryMockStore.update((current) => ({
+        ...current,
+        addedEntryTerms: [...addedTerms, ...current.addedEntryTerms],
+        entryTermReferencePatches: {
+          ...current.entryTermReferencePatches,
+          ...referencePatches,
+        },
+        dynamicEntryConflicts: [...dynamicConflicts, ...current.dynamicEntryConflicts],
+      }));
+    }
+    return { approvedCount, conflicts };
   }
 
   async queryEntryTerms(params: EntryTermQueryParams): Promise<PagedResult<EntryTermRecord>> {
@@ -476,97 +749,16 @@ export class MockGlossaryAdapter implements GlossaryPort {
     return buildMockRelations(token.id, token.token, token.standardTranslate, token.referenceCount);
   }
 
-  async queryPendingReviewEntries(
-    params: PendingEntryQueryParams
-  ): Promise<PagedResult<PendingReviewEntryItem>> {
-    const state = glossaryMockStore.get();
-    const filtered = collectPendingReviewEntries(state, params.filter);
-    return paginate(filtered, params.page, params.pageSize);
-  }
-
-  async approvePendingEntries(
-    selection: CrossPageSelection,
-    filter: PendingEntryFilter,
-    reviewerName: string,
-    visibleScope: GlossaryScope
-  ): Promise<{ approvedCount: number }> {
-    const state = glossaryMockStore.get();
-    const filtered = collectPendingReviewEntries(state, filter);
-    const selectedIds = new Set(resolveSelectedIds(selection, filtered));
-    const chosen = filtered.filter((item) => selectedIds.has(item.id));
-    if (chosen.length === 0) {
-      return { approvedCount: 0 };
-    }
-
-    const newTerms: EntryTermRecord[] = chosen.map((item, idx) => ({
-      id: `e-app-${Date.now()}-${idx}`,
-      term: item.term,
-      translate: item.translate,
-      language: item.language,
-      visibleScope,
-      reviewer: reviewerName,
-      referenceCount: 1,
-      comment: item.comment,
-      updatedAt: "2026-12-14 15:40",
-    }));
-
-    for (const item of chosen) {
-      applyExternalEntryPatch(
-        item.productId,
-        item.entryId,
-        { translateStatus: "approved" },
-        { markDirty: false }
-      );
-    }
-
-    glossaryMockStore.update((cur) => ({
-      ...cur,
-      addedEntryTerms: [...newTerms, ...cur.addedEntryTerms],
-      handledPendingEntryIds: [...cur.handledPendingEntryIds, ...chosen.map((item) => item.id)],
-    }));
-
-    return { approvedCount: chosen.length };
-  }
-
-  async rejectPendingEntries(
-    selection: CrossPageSelection,
-    filter: PendingEntryFilter
-  ): Promise<{ rejectedCount: number }> {
-    const state = glossaryMockStore.get();
-    const filtered = collectPendingReviewEntries(state, filter);
-    const selectedIds = new Set(resolveSelectedIds(selection, filtered));
-    const chosen = filtered.filter((item) => selectedIds.has(item.id));
-    if (chosen.length === 0) {
-      return { rejectedCount: 0 };
-    }
-
-    for (const item of chosen) {
-      applyExternalEntryPatch(
-        item.productId,
-        item.entryId,
-        { translateStatus: "rejected" },
-        { markDirty: false }
-      );
-    }
-
-    glossaryMockStore.update((cur) => ({
-      ...cur,
-      handledPendingEntryIds: [...cur.handledPendingEntryIds, ...chosen.map((item) => item.id)],
-    }));
-
-    return { rejectedCount: chosen.length };
-  }
-
   async queryEntryConflicts(params: EntryConflictQueryParams): Promise<EntryConflictPageResult> {
     const state = glossaryMockStore.get();
-    const merged = getMergedEntryConflicts(state, params.filter.productId);
+    const merged = getEntryConflictsForFilter(state, params.filter);
     const byLang = merged.filter((item) => item.language === params.filter.language);
     const pendingCount = byLang.filter((item) => !item.exempt).length;
     const exemptCount = byLang.filter((item) => item.exempt).length;
 
     const filtered = filterEntryConflicts(merged, params.filter);
     const grouped = sortAndGroupConflicts(filtered);
-    const paged = paginate(grouped, params.page, params.pageSize);
+    const paged = paginateConflictGroups(grouped, params.page, params.pageSize);
 
     return {
       ...paged,
@@ -582,7 +774,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
     filter: EntryConflictFilter
   ): Promise<QaActionResult> {
     const state = glossaryMockStore.get();
-    const filtered = filterEntryConflicts(getMergedEntryConflicts(state, filter.productId), filter);
+    const filtered = filterEntryConflicts(getEntryConflictsForFilter(state, filter), filter);
     const selectedIds = new Set(resolveSelectedIds(selection, filtered));
     const chosen = filtered.filter((item) => selectedIds.has(item.id));
     if (chosen.length === 0) {
@@ -632,7 +824,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
     filter: EntryConflictFilter
   ): Promise<QaActionResult> {
     const state = glossaryMockStore.get();
-    const filtered = filterEntryConflicts(getMergedEntryConflicts(state, filter.productId), filter);
+    const filtered = filterEntryConflicts(getEntryConflictsForFilter(state, filter), filter);
     const selectedIds = new Set(resolveSelectedIds(selection, filtered));
     const chosen = filtered.filter((item) => selectedIds.has(item.id));
     if (chosen.length === 0) {
@@ -666,7 +858,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
     filter: EntryConflictFilter
   ): Promise<QaActionResult> {
     const state = glossaryMockStore.get();
-    const filtered = filterEntryConflicts(getMergedEntryConflicts(state, filter.productId), filter);
+    const filtered = filterEntryConflicts(getEntryConflictsForFilter(state, filter), filter);
     const selectedIds = new Set(resolveSelectedIds(selection, filtered));
     const chosen = filtered.filter((item) => selectedIds.has(item.id));
     if (chosen.length === 0) {
@@ -698,7 +890,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
     exempt: boolean
   ): Promise<QaActionResult> {
     const state = glossaryMockStore.get();
-    const filtered = filterEntryConflicts(getMergedEntryConflicts(state, filter.productId), filter);
+    const filtered = filterEntryConflicts(getEntryConflictsForFilter(state, filter), filter);
     const chosenIds = resolveSelectedIds(selection, filtered);
     if (chosenIds.length === 0) {
       return { affectedCount: 0 };
@@ -997,7 +1189,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
 
   async queryTokenConflicts(params: TokenConflictQueryParams): Promise<TokenConflictPageResult> {
     const state = glossaryMockStore.get();
-    const merged = getMergedTokenConflicts(state, params.filter.productId);
+    const merged = getTokenConflictsForFilter(state, params.filter);
     const byLang = merged.filter((item) => item.language === params.filter.language);
     const pendingItems = byLang.filter((item) => !item.exempt);
     const exemptItems = byLang.filter((item) => item.exempt);
@@ -1018,8 +1210,8 @@ export class MockGlossaryAdapter implements GlossaryPort {
     }
 
     const filtered = filterTokenConflicts(merged, params.filter);
-    const grouped = sortAndGroupConflicts(filtered);
-    const paged = paginate(grouped, params.page, params.pageSize);
+    const grouped = sortAndGroupConflicts(filtered, (item) => item.tokenId);
+    const paged = paginateConflictGroups(grouped, params.page, params.pageSize);
 
     return {
       ...paged,
@@ -1036,7 +1228,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
     filter: TokenConflictFilter
   ): Promise<QaActionResult> {
     const state = glossaryMockStore.get();
-    const filtered = filterTokenConflicts(getMergedTokenConflicts(state, filter.productId), filter);
+    const filtered = filterTokenConflicts(getTokenConflictsForFilter(state, filter), filter);
     const selectedIds = new Set(resolveSelectedIds(selection, filtered));
     const chosen = filtered.filter((item) => selectedIds.has(item.id));
     if (chosen.length === 0) {
@@ -1086,7 +1278,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
     filter: TokenConflictFilter
   ): Promise<QaActionResult> {
     const state = glossaryMockStore.get();
-    const filtered = filterTokenConflicts(getMergedTokenConflicts(state, filter.productId), filter);
+    const filtered = filterTokenConflicts(getTokenConflictsForFilter(state, filter), filter);
     const selectedIds = new Set(resolveSelectedIds(selection, filtered));
     const chosen = filtered.filter((item) => selectedIds.has(item.id));
     if (chosen.length === 0) {
@@ -1114,7 +1306,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
     filter: TokenConflictFilter
   ): Promise<QaActionResult> {
     const state = glossaryMockStore.get();
-    const filtered = filterTokenConflicts(getMergedTokenConflicts(state, filter.productId), filter);
+    const filtered = filterTokenConflicts(getTokenConflictsForFilter(state, filter), filter);
     const selectedIds = new Set(resolveSelectedIds(selection, filtered));
     const chosen = filtered.filter((item) => selectedIds.has(item.id));
     if (chosen.length === 0) {
@@ -1146,7 +1338,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
     exempt: boolean
   ): Promise<QaActionResult> {
     const state = glossaryMockStore.get();
-    const filtered = filterTokenConflicts(getMergedTokenConflicts(state, filter.productId), filter);
+    const filtered = filterTokenConflicts(getTokenConflictsForFilter(state, filter), filter);
     const chosenIds = resolveSelectedIds(selection, filtered);
     if (chosenIds.length === 0) {
       return { affectedCount: 0 };

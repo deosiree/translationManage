@@ -1,10 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { RotateCcw, Server, ShieldCheck, UserCog } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { type MockPresetAccount, useAuthStore } from "@/modules/auth";
 import { type BusinessModuleName, env, type ProviderType } from "@/shared/config/env";
 import { useRuntimeConfigStore } from "@/shared/config/runtimeConfig";
 import { listMockStores, resetAllMockStores, resetMockStoreByKey } from "@/shared/mock/storage";
+import { ensureMockStoresRegistered } from "../adapters";
 
 const MODULE_LABELS: readonly { key: BusinessModuleName; label: string }[] = [
   { key: "dashboard", label: "首页" },
@@ -27,15 +28,34 @@ export function EnvironmentConfigPanel() {
   const resetRuntimeConfig = useRuntimeConfigStore((s) => s.resetRuntimeConfig);
 
   const [storeRevision, setStoreRevision] = useState(0);
+  const [storesReady, setStoresReady] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Reading storeRevision intentionally refreshes store item counts after resets
-  const stores = storeRevision >= 0 ? listMockStores() : [];
+  const stores = storesReady && storeRevision >= 0 ? listMockStores() : [];
 
-  function showNotice(text: string) {
+  const showNotice = useCallback((text: string) => {
     setNotice(text);
     window.setTimeout(() => setNotice(null), 2400);
-  }
+  }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+    void ensureMockStoresRegistered()
+      .then(() => {
+        if (isMounted) {
+          setStoresReady(true);
+        }
+      })
+      .catch(() => {
+        if (isMounted) {
+          showNotice("Mock 数据集目录加载失败");
+        }
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [showNotice]);
 
   async function handleToggleMock(nextEnabled: boolean) {
     setMockEnabled(nextEnabled);

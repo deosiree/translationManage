@@ -8,6 +8,7 @@ import { EntryTable } from "../components/EntryTable";
 import { EntryToolbar } from "../components/EntryToolbar";
 import { ExportEntriesModal } from "../components/ExportEntriesModal";
 import { PreTranslateModal } from "../components/PreTranslateModal";
+import { ReviewEntriesModal } from "../components/ReviewEntriesModal";
 import { useEntriesWorkspace } from "../hooks/useEntriesWorkspace";
 
 export function EntriesPage() {
@@ -35,19 +36,26 @@ export function EntriesPage() {
   }
 
   return (
-    <section className="flex items-start gap-4">
+    <section className="flex h-full min-h-0 items-stretch gap-4 overflow-hidden">
       <EntryProductTree
         tree={ws.tree}
         selectedProductId={ws.selectedProductId}
+        selectedModuleName={ws.selectedModuleName}
+        selectedProductIds={ws.selectedProductIds}
         onSelectProduct={ws.selectProduct}
+        onSelectModule={ws.selectModule}
         loading={ws.loadingTree}
       />
 
-      <div className="flex-1 min-w-0 space-y-3">
+      <div className="flex flex-1 min-w-0 min-h-0 flex-col gap-3 overflow-hidden">
         {ws.banner && (
           <div
-            role="status"
-            className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-800 flex flex-wrap items-center justify-between gap-2"
+            role={ws.banner.tone === "error" ? "alert" : "status"}
+            className={`rounded-xl border px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+              ws.banner.tone === "error"
+                ? "border-red-200 bg-red-50 text-red-800"
+                : "border-emerald-200 bg-emerald-50 text-emerald-800"
+            }`}
           >
             <span>{ws.banner.text}</span>
             <div className="flex items-center gap-3">
@@ -59,6 +67,25 @@ export function EntriesPage() {
                 >
                   前往同步管理做 Git Diff →
                 </Link>
+              )}
+              {(ws.banner.conflictIds?.length ?? 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void navigate({
+                      to: "/glossary",
+                      search: {
+                        view: "entry-qa",
+                        selectedIds: ws.banner?.conflictIds ?? [],
+                        productIds: ws.banner?.conflictProductIds ?? [],
+                        onlySelected: true,
+                      },
+                    })
+                  }
+                  className="font-semibold text-violet-700 hover:underline cursor-pointer"
+                >
+                  去术语库消警 →
+                </button>
               )}
               <button
                 type="button"
@@ -72,31 +99,38 @@ export function EntriesPage() {
           </div>
         )}
 
-        <EntryFilterBar
-          draftFilter={ws.draftFilter}
-          visibleFilters={ws.visibleFilters}
-          onDraftChange={ws.setDraftFilter}
-          onVisibleFiltersChange={ws.setVisibleFilters}
-          onSearch={() => ws.applySearch()}
-          onReset={ws.resetSearch}
-        />
+        <div className="shrink-0">
+          <EntryFilterBar
+            draftFilter={ws.draftFilter}
+            visibleFilters={ws.visibleFilters}
+            onDraftChange={ws.setDraftFilter}
+            onVisibleFiltersChange={ws.setVisibleFilters}
+            onSearch={() => ws.applySearch()}
+            onReset={ws.resetSearch}
+          />
+        </div>
 
-        <EntryToolbar
-          total={ws.total}
-          selectedCount={ws.selectedCount}
-          isAllSelected={ws.headerCheckState === "checked"}
-          dirtyCount={ws.dirtyCount}
-          visibleColumns={ws.visibleColumns}
-          onVisibleColumnsChange={ws.setVisibleColumns}
-          onClearSelection={ws.clearSelection}
-          onOpenCommit={() => {
-            setCommitNote("");
-            ws.setCommitModalOpen(true);
-          }}
-          onOpenPreTranslate={() => ws.setPreTranslateTarget({ mode: "batch" })}
-          onOpenExport={() => ws.setExportModalOpen(true)}
-          onGoSync={navigateToSync}
-        />
+        <div className="shrink-0">
+          <EntryToolbar
+            total={ws.total}
+            selectedCount={ws.selectedCount}
+            selectedProductCount={ws.selectedProductCount}
+            isAllSelected={ws.headerCheckState === "checked"}
+            dirtyCount={ws.dirtyCount}
+            visibleColumns={ws.visibleColumns}
+            onVisibleColumnsChange={ws.setVisibleColumns}
+            onClearSelection={ws.clearSelection}
+            onOpenCommit={() => {
+              setCommitNote("");
+              ws.setCommitModalOpen(true);
+            }}
+            onOpenPreTranslate={() => ws.setPreTranslateTarget({ mode: "batch" })}
+            canReview={ws.canReview}
+            onOpenReview={() => ws.setReviewModalOpen(true)}
+            onOpenExport={() => ws.setExportModalOpen(true)}
+            onGoSync={navigateToSync}
+          />
+        </div>
 
         <EntryTable
           items={ws.items}
@@ -113,7 +147,10 @@ export function EntriesPage() {
           onToggleRow={ws.handleToggleRow}
           onStartEdit={(row) => ws.setEditingEntryId(row.id)}
           onCancelEdit={() => ws.setEditingEntryId(null)}
-          onSaveEdit={ws.saveInlineEdit}
+          onSaveEdit={(entryId, patch) => {
+            const entry = ws.items.find((item) => item.id === entryId);
+            return entry ? ws.saveInlineEdit(entry, patch) : Promise.resolve();
+          }}
           onSinglePreTranslate={(row) => ws.setPreTranslateTarget({ mode: "single", entry: row })}
           onPageChange={ws.changePage}
           onPageSizeChange={ws.changePageSize}
@@ -125,8 +162,18 @@ export function EntriesPage() {
           open
           scope={ws.actionScope}
           submitting={ws.submittingPreTranslate}
+          canReview={ws.canReview}
           onClose={() => ws.setPreTranslateTarget(null)}
           onSubmit={ws.submitPreTranslate}
+        />
+      )}
+
+      {ws.reviewModalOpen && (
+        <ReviewEntriesModal
+          count={ws.selectedCount}
+          submitting={ws.submittingReview}
+          onClose={() => ws.setReviewModalOpen(false)}
+          onSubmit={ws.submitReview}
         />
       )}
 

@@ -5,6 +5,7 @@ import { type EntryColumnKey, TABLE_COLUMN_DEFS } from "../domain/constants";
 interface EntryToolbarProps {
   total: number;
   selectedCount: number;
+  selectedProductCount: number;
   isAllSelected: boolean;
   dirtyCount: number;
   visibleColumns: readonly EntryColumnKey[];
@@ -12,6 +13,8 @@ interface EntryToolbarProps {
   onClearSelection: () => void;
   onOpenCommit: () => void;
   onOpenPreTranslate: () => void;
+  canReview: boolean;
+  onOpenReview: () => void;
   onOpenExport: () => void;
   onGoSync: () => void;
 }
@@ -19,6 +22,7 @@ interface EntryToolbarProps {
 export function EntryToolbar({
   total,
   selectedCount,
+  selectedProductCount,
   isAllSelected,
   dirtyCount,
   visibleColumns,
@@ -26,6 +30,8 @@ export function EntryToolbar({
   onClearSelection,
   onOpenCommit,
   onOpenPreTranslate,
+  canReview,
+  onOpenReview,
   onOpenExport,
   onGoSync,
 }: EntryToolbarProps) {
@@ -50,7 +56,8 @@ export function EntryToolbar({
         {selectedCount > 0 && (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-blue-700 font-medium">
             <span>
-              已选 {selectedCount} 条{isAllSelected ? "（跨页全选）" : ""}
+              已选 {selectedCount} 条（跨 {selectedProductCount} 个产品
+              {isAllSelected ? "，全选筛选结果" : ""}）
             </span>
             <button
               type="button"
@@ -61,6 +68,15 @@ export function EntryToolbar({
               <X className="h-3 w-3" />
             </button>
           </span>
+        )}
+        {selectedCount > 0 && (
+          <button
+            type="button"
+            onClick={onClearSelection}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            清空全部已选
+          </button>
         )}
       </div>
 
@@ -86,6 +102,17 @@ export function EntryToolbar({
           <Languages className="h-3.5 w-3.5" />
           <span>预翻译</span>
         </button>
+
+        {canReview && (
+          <button
+            type="button"
+            disabled={selectedCount === 0}
+            onClick={onOpenReview}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-700 disabled:opacity-40 cursor-pointer"
+          >
+            <span>审核</span>
+          </button>
+        )}
 
         <button
           type="button"

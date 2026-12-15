@@ -3,15 +3,12 @@ import {
   createRoute,
   createRouter,
   Link,
+  lazyRouteComponent,
   type RouterHistory,
   redirect,
 } from "@tanstack/react-router";
 import { LoginPage, NotPermissionPage, resolveSafeRedirect, useAuthStore } from "@/modules/auth";
-import { ConfigPage } from "@/modules/config";
-import { type DashboardDataSource, DashboardPage } from "@/modules/dashboard";
-import { EntriesPage } from "@/modules/entries";
-import { GlossaryPage } from "@/modules/glossary";
-import { SyncPage } from "@/modules/sync";
+import type { DashboardDataSource } from "@/modules/dashboard";
 import { WorkspaceLayout } from "@/shared/layout/WorkspaceLayout";
 
 function NotFoundView() {
@@ -51,7 +48,7 @@ const loginRoute = createRoute({
     }
     throw redirect({ to: resolveSafeRedirect(search.redirect) });
   },
-  component: () => <LoginPage />,
+  component: LoginPage,
 });
 
 const notPermissionRoute = createRoute({
@@ -105,7 +102,10 @@ const dashboardRoute = createRoute({
     source: search.source === "git" || search.source === "db" ? search.source : undefined,
     branch: typeof search.branch === "string" ? search.branch : undefined,
   }),
-  component: DashboardPage,
+  component: lazyRouteComponent(
+    () => import("@/modules/dashboard/pages/DashboardPage"),
+    "DashboardPage"
+  ),
 });
 
 const syncRoute = createRoute({
@@ -114,7 +114,7 @@ const syncRoute = createRoute({
   validateSearch: (search: Record<string, unknown>): { product?: string } => ({
     product: typeof search.product === "string" ? search.product : undefined,
   }),
-  component: SyncPage,
+  component: lazyRouteComponent(() => import("@/modules/sync/pages/SyncPage"), "SyncPage"),
 });
 
 const entriesRoute = createRoute({
@@ -123,17 +123,34 @@ const entriesRoute = createRoute({
   validateSearch: (search: Record<string, unknown>): { product?: string } => ({
     product: typeof search.product === "string" ? search.product : undefined,
   }),
-  component: EntriesPage,
+  component: lazyRouteComponent(() => import("@/modules/entries/pages/EntriesPage"), "EntriesPage"),
 });
 
 export type GlossaryRouteView =
   "overview" | "entry-sediment" | "entry-qa" | "token-sediment" | "token-qa";
 
+export interface GlossaryRouteSearch {
+  view?: GlossaryRouteView;
+  selectedIds?: string[];
+  productIds?: string[];
+  onlySelected?: boolean;
+}
+
 const glossaryRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/glossary",
-  validateSearch: (search: Record<string, unknown>): { view?: GlossaryRouteView } => {
+  validateSearch: (search: Record<string, unknown>): GlossaryRouteSearch => {
     const v = search.view;
+    const selectedIds = Array.isArray(search.selectedIds)
+      ? search.selectedIds.filter((id): id is string => typeof id === "string")
+      : typeof search.selectedIds === "string"
+        ? [search.selectedIds]
+        : undefined;
+    const productIds = Array.isArray(search.productIds)
+      ? search.productIds.filter((id): id is string => typeof id === "string")
+      : typeof search.productIds === "string"
+        ? [search.productIds]
+        : undefined;
     if (
       v === "overview" ||
       v === "entry-sediment" ||
@@ -141,17 +158,30 @@ const glossaryRoute = createRoute({
       v === "token-sediment" ||
       v === "token-qa"
     ) {
-      return { view: v };
+      return {
+        view: v,
+        selectedIds,
+        productIds,
+        onlySelected: search.onlySelected === true || search.onlySelected === "true",
+      };
     }
-    return { view: undefined };
+    return {
+      view: undefined,
+      selectedIds,
+      productIds,
+      onlySelected: search.onlySelected === true || search.onlySelected === "true",
+    };
   },
-  component: GlossaryPage,
+  component: lazyRouteComponent(
+    () => import("@/modules/glossary/pages/GlossaryPage"),
+    "GlossaryPage"
+  ),
 });
 
 const configRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/config",
-  component: ConfigPage,
+  component: lazyRouteComponent(() => import("@/modules/config/pages/ConfigPage"), "ConfigPage"),
 });
 
 const routeTree = rootRoute.addChildren([

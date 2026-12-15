@@ -26,6 +26,7 @@ import type {
   TokenTermFilter,
 } from "../domain/types";
 import { GlossaryRelationModal } from "./GlossaryRelationModal";
+import { TermRecommendPanel } from "./TermRecommendPanel";
 
 interface TokenSedimentViewProps {
   userDepartment: string;
@@ -34,7 +35,7 @@ interface TokenSedimentViewProps {
   onMutated: () => Promise<void>;
 }
 
-type TokenTab = "tokens" | "discovery";
+type TokenTab = "tokens" | "recommend" | "discovery";
 
 export function TokenSedimentView({
   userDepartment,
@@ -231,7 +232,7 @@ export function TokenSedimentView({
   const snapshot = clusterQuery.data?.snapshot;
 
   return (
-    <div className="space-y-3">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
       {notice && (
         <div
           role="status"
@@ -249,12 +250,25 @@ export function TokenSedimentView({
         </div>
       )}
 
-      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div
           role="tablist"
           aria-label="词元沉淀视图"
-          className="flex border-b border-slate-200 px-4"
+          className="flex shrink-0 border-b border-slate-200 px-4"
         >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "recommend"}
+            onClick={() => setActiveTab("recommend")}
+            className={`px-4 py-3 text-xs font-semibold border-b-2 cursor-pointer transition-colors ${
+              activeTab === "recommend"
+                ? "border-blue-600 text-blue-600"
+                : "border-transparent text-slate-500 hover:text-slate-900"
+            }`}
+          >
+            词元推荐
+          </button>
           <button
             type="button"
             role="tab"
@@ -283,8 +297,14 @@ export function TokenSedimentView({
           </button>
         </div>
 
-        {activeTab === "tokens" ? (
-          <div className="p-4 space-y-3">
+        {activeTab === "recommend" ? (
+          <TermRecommendPanel
+            kind="token"
+            userDepartment={userDepartment}
+            canSwitchScope={canSwitchScope}
+          />
+        ) : activeTab === "tokens" ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
             <div className="flex flex-wrap items-center gap-2">
               <input
                 type="search"
@@ -402,9 +422,9 @@ export function TokenSedimentView({
               <span className="text-slate-500">共 {total} 条词元术语</span>
             </div>
 
-            <div className="overflow-x-auto rounded-lg border border-slate-200">
+            <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-slate-200">
               <table className="w-full text-left border-collapse text-xs">
-                <thead>
+                <thead className="sticky top-0 z-10 bg-slate-50">
                   <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
                     <th className="py-2.5 px-3 w-9">
                       <input
@@ -561,7 +581,7 @@ export function TokenSedimentView({
               </table>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
               <div className="flex items-center gap-2">
                 <span>每页</span>
                 <select
@@ -601,7 +621,7 @@ export function TokenSedimentView({
             </div>
           </div>
         ) : (
-          <div className="p-4 space-y-4">
+          <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
             <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="text-slate-600">
                 <strong>上次聚类快照：</strong>

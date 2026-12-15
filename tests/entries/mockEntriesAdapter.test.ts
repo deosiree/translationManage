@@ -1,8 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MockEntriesAdapter } from "@/modules/entries/adapters/mockEntriesAdapter";
+import {
+  glossaryMockStore,
+  MockGlossaryAdapter,
+} from "@/modules/glossary/adapters/mockGlossaryAdapter";
 import { resetAllMockStores } from "@/shared/mock/storage";
 
 describe("entries MockEntriesAdapter", () => {
+  beforeEach(() => {
+    resetAllMockStores();
+  });
+
+  afterEach(() => {
+    resetAllMockStores();
+  });
+
   it("provides 3-tier tree with 3x1001 products and empty remaining products", async () => {
     const adapter = new MockEntriesAdapter();
     const tree = await adapter.getProductTree();
@@ -77,5 +89,153 @@ describe("entries MockEntriesAdapter", () => {
       pageSize: 20,
     });
     expect(afterReset.items[0]?.translations.english).not.toBe("Updated busbar voltage");
+  });
+
+  it("filters by product module and returns rejected translations to pending review after edits", async () => {
+    const adapter = new MockEntriesAdapter();
+    const modules = await adapter.getProductModules("prod-develop");
+    expect(modules.length).toBeGreaterThan(1);
+
+    const modulePage = await adapter.queryEntries({
+      productId: "prod-develop",
+      filter: { moduleNames: [modules[0] ?? ""] },
+      page: 1,
+      pageSize: 100,
+    });
+    expect(modulePage.total).toBeGreaterThan(0);
+    expect(
+      modulePage.items.every((item) => item.entrySource.replace(/\.[^.]+$/, "") === modules[0])
+    ).toBe(true);
+
+    const rejectedPage = await adapter.queryEntries({
+      productId: "prod-develop",
+      filter: { translateStatus: "rejected" },
+      page: 1,
+      pageSize: 1,
+    });
+    const rejected = rejectedPage.items[0];
+    expect(rejected).toBeDefined();
+    if (!rejected) return;
+
+    const updated = await adapter.updateEntryPatch("prod-develop", rejected.id, {
+      translations: { english: `${rejected.translations.english} revised` },
+    });
+    expect(updated.translateStatus).toBe("pending_review");
+  });
+
+  it("pre-translates selected entries with a review status without storing generated selections", async () => {
+    const adapter = new MockEntriesAdapter();
+    const entry = (
+      await adapter.queryEntries({
+        productId: "prod-develop",
+        filter: {},
+        page: 1,
+        pageSize: 1,
+      })
+    ).items[0];
+    expect(entry).toBeDefined();
+    if (!entry) return;
+
+    const result = await adapter.preTranslateEntries(
+      "prod-develop",
+      [entry.id],
+      ["english"],
+      "pending_review"
+    );
+    expect(result.updatedCount).toBe(1);
+    const updated = await adapter.queryEntries({
+      productId: "prod-develop",
+      filter: { entry: entry.key, exactMatch: true },
+      page: 1,
+      pageSize: 1,
+    });
+    expect(updated.items[0]?.translateStatus).toBe("pending_review");
+    expect(updated.items[0]?.translations.english).toContain("Mock english:");
+    expect((window.localStorage.getItem("tm_entries_v1") ?? "").length).toBeLessThan(5000);
+  });
+
+  it("requires at least one target language before applying a review status", async () => {
+    const adapter = new MockEntriesAdapter();
+    const entry = (
+      await adapter.queryEntries({
+        productId: "prod-develop",
+        filter: {},
+        page: 1,
+        pageSize: 1,
+      })
+    ).items[0];
+    expect(entry).toBeDefined();
+    if (!entry) return;
+
+    await expect(
+      adapter.preTranslateEntries(entry.productId, [entry.id], [], "approved")
+    ).rejects.toThrow("请至少选择一个目标语种");
+    const after = await adapter.queryEntries({
+      productId: entry.productId,
+      filter: { entry: entry.key, exactMatch: true },
+      page: 1,
+      pageSize: 1,
+    });
+    expect(after.items[0]?.translateStatus).toBe(entry.translateStatus);
+  });
+
+  it("checks every selected language before approving a pre-translation", async () => {
+    const adapter = new MockEntriesAdapter();
+    const glossary = new MockGlossaryAdapter();
+    const entry = (
+      await adapter.queryEntries({
+        productId: "prod-develop",
+        filter: {},
+        page: 1,
+        pageSize: 1,
+      })
+    ).items[0];
+    expect(entry).toBeDefined();
+    if (!entry) return;
+
+    const languages = ["english", "russian"] as const;
+    const injectedTerms = languages.map((language) => ({
+      id: `review-multilang-${language}`,
+      term: entry.entry,
+      translate: `Standard ${language}`,
+      language,
+      visibleScope: "通用平台部" as const,
+      reviewer: "审核员",
+      referenceCount: 1,
+      comment: entry.comment,
+      updatedAt: entry.updatedAt,
+    }));
+    glossaryMockStore.update((state) => ({
+      ...state,
+      addedEntryTerms: [...injectedTerms, ...state.addedEntryTerms],
+    }));
+
+    const result = await adapter.preTranslateEntries(
+      entry.productId,
+      [entry.id],
+      languages,
+      "approved"
+    );
+
+    expect(result.conflicts).toHaveLength(languages.length);
+    expect(new Set(result.conflicts.map((conflict) => conflict.conflictId)).size).toBe(
+      languages.length
+    );
+    const updated = await adapter.queryEntries({
+      productId: entry.productId,
+      filter: { entry: entry.key, exactMatch: true },
+      page: 1,
+      pageSize: 1,
+    });
+    expect(updated.items[0]?.translateStatus).toBe("pending_review");
+
+    for (const language of languages) {
+      const qa = await glossary.queryEntryConflicts({
+        filter: { productId: entry.productId, language, view: "pending" },
+        page: 1,
+        pageSize: 2000,
+      });
+      expect(qa.items.some((item) => item.entryId === entry.id)).toBe(true);
+    }
   });
 });
