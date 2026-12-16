@@ -12,6 +12,7 @@ import {
   type EntryColumnKey,
   type FilterConditionKey,
 } from "../domain/constants";
+import { readAggregateDelayMs, writeAggregateDelayMs } from "../domain/mockLatency";
 import type { ImportPreviewRow } from "../domain/port";
 import type { ConflictResolution } from "../domain/pretranslate";
 import {
@@ -218,6 +219,11 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   const [aggregateBusy, setAggregateBusy] = useState(false);
   /** 每次切换自增，用于重放 Impact Frame 动画。 */
   const [aggregateImpactKey, setAggregateImpactKey] = useState(0);
+  /** Mock 感知延迟时长（可在工具栏调整以验证 loading 场景）。 */
+  const [aggregateDelayMsState, setAggregateDelayMsState] = useState<number>(() =>
+    readAggregateDelayMs()
+  );
+  const aggregateDelayMs = aggregateDelayMsState;
   const aggregateTimerRef = useRef<number | null>(null);
   useEffect(() => {
     return () => {
@@ -984,8 +990,13 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     setAggregateConfigOpen,
     aggregateBusy,
     aggregateImpactKey,
+    aggregateDelayMs,
+    setAggregateDelayMs: (ms: number) => {
+      writeAggregateDelayMs(ms);
+      setAggregateDelayMsState(readAggregateDelayMs());
+    },
     confirmAggregate: (fields: string[]) => {
-      // 感知延迟：先关闭配置框，短暂骨架屏后落字段并触发 Impact Frame（约 180ms）。
+      // 感知延迟：先关闭配置框，短暂骨架屏后落字段并触发 Impact Frame。
       setAggregateConfigOpen(false);
       setAggregateBusy(true);
       if (aggregateTimerRef.current !== null) window.clearTimeout(aggregateTimerRef.current);
@@ -994,7 +1005,7 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
         setAggregateBusy(false);
         setAggregateImpactKey((key) => key + 1);
         aggregateTimerRef.current = null;
-      }, 180);
+      }, readAggregateDelayMs());
     },
     cancelAggregate: () => {
       if (aggregateFields === null || aggregateBusy) return;
@@ -1005,7 +1016,7 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
         setAggregateBusy(false);
         setAggregateImpactKey((key) => key + 1);
         aggregateTimerRef.current = null;
-      }, 140);
+      }, readAggregateDelayMs());
     },
     groupDetail,
     setGroupDetail,

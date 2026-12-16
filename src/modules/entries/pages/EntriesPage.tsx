@@ -225,6 +225,8 @@ export function EntriesPage() {
             onGoSync={navigateToSync}
             aggregateFields={ws.aggregateFields}
             aggregateBusy={ws.aggregateBusy}
+            aggregateDelayMs={ws.aggregateDelayMs}
+            onAggregateDelayChange={ws.setAggregateDelayMs}
             onOpenAggregateConfig={() => ws.setAggregateConfigOpen(true)}
             onCancelAggregate={ws.cancelAggregate}
             onOpenSimilarity={() => ws.setSimilarityOpen(true)}

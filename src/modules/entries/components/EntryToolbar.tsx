@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { type EntryColumnKey, TABLE_COLUMN_DEFS } from "../domain/constants";
+import { AGGREGATE_DELAY_OPTIONS } from "../domain/mockLatency";
 
 interface EntryToolbarProps {
   total: number;
@@ -34,6 +35,8 @@ interface EntryToolbarProps {
   /** 聚合状态：null = 取消聚合（默认）。 */
   aggregateFields: readonly string[] | null;
   aggregateBusy?: boolean;
+  aggregateDelayMs?: number;
+  onAggregateDelayChange?: (ms: number) => void;
   onOpenAggregateConfig: () => void;
   onCancelAggregate: () => void;
   onOpenSimilarity: () => void;
@@ -62,6 +65,8 @@ export function EntryToolbar({
   onGoSync,
   aggregateFields,
   aggregateBusy = false,
+  aggregateDelayMs,
+  onAggregateDelayChange,
   onOpenAggregateConfig,
   onCancelAggregate,
   onOpenSimilarity,
@@ -206,6 +211,27 @@ export function EntryToolbar({
         >
           <span>相似推荐</span>
         </button>
+
+        {aggregateDelayMs !== undefined && onAggregateDelayChange && (
+          <label
+            className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/60 px-2 py-1 text-[11px] text-indigo-700"
+            title="Mock 感知延迟：聚合切换骨架屏时长"
+          >
+            <span>loading</span>
+            <select
+              aria-label="Mock 聚合加载时长"
+              value={aggregateDelayMs}
+              onChange={(e) => onAggregateDelayChange(Number(e.target.value))}
+              className="rounded border border-indigo-200 bg-white px-1 py-0.5 text-[11px] text-indigo-700"
+            >
+              {AGGREGATE_DELAY_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <button
           type="button"
