@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { queryClient } from "@/app/queryClient";
 import { createAppRouter } from "@/app/router";
@@ -72,5 +72,27 @@ describe("modules/config environment tab", () => {
       "true"
     );
     expect(screen.getByText("来自首页仪表盘 · 当前配置关注产品：develop")).toBeInTheDocument();
+  });
+
+  it("returns to the matching sync binding when opened from sync details", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    const router = createAppRouter(
+      createMemoryHistory({
+        initialEntries: ["/config?product=prod-develop&tab=roles&from=sync"],
+      })
+    );
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText("来自同步管理 · 当前配置关注产品：develop")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "返回同步管理" }));
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/sync");
+      expect(router.state.location.search).toMatchObject({ product: "develop" });
+    });
   });
 });

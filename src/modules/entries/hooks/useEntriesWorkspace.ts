@@ -103,6 +103,7 @@ export interface EntriesWorkspaceInitialOptions {
   entryIds?: readonly string[];
   onlySelected?: boolean;
   fromDashboard?: boolean;
+  fromSync?: boolean;
   filterSummary?: string;
 }
 
@@ -124,11 +125,13 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   );
   const initOnlySelected = Boolean(initialOptions.onlySelected);
   const initFromDashboard = Boolean(initialOptions.fromDashboard);
+  const initFromSync = Boolean(initialOptions.fromSync);
   const initFilterSummary = initialOptions.filterSummary?.trim() || undefined;
   const jumpSignature = JSON.stringify([
     initProductId,
     initOnlySelected,
     initFromDashboard,
+    initFromSync,
     initEntryIds,
     initFilterSummary,
   ]);
@@ -152,6 +155,7 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   const [jumpIncludeIds, setJumpIncludeIds] = useState<string[] | null>(null);
   const [jumpMeta, setJumpMeta] = useState<{
     fromDashboard: boolean;
+    fromSync: boolean;
     filterSummary?: string;
   } | null>(null);
   const lastAppliedJumpRef = useRef<string | null>(null);
@@ -202,9 +206,9 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   const allProducts = useMemo(() => collectProducts(treeQuery.data ?? []), [treeQuery.data]);
   useEffect(() => {
     if (!treeQuery.data || lastAppliedJumpRef.current === jumpSignature) return;
-    const [productId, onlySelected, fromDashboard, entryIds, filterSummary] = JSON.parse(
+    const [productId, onlySelected, fromDashboard, fromSync, entryIds, filterSummary] = JSON.parse(
       jumpSignature
-    ) as [string | undefined, boolean, boolean, string[], string | undefined];
+    ) as [string | undefined, boolean, boolean, boolean, string[], string | undefined];
     const matched = productId ? findProductNode(treeQuery.data, productId) : null;
     if (matched) setSelectedProductId(matched.id);
     if (onlySelected && entryIds.length > 0 && matched) {
@@ -214,7 +218,7 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
         return next;
       });
       setJumpIncludeIds(entryIds);
-      setJumpMeta({ fromDashboard, filterSummary });
+      setJumpMeta({ fromDashboard, fromSync, filterSummary });
       setSelectionByProduct((current) =>
         setProductSelection(current, matched.id, {
           mode: "include",

@@ -42,6 +42,7 @@ export function EntriesPage() {
     entryIds: resolvedJump.entryIds,
     onlySelected: resolvedJump.onlySelected,
     fromDashboard: resolvedJump.fromDashboard,
+    fromSync: resolvedJump.fromSync,
     filterSummary: resolvedJump.filterSummary,
   });
   const [commitNote, setCommitNote] = useState("");
@@ -161,21 +162,31 @@ export function EntriesPage() {
             >
               <div>
                 <div className="font-semibold">
-                  已从首页仪表盘带入 {ws.jumpIncludeIds.length}{" "}
-                  条问题词条（当前仅展示带入项，已默认勾选）
+                  已从{ws.jumpMeta?.fromSync ? "同步管理" : "首页仪表盘"}带入{" "}
+                  {ws.jumpIncludeIds.length} 条词条（当前仅展示带入项，已默认勾选）
                 </div>
                 {ws.jumpMeta?.filterSummary && (
                   <div className="mt-1 text-indigo-700">来源摘要：{ws.jumpMeta.filterSummary}</div>
                 )}
               </div>
               <div className="flex items-center gap-3">
-                <Link
-                  to="/dashboard"
-                  search={{ product: ws.selectedProductId }}
-                  className="font-medium text-indigo-700 hover:underline"
-                >
-                  返回首页仪表盘
-                </Link>
+                {ws.jumpMeta?.fromSync ? (
+                  <Link
+                    to="/sync"
+                    search={{ product: ws.selectedProduct?.name }}
+                    className="font-medium text-indigo-700 hover:underline"
+                  >
+                    返回同步管理
+                  </Link>
+                ) : (
+                  <Link
+                    to="/dashboard"
+                    search={{ product: ws.selectedProductId }}
+                    className="font-medium text-indigo-700 hover:underline"
+                  >
+                    返回首页仪表盘
+                  </Link>
+                )}
                 <button
                   type="button"
                   onClick={handleExitJumpSelection}

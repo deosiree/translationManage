@@ -131,6 +131,15 @@ const syncRoute = createRoute({
   component: lazyRouteComponent(() => import("@/modules/sync/pages/SyncPage"), "SyncPage"),
 });
 
+const syncConflictRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/sync/conflict/$taskId",
+  component: lazyRouteComponent(
+    () => import("@/modules/sync/pages/SyncConflictPage"),
+    "SyncConflictPage"
+  ),
+});
+
 const entriesRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/entries",
@@ -156,7 +165,7 @@ const entriesRoute = createRoute({
         search.onlySelected === "1"
           ? true
           : undefined,
-      from: search.from === "dashboard" ? "dashboard" : undefined,
+      from: search.from === "sync" || search.from === "dashboard" ? search.from : undefined,
       filterSummary: nonEmptyString(search.filterSummary),
     };
   },
@@ -218,9 +227,12 @@ const glossaryRoute = createRoute({
 const configRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/config",
-  validateSearch: (search: Record<string, unknown>): { product?: string; tab?: ConfigTabId } => ({
+  validateSearch: (
+    search: Record<string, unknown>
+  ): { product?: string; tab?: ConfigTabId; from?: "sync" | "dashboard" } => ({
     product: nonEmptyString(search.product),
     tab: CONFIG_TAB_IDS.find((tab) => tab === search.tab),
+    from: search.from === "sync" || search.from === "dashboard" ? search.from : undefined,
   }),
   component: lazyRouteComponent(() => import("@/modules/config/pages/ConfigPage"), "ConfigPage"),
 });
@@ -232,6 +244,7 @@ const routeTree = rootRoute.addChildren([
     indexRoute,
     dashboardRoute,
     syncRoute,
+    syncConflictRoute,
     entriesRoute,
     glossaryRoute,
     configRoute,

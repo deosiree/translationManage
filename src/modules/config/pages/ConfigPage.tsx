@@ -16,7 +16,11 @@ const CONFIG_TAB_IDS: readonly ConfigTabId[] = [
 ];
 
 export function ConfigPage() {
-  const search = useSearch({ strict: false }) as { product?: string; tab?: ConfigTabId };
+  const search = useSearch({ strict: false }) as {
+    product?: string;
+    tab?: ConfigTabId;
+    from?: "sync" | "dashboard";
+  };
   const [activeTab, setActiveTab] = useState<ConfigTabId>(
     search.tab && CONFIG_TAB_IDS.includes(search.tab) ? search.tab : "tasks"
   );
@@ -58,15 +62,26 @@ export function ConfigPage() {
       {search.product?.trim() && (
         <div className="mb-3 shrink-0 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-100 bg-indigo-50 px-3 py-2 text-xs text-indigo-800">
           <span>
-            来自首页仪表盘 · 当前配置关注产品：{focusedProduct?.name ?? search.product.trim()}
+            来自{search.from === "sync" ? "同步管理" : "首页仪表盘"} · 当前配置关注产品：
+            {focusedProduct?.name ?? search.product.trim()}
           </span>
-          <Link
-            to="/dashboard"
-            search={{ product: search.product.trim() }}
-            className="font-medium hover:underline"
-          >
-            返回首页仪表盘
-          </Link>
+          {search.from === "sync" ? (
+            <Link
+              to="/sync"
+              search={{ product: focusedProduct?.name ?? search.product.trim() }}
+              className="font-medium hover:underline"
+            >
+              返回同步管理
+            </Link>
+          ) : (
+            <Link
+              to="/dashboard"
+              search={{ product: search.product.trim() }}
+              className="font-medium hover:underline"
+            >
+              返回首页仪表盘
+            </Link>
+          )}
         </div>
       )}
       <div className="shrink-0 flex flex-wrap gap-2 border-b border-slate-200 pb-3" role="tablist">

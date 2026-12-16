@@ -11,6 +11,10 @@ export const PermissionCodeSchema = z.enum([
   "entries:review",
   "glossary:switchScope",
   "glossary:delete",
+  "sync:read",
+  "sync:execute",
+  "sync:conflict",
+  "sync:terminate",
 ]);
 export type PermissionCode = z.infer<typeof PermissionCodeSchema>;
 
