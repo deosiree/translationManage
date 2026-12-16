@@ -45,6 +45,6 @@
 | 独立审查（首轮） | 子代理 i01-v2-reviewer（HEAD 594e088） | 写集/禁区/门禁 Pass；4 个 Major：INV-10 白黑名单产品互斥、INV-19 任务时间/归档校验、INV-23 VectorBase 权重 refine、INV-27 脏态 editor 覆盖与清理 |
 | 独立审查（复审） | 子代理 i01-v2-rereviewer（HEAD 49155ad） | 4/4 Major Pass；五条门禁全 exit 0；ST-01/ST-02 无越界；结论可提 PR |
 | 页面验收 | `pnpm dev` / `pnpm preview` | not-run（本会话未手工起浏览器；由测试覆盖六 Tab 渲染、深链 view/edit、面包屑返回、脏态弹窗、DEV=false 回落） |
-| PR 读回 | 待开 PR 后回填 | 待开 PR 后回填 |
+| PR 读回 | GitHub PR #20 | 已读回：PR `OPEN`，base=`main`，head=`feat/config-center-v2-i01`，mergeable=`MERGEABLE`，mergeStateStatus=`CLEAN`，正文含 `Closes #15`；无托管 CI 检查报告（`no checks reported`）；未合并，Issue #15 仍 `OPEN` |
 
 补充：旧分支 `feat/config-center-i01` / PR #16 已按 HITL-1 决议关闭；新分支 `feat/config-center-v2-i01` 从 origin/main `dd3dc17` 建立。独立审查报告未落盘，仅在子代理返回中留存；当前停在 HITL-2，未合并。
