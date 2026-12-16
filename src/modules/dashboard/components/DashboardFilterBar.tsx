@@ -183,7 +183,7 @@ const FIELDS: readonly {
     label: "词条范围",
     defaultVisible: false,
     kind: "select",
-    tabs: ["issue", "review"],
+    tabs: ["issue"],
   },
 ];
 const MULTI_OPTIONS: Partial<Record<keyof DashboardFilters, MultiSelectOption[]>> = {

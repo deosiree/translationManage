@@ -94,7 +94,11 @@ export function CredibilityAndReviewCards({ credibility, reviewSummary, totalEnt
     credibility.flaggedTotal ?? credibility.blockingTotal + credibility.reportOnlyTotal;
   const trustedCount = Math.max(0, consistentTotal - flaggedTotal);
   const trustedRate = consistentTotal ? (trustedCount * 100) / consistentTotal : 0;
-  const groupSum = (rows: typeof blocking) => rows.reduce((sum, row) => sum + row.count, 0);
+  // 分组头用去重词条口径，与卡片顶部「可信 X / Y」同源；桶明细仍按规则计数（同一词条可命中多规则）。
+  const groupTotal: Record<"blocking" | "report_only", number> = {
+    blocking: credibility.blockingTotal,
+    report_only: credibility.reportOnlyTotal,
+  };
   const reviewBuckets = reviewSummary ? sortReviewBuckets(reviewSummary.buckets) : [];
   return (
     <>
@@ -112,8 +116,8 @@ export function CredibilityAndReviewCards({ credibility, reviewSummary, totalEnt
         </div>
         <div className="flex flex-col gap-2.5">
           {[
-            { label: "阻断项", rows: blocking, dot: "bg-rose-500" },
-            { label: "仅报告项", rows: report, dot: "bg-amber-400" },
+            { label: "阻断项", rows: blocking, dot: "bg-rose-500", total: groupTotal.blocking },
+            { label: "仅报告项", rows: report, dot: "bg-amber-400", total: groupTotal.report_only },
           ].map((group) => (
             <div key={group.label} className="flex flex-col gap-0.5">
               <div className="flex items-baseline justify-between gap-2 border-b border-slate-100 pb-1.5">
@@ -122,8 +126,8 @@ export function CredibilityAndReviewCards({ credibility, reviewSummary, totalEnt
                   {group.label}
                 </span>
                 <span className="text-[11px] font-medium tabular-nums text-slate-500">
-                  {groupSum(group.rows)} ·{" "}
-                  {rateText(consistentTotal ? (groupSum(group.rows) * 100) / consistentTotal : 0)}
+                  {group.total} ·{" "}
+                  {rateText(consistentTotal ? (group.total * 100) / consistentTotal : 0)}
                 </span>
               </div>
               {group.rows.map((row) => (

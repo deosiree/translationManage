@@ -126,7 +126,8 @@ const LANGUAGE_LABELS: Record<string, string> = {
 
 /** 行的缺项语种：审核详情可有多个语种，问题详情按行语种单值。 */
 function missingLanguagesOf(row: DashboardIssueRow): string[] {
-  if (row.missingLanguages && row.missingLanguages.length > 0) return [...row.missingLanguages];
+  // 审核行显式给出缺项语种，空数组表示无缺项（如审核通过）；只有字段缺省时才回退到行语种。
+  if (row.missingLanguages !== undefined) return [...row.missingLanguages];
   if (row.dimension === "completeness" || row.dimension === "review") return [row.language];
   return [];
 }
@@ -220,7 +221,9 @@ export function IssueDrilldownPanel({ snapshot, onJumpToEntries }: Props) {
     issue: "",
     review: "",
   });
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [selectedByTab, setSelectedByTab] = useState<
+    Record<DashboardDetailTab, ReadonlySet<string>>
+  >(() => ({ issue: new Set(), review: new Set() }));
   const [pageByTab, setPageByTab] = useState<Record<DashboardDetailTab, number>>({
     issue: 1,
     review: 1,
@@ -239,6 +242,14 @@ export function IssueDrilldownPanel({ snapshot, onJumpToEntries }: Props) {
   const module = moduleByTab[tab];
   const page = pageByTab[tab];
   const columns = columnsByTab[tab];
+  const selected = selectedByTab[tab];
+  const setSelected = (
+    next: ReadonlySet<string> | ((prior: ReadonlySet<string>) => ReadonlySet<string>)
+  ) =>
+    setSelectedByTab((prior) => ({
+      ...prior,
+      [tab]: typeof next === "function" ? next(prior[tab]) : next,
+    }));
   const tabRows = tab === "review" ? snapshot.reviewDetails : snapshot.issues;
 
   useEffect(() => {
@@ -519,7 +530,9 @@ export function IssueDrilldownPanel({ snapshot, onJumpToEntries }: Props) {
                     rangeLabel: snapshot.range?.label,
                   });
                   setExportMessage(
-                    `已导出 ${selectedCounts.entryCount} 词条（${selectedCounts.issueCount} 问题）到 ${exported.filename}`
+                    showIssueCount
+                      ? `已导出 ${selectedCounts.entryCount} 词条（${selectedCounts.issueCount} 问题）到 ${exported.filename}`
+                      : `已导出 ${selectedCounts.entryCount} 词条到 ${exported.filename}`
                   );
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"

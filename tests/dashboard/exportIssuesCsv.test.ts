@@ -43,6 +43,28 @@ describe("dashboard issue CSV export", () => {
     expect(result.content.split("\r\n")[0]).toContain("属性明细");
   });
 
+  it("uses 缺项语种 header and writes multi-value missing languages per row", async () => {
+    const snapshot = await getDashboardPort().getQualitySnapshot({
+      productId: "prod-develop",
+      source: "db",
+    });
+    const multi = snapshot.reviewDetails.find((row) => (row.missingLanguages?.length ?? 0) > 1);
+    const approved = snapshot.reviewDetails.find((row) => row.reviewStatusId === "approved");
+    expect(multi).toBeDefined();
+    expect(approved).toBeDefined();
+    if (!multi || !approved) return;
+    const csv = buildIssuesCsv([multi, approved], { productName: "develop", source: "db" });
+    const [header, multiLine, approvedLine] = csv.split("\r\n");
+    expect(header).toContain("缺项语种");
+    expect(header).not.toContain("缺项语言");
+    expect(multiLine).toContain("、");
+    // 审核通过行不携带缺项语种，reason 固定为「已完成审核」
+    const approvedCells = approvedLine?.split(",") ?? [];
+    expect(approvedCells[14]).toBe("");
+    expect(approvedCells).toContain("已完成审核");
+    expect(approvedLine).not.toContain("需要确认");
+  });
+
   it("neutralizes formula cells while preserving the Git version placeholder", async () => {
     const snapshot = await getDashboardPort().getQualitySnapshot({
       productId: "prod-develop",
