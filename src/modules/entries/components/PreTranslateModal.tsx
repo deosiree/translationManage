@@ -1,14 +1,25 @@
 import { FileSpreadsheet, Layers, Sparkles, X } from "lucide-react";
 import { useState } from "react";
 import { ENTRY_LANGUAGES } from "../domain/constants";
-import type { ActionScope, EntryLanguageCode, PreTranslateTabId } from "../domain/types";
+import type {
+  ActionScope,
+  EntryLanguageCode,
+  PreTranslateTabId,
+  TranslateStatus,
+} from "../domain/types";
 
 interface PreTranslateModalProps {
   open: boolean;
   scope: ActionScope;
   submitting: boolean;
+  canReview: boolean;
   onClose: () => void;
-  onSubmit: (tab: PreTranslateTabId, summary: string) => Promise<unknown>;
+  onSubmit: (
+    tab: PreTranslateTabId,
+    summary: string,
+    languages: readonly EntryLanguageCode[],
+    status: TranslateStatus
+  ) => Promise<unknown>;
 }
 
 const TABS: readonly { id: PreTranslateTabId; label: string; icon: typeof Sparkles }[] = [
@@ -31,6 +42,7 @@ export function PreTranslateModal({
   open,
   scope,
   submitting,
+  canReview,
   onClose,
   onSubmit,
 }: PreTranslateModalProps) {
@@ -42,6 +54,7 @@ export function PreTranslateModal({
   const [originFileName, setOriginFileName] = useState("aggregate_origin.csv");
   const [backfillFileName, setBackfillFileName] = useState("aggregate_translated.csv");
   const [mappingFileName, setMappingFileName] = useState("aggregate_id_mapping.json");
+  const [reviewStatus, setReviewStatus] = useState<TranslateStatus>("pending_review");
 
   if (!open) {
     return null;
@@ -55,7 +68,12 @@ export function PreTranslateModal({
 
   async function handleConfirm() {
     const activeTabLabel = TABS.find((t) => t.id === activeTab)?.label ?? "预翻译";
-    await onSubmit(activeTab, activeTabLabel);
+    await onSubmit(
+      activeTab,
+      activeTabLabel,
+      targetLangs,
+      canReview ? reviewStatus : "pending_review"
+    );
   }
 
   return (
@@ -127,6 +145,11 @@ export function PreTranslateModal({
                     </label>
                   ))}
                 </div>
+                {targetLangs.length === 0 && (
+                  <span role="alert" className="text-[11px] text-red-600">
+                    请至少选择一个目标语种
+                  </span>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -214,6 +237,24 @@ export function PreTranslateModal({
               </label>
             </div>
           )}
+
+          <div className="flex flex-col gap-1.5 border-t border-slate-100 pt-3">
+            <span className="font-medium text-slate-700">翻译后审核状态</span>
+            {canReview ? (
+              <select
+                aria-label="翻译后审核状态"
+                value={reviewStatus}
+                onChange={(event) => setReviewStatus(event.target.value as TranslateStatus)}
+                className="max-w-xs rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              >
+                <option value="pending_review">待审核</option>
+                <option value="rejected">审核不通过</option>
+                <option value="approved">审核通过</option>
+              </select>
+            ) : (
+              <span>待审核</span>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 bg-slate-50">
@@ -226,7 +267,7 @@ export function PreTranslateModal({
           </button>
           <button
             type="button"
-            disabled={submitting}
+            disabled={submitting || targetLangs.length === 0}
             onClick={handleConfirm}
             className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
           >

@@ -14,7 +14,7 @@ import {
 import { exportHistoryDiffCsv } from "@/modules/sync/domain/historyDiff";
 import { evaluateSyncPermissions } from "@/modules/sync/domain/permissions";
 import { evaluateTerminalCommand } from "@/modules/sync/domain/terminal";
-import { buildEntriesJumpSearch, resolveEntriesJumpSearch } from "@/shared/contracts/entriesJump";
+import { buildEntriesJumpSearch, resolveEntriesJumpSearch } from "@/shared/contracts/dashboardJump";
 import { resetAllMockStores } from "@/shared/mock/storage";
 
 describe("modules/sync domain & adapter", () => {

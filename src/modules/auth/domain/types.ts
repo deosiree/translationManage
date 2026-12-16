@@ -8,6 +8,7 @@ export const MenuNodeSchema = z.object({
 export type MenuNode = z.infer<typeof MenuNodeSchema>;
 
 export const PermissionCodeSchema = z.enum([
+  "entries:review",
   "glossary:switchScope",
   "glossary:delete",
   "sync:read",

@@ -1,10 +1,11 @@
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { CheckCircle2, RotateCcw, Search, SlidersHorizontal, X } from "lucide-react";
+import { CheckCircle2, ChevronDown, RotateCcw, Search, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   type CrossPageSelection,
   createEmptySelection,
+  deselectSelectedIds,
   getHeaderCheckState,
   getSelectedCount,
   isRowSelected,
@@ -19,37 +20,85 @@ import type {
   GlossaryQaLanguage,
   GroupedEntryConflictItem,
 } from "../domain/types";
+import { QaScopePickerModal } from "./QaScopePickerModal";
+import { QaVariantDetailModal } from "./QaVariantDetailModal";
 
 interface EntryQaViewProps {
   productOptions: readonly GlossaryProductOption[];
+  initialSelectedIds?: string[];
+  initialProductIds?: string[];
+  initialOnlySelected?: boolean;
   onMutated: () => Promise<void>;
 }
 
-export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
-  const [productId, setProductId] = useState("prod-develop");
+export function EntryQaView({
+  productOptions,
+  initialSelectedIds = [],
+  initialProductIds = [],
+  initialOnlySelected = false,
+  onMutated,
+}: EntryQaViewProps) {
+  const [productId, setProductId] = useState(initialProductIds[0] ?? "prod-develop");
+  const [scopeProductIds, setScopeProductIds] = useState<string[]>(initialProductIds);
+  const [scopeModuleIds, setScopeModuleIds] = useState<string[]>([]);
+  const [scopeModalOpen, setScopeModalOpen] = useState(false);
+  const [onlySelected, setOnlySelected] = useState(initialOnlySelected);
+  const [detailRows, setDetailRows] = useState<import("../domain/types").EntryConflictItem[]>([]);
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
   const [language, setLanguage] = useState<GlossaryQaLanguage>("english");
   const [view, setView] = useState<"pending" | "exempt">("pending");
-  const [translateStatusFilter, setTranslateStatusFilter] = useState<
-    "" | "pending_review" | "rejected"
-  >("");
   const [draftKeyword, setDraftKeyword] = useState("");
   const [appliedKeyword, setAppliedKeyword] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [selection, setSelection] = useState<CrossPageSelection>(() => createEmptySelection());
+  const [selection, setSelection] = useState<CrossPageSelection>(() => ({
+    mode: "include",
+    ids: new Set(initialSelectedIds),
+  }));
   const [notice, setNotice] = useState<string | null>(null);
   const [tweakItem, setTweakItem] = useState<GroupedEntryConflictItem | null>(null);
   const [tweakText, setTweakText] = useState("");
+  const initialSelectionKey = initialSelectedIds.join("\u0000");
+  const initialProductKey = initialProductIds.join("\u0000");
+
+  useEffect(() => {
+    if (initialSelectionKey) {
+      setSelection({ mode: "include", ids: new Set(initialSelectionKey.split("\u0000")) });
+      setOnlySelected(initialOnlySelected);
+    }
+    if (initialProductKey) {
+      const productIds = initialProductKey.split("\u0000");
+      setProductId(productIds[0] ?? "prod-develop");
+      setScopeProductIds(productIds);
+      setPage(1);
+    }
+  }, [initialSelectionKey, initialProductKey, initialOnlySelected]);
 
   const appliedFilter: EntryConflictFilter = useMemo(
     () => ({
       productId,
+      productIds: scopeProductIds.length ? scopeProductIds : undefined,
+      moduleIds: scopeModuleIds.length ? scopeModuleIds : undefined,
+      selectedIds:
+        onlySelected && selection.mode === "include" ? Array.from(selection.ids) : undefined,
+      excludedIds:
+        onlySelected && selection.mode === "exclude"
+          ? Array.from(selection.excludedIds)
+          : undefined,
       language,
       keyword: appliedKeyword,
       view,
-      translateStatusFilter: view === "pending" ? translateStatusFilter : "",
     }),
-    [productId, language, appliedKeyword, view, translateStatusFilter]
+    [
+      productId,
+      scopeProductIds,
+      scopeModuleIds,
+      onlySelected,
+      selection,
+      language,
+      appliedKeyword,
+      view,
+    ]
   );
 
   const qaQuery = useQuery({
@@ -70,8 +119,36 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
   const exemptCount = data?.exemptCount ?? 0;
   const weeklyAutoResolved = data?.weeklyAutoResolvedCount ?? 0;
   const syncedCount = data?.syncedToEntriesCount ?? 0;
-  const selectedCount = getSelectedCount(selection, total);
-  const headerState = getHeaderCheckState(selection, total);
+  const selectedCount = onlySelected ? total : getSelectedCount(selection, total);
+  const headerState = onlySelected
+    ? total > 0
+      ? "checked"
+      : "unchecked"
+    : getHeaderCheckState(selection, total);
+  const entityGroups = useMemo(() => {
+    const grouped = new Map<string, GroupedEntryConflictItem[]>();
+    for (const item of items) {
+      const rows = grouped.get(item.groupKey) ?? [];
+      rows.push(item);
+      grouped.set(item.groupKey, rows);
+    }
+    return Array.from(grouped, ([key, rows]) => {
+      const variants = new Map<string, GroupedEntryConflictItem[]>();
+      for (const row of rows) {
+        const aggregate = variants.get(row.productTranslate) ?? [];
+        aggregate.push(row);
+        variants.set(row.productTranslate, aggregate);
+      }
+      return {
+        key,
+        rows,
+        variants: Array.from(variants, ([translation, aggregate]) => ({
+          translation,
+          rows: aggregate,
+        })),
+      };
+    });
+  }, [items]);
 
   const headerRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -143,11 +220,12 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
       setTweakItem(null);
       setSelection(createEmptySelection());
       await onMutated();
-      setNotice("已微调并同步两端译文，该冲突已自动消警并回流至词条管理。");
+      setNotice("已修改并同步两端译文，该冲突已自动消警并回流至词条管理。");
     },
   });
 
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const totalPages = Math.max(1, Math.ceil((data?.groupTotal ?? 0) / pageSize));
+  const currentPage = data?.page ?? page;
   const anyBusy =
     alignMutation.isPending ||
     updateStdMutation.isPending ||
@@ -155,8 +233,27 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
     exemptMutation.isPending ||
     tweakMutation.isPending;
 
+  async function toggleHeaderSelection() {
+    if (!onlySelected) {
+      setSelection((current) => toggleSelectAll(current, total));
+      return;
+    }
+
+    const selectedPage = await getGlossaryPort().queryEntryConflicts({
+      filter: appliedFilter,
+      page: 1,
+      pageSize: Math.max(1, total),
+    });
+    setSelection((current) =>
+      deselectSelectedIds(
+        current,
+        selectedPage.items.map((item) => item.id)
+      )
+    );
+  }
+
   return (
-    <div className="space-y-3">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
       {notice && (
         <div
           role="status"
@@ -174,7 +271,7 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
         </div>
       )}
 
-      <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -182,6 +279,8 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
               value={productId}
               onChange={(e) => {
                 setProductId(e.target.value);
+                setScopeProductIds([]);
+                setScopeModuleIds([]);
                 setPage(1);
                 setSelection(createEmptySelection());
               }}
@@ -236,7 +335,6 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
               onClick={() => {
                 setDraftKeyword("");
                 setAppliedKeyword("");
-                setTranslateStatusFilter("");
                 setPage(1);
                 setSelection(createEmptySelection());
               }}
@@ -247,10 +345,19 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
             </button>
           </div>
 
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-semibold text-emerald-700">
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            本周自动消警：{weeklyAutoResolved}
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setScopeModalOpen(true)}
+              className="rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700"
+            >
+              ▶ 运行质检
+            </button>
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-semibold text-emerald-700">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              本周自动消警：{weeklyAutoResolved}
+            </span>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -274,7 +381,6 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
                 type="button"
                 onClick={() => {
                   setView("exempt");
-                  setTranslateStatusFilter("");
                   setPage(1);
                   setSelection(createEmptySelection());
                 }}
@@ -286,21 +392,28 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
               </button>
             </fieldset>
 
-            {view === "pending" && (
-              <select
-                aria-label="翻译状态筛选"
-                value={translateStatusFilter}
-                onChange={(e) => {
-                  setTranslateStatusFilter(e.target.value as "" | "pending_review" | "rejected");
+            <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={onlySelected}
+                onChange={(event) => {
+                  setOnlySelected(event.target.checked);
                   setPage(1);
+                }}
+              />
+              仅显示已选
+            </label>
+            {onlySelected && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOnlySelected(false);
                   setSelection(createEmptySelection());
                 }}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                className="text-xs text-blue-600 hover:underline"
               >
-                <option value="">翻译状态：全部待消警</option>
-                <option value="pending_review">待审核</option>
-                <option value="rejected">审核不通过</option>
-              </select>
+                清空全部已选
+              </button>
             )}
           </div>
 
@@ -318,13 +431,15 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs">
           <div className="flex items-center gap-2 font-medium text-blue-900">
             <span>
-              已选 <strong>{selectedCount}</strong> 条（共 {total} 条 · 按「词条 +
-              comment」字典序聚合）
+              已选 <strong>{selectedCount}</strong> 条（共 {total} 条）
             </span>
             {selectedCount > 0 && (
               <button
                 type="button"
-                onClick={() => setSelection(createEmptySelection())}
+                onClick={() => {
+                  setSelection(createEmptySelection());
+                  setOnlySelected(false);
+                }}
                 className="text-blue-600 hover:underline cursor-pointer"
               >
                 清空勾选
@@ -335,22 +450,24 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
           <div className="flex flex-wrap items-center gap-2">
             {view === "pending" ? (
               <>
-                <button
-                  type="button"
-                  disabled={selectedCount === 0 || anyBusy}
-                  onClick={() => alignMutation.mutate(undefined)}
-                  className="rounded-lg bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
-                >
-                  对齐库（{selectedCount}）
-                </button>
-                <button
-                  type="button"
-                  disabled={selectedCount === 0 || anyBusy}
-                  onClick={() => updateStdMutation.mutate(undefined)}
-                  className="rounded-lg bg-amber-600 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
-                >
-                  更新术语库（{selectedCount}）
-                </button>
+                <span className="inline-flex overflow-hidden rounded-lg border border-slate-300">
+                  <button
+                    type="button"
+                    disabled={selectedCount === 0 || anyBusy}
+                    onClick={() => updateStdMutation.mutate(undefined)}
+                    className="rounded-lg bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    以 产品 翻译为准
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedCount === 0 || anyBusy}
+                    onClick={() => alignMutation.mutate(undefined)}
+                    className="rounded-lg bg-amber-600 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    以 术语 翻译为准
+                  </button>
+                </span>
                 <button
                   type="button"
                   disabled={selectedCount === 0 || anyBusy}
@@ -381,9 +498,9 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded-lg border border-slate-200">
+        <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-slate-200">
           <table className="w-full text-left border-collapse text-xs">
-            <thead>
+            <thead className="sticky top-0 z-10 bg-slate-50">
               <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
                 <th className="py-2.5 px-3 w-9">
                   <input
@@ -391,179 +508,280 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
                     type="checkbox"
                     aria-label="全选当前筛选词条冲突"
                     checked={headerState === "checked"}
-                    onChange={() => setSelection((cur) => toggleSelectAll(cur, total))}
+                    disabled={qaQuery.isFetching || total === 0}
+                    onChange={() => void toggleHeaderSelection()}
                     className="h-3.5 w-3.5 rounded border-slate-300 cursor-pointer"
                   />
                 </th>
                 <th className="py-2.5 px-3 w-56">词条</th>
                 <th className="py-2.5 px-3">产品当前译文（左）</th>
                 <th className="py-2.5 px-3">术语库标准译文（右）</th>
-                <th className="py-2.5 px-3 w-24">翻译状态</th>
                 <th className="py-2.5 px-3 w-52 text-right">操作</th>
               </tr>
             </thead>
             <tbody>
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-slate-400">
+                  <td colSpan={5} className="py-10 text-center text-slate-400">
                     {view === "pending"
                       ? "当前产品该语种暂无待消警冲突（已对齐与一致项自动消警）"
                       : "当前产品暂无已豁免记录"}
                   </td>
                 </tr>
               ) : (
-                items.map((row) => {
-                  const checked = isRowSelected(selection, row.id);
-                  const diff = computeWordDiff(row.productTranslate, row.standardTranslate);
-                  const isGrouped = row.groupSize > 1;
-                  return (
+                entityGroups.flatMap((group) => {
+                  const first = group.rows[0];
+                  if (!first) return [];
+                  const groupIds = group.rows.map((row) => row.id);
+                  const selectedRows = group.rows.filter((row) =>
+                    isRowSelected(selection, row.id)
+                  ).length;
+                  const isExpanded = expandedGroups.has(group.key);
+                  const toggleRows = (ids: string[]) =>
+                    setSelection((current) =>
+                      onlySelected
+                        ? deselectSelectedIds(current, ids)
+                        : ids.reduce((next, id) => toggleRowSelection(next, id, total), current)
+                    );
+                  const modify = () => {
+                    setTweakItem(first);
+                    setTweakText(first.standardTranslate);
+                  };
+                  const parent = (
                     <tr
-                      key={row.id}
-                      className={`border-b border-slate-100 last:border-none ${
-                        isGrouped ? "border-l-4 border-l-blue-500" : ""
-                      } ${checked ? "bg-blue-50/40" : "hover:bg-slate-50/70"}`}
+                      key={`${group.key}-parent`}
+                      className="border-b border-slate-200 bg-slate-50/80"
                     >
-                      <td className="py-2.5 px-3">
+                      <td className="px-3 py-2.5">
                         <input
                           type="checkbox"
-                          aria-label={`选择冲突 ${row.term} ${row.productTranslate}`}
-                          checked={checked}
+                          aria-label={`选择词条组 ${first.term}`}
+                          checked={selectedRows === group.rows.length}
+                          ref={(element) => {
+                            if (element)
+                              element.indeterminate =
+                                selectedRows > 0 && selectedRows < group.rows.length;
+                          }}
                           onChange={() =>
-                            setSelection((cur) => toggleRowSelection(cur, row.id, total))
+                            toggleRows(
+                              group.rows.filter((row) => isRowSelected(selection, row.id))
+                                .length === group.rows.length
+                                ? groupIds
+                                : group.rows
+                                    .filter((row) => !isRowSelected(selection, row.id))
+                                    .map((row) => row.id)
+                            )
                           }
-                          className="h-3.5 w-3.5 rounded border-slate-300 cursor-pointer"
                         />
                       </td>
-                      <td className="py-2.5 px-3">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-semibold text-slate-900">{row.term}</span>
-                          {isGrouped && row.groupIndex === 0 && (
-                            <span className="rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 text-[10px] font-medium text-blue-700">
-                              同词条 {row.groupSize} 项待消歧
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          comment：{row.comment} · {row.source}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-[11px] text-slate-800">
-                        {diff.leftParts.map((part) =>
-                          part.changed ? (
-                            <span
-                              key={part.id}
-                              className="bg-red-100 text-red-700 line-through px-1 rounded font-semibold"
-                            >
-                              {part.text}
-                            </span>
-                          ) : (
-                            <span key={part.id}>{part.text}</span>
-                          )
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-[11px] text-slate-800">
-                        <div>
-                          {diff.rightParts.map((part) =>
-                            part.changed ? (
-                              <span
-                                key={part.id}
-                                className="bg-emerald-100 text-emerald-800 px-1 rounded font-semibold"
-                              >
-                                {part.text}
-                              </span>
-                            ) : (
-                              <span key={part.id}>{part.text}</span>
-                            )
-                          )}
-                        </div>
-                        <div className="text-[10px] text-slate-500 font-sans mt-0.5">
-                          标准术语引用 {row.referenceCount} 次
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <span
-                          className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-medium border ${
-                            row.translateStatus === "rejected"
-                              ? "bg-red-50 text-red-700 border-red-200"
-                              : "bg-amber-50 text-amber-700 border-amber-200"
-                          }`}
+                      <td className="px-3 py-2.5 font-semibold text-slate-900">
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          onClick={() =>
+                            setExpandedGroups((current) => {
+                              const next = new Set(current);
+                              if (next.has(group.key)) next.delete(group.key);
+                              else next.add(group.key);
+                              return next;
+                            })
+                          }
+                          className="mr-1 inline-flex items-center gap-1"
                         >
-                          {row.translateStatus === "rejected" ? "审核不通过" : "待审核"}
-                        </span>
+                          <ChevronDown
+                            className={`h-3.5 w-3.5 transition-transform ${isExpanded ? "" : "-rotate-90"}`}
+                          />
+                          {first.term}
+                        </button>
+                        <div className="ml-5 text-[11px] font-normal text-slate-500">
+                          {first.comment}
+                        </div>
                       </td>
-                      <td className="py-2.5 px-3 text-right whitespace-nowrap space-x-2">
-                        {view === "pending" ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                alignMutation.mutate({ mode: "include", ids: new Set([row.id]) })
-                              }
-                              className="text-blue-600 font-semibold hover:underline cursor-pointer"
-                            >
-                              对齐库
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateStdMutation.mutate({
-                                  mode: "include",
-                                  ids: new Set([row.id]),
-                                })
-                              }
-                              className="text-amber-700 font-medium hover:underline cursor-pointer"
-                            >
-                              更新库
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                rejectMutation.mutate({ mode: "include", ids: new Set([row.id]) })
-                              }
-                              className="text-red-600 hover:underline cursor-pointer"
-                            >
-                              不通过
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setTweakItem(row);
-                                setTweakText(row.standardTranslate);
-                              }}
-                              className="inline-flex items-center gap-0.5 text-slate-700 hover:text-blue-600 hover:underline cursor-pointer"
-                            >
-                              <SlidersHorizontal className="h-3 w-3" />
-                              <span>微调</span>
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              exemptMutation.mutate({
-                                exempt: false,
-                                overrideSelection: { mode: "include", ids: new Set([row.id]) },
-                              })
-                            }
-                            className="text-blue-600 font-semibold hover:underline cursor-pointer"
-                          >
-                            取消豁免
-                          </button>
-                        )}
+                      <td className="px-3 py-2.5 text-slate-600">
+                        {group.variants.length} 种译文 · {group.rows.length} 处
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-slate-800">
+                        {first.standardTranslate}
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap space-x-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            rejectMutation.mutate({ mode: "include", ids: new Set(groupIds) })
+                          }
+                          className="text-red-600 hover:underline"
+                        >
+                          不通过
+                        </button>
+                        <button
+                          type="button"
+                          onClick={modify}
+                          className="text-slate-700 hover:text-blue-600"
+                        >
+                          <SlidersHorizontal className="inline h-3 w-3" /> 修改
+                        </button>
                       </td>
                     </tr>
                   );
+                  const variants = isExpanded
+                    ? group.variants.map(({ translation, rows }) => {
+                        const representative = rows[0];
+                        if (!representative) return null;
+                        const ids = rows.map((row) => row.id);
+                        const variantSelected = rows.filter((row) =>
+                          isRowSelected(selection, row.id)
+                        ).length;
+                        const diff = computeWordDiff(translation, representative.standardTranslate);
+                        return (
+                          <tr
+                            key={`${group.key}-${translation}`}
+                            className="border-b border-slate-100 bg-white"
+                          >
+                            <td className="px-3 py-2.5">
+                              <input
+                                type="checkbox"
+                                aria-label={`选择译文 ${first.term} ${translation}`}
+                                checked={variantSelected === rows.length}
+                                ref={(element) => {
+                                  if (element)
+                                    element.indeterminate =
+                                      variantSelected > 0 && variantSelected < rows.length;
+                                }}
+                                onChange={() =>
+                                  toggleRows(
+                                    variantSelected === rows.length
+                                      ? ids
+                                      : rows
+                                          .filter((row) => !isRowSelected(selection, row.id))
+                                          .map((row) => row.id)
+                                  )
+                                }
+                              />
+                            </td>
+                            <td className="px-3 py-2.5 pl-8 text-slate-600">
+                              {rows.length} 条产品词条
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-[11px] text-slate-800">
+                              {diff.leftParts.map((part) =>
+                                part.changed ? (
+                                  <span
+                                    key={part.id}
+                                    className="rounded bg-red-100 px-1 font-semibold text-red-700 line-through"
+                                  >
+                                    {part.text}
+                                  </span>
+                                ) : (
+                                  <span key={part.id}>{part.text}</span>
+                                )
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-[11px] text-slate-800">
+                              {diff.rightParts.map((part) =>
+                                part.changed ? (
+                                  <span
+                                    key={part.id}
+                                    className="rounded bg-emerald-100 px-1 font-semibold text-emerald-800"
+                                  >
+                                    {part.text}
+                                  </span>
+                                ) : (
+                                  <span key={part.id}>{part.text}</span>
+                                )
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-right whitespace-nowrap space-x-2">
+                              {view === "pending" ? (
+                                <>
+                                  <span className="inline-flex overflow-hidden rounded border border-slate-300">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateStdMutation.mutate({
+                                          mode: "include",
+                                          ids: new Set(ids),
+                                        })
+                                      }
+                                      className="bg-amber-50 px-2 py-1 text-amber-800"
+                                    >
+                                      以 产品 翻译为准
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        alignMutation.mutate({ mode: "include", ids: new Set(ids) })
+                                      }
+                                      className="border-l border-slate-300 bg-blue-50 px-2 py-1 text-blue-700"
+                                    >
+                                      以 术语 翻译为准
+                                    </button>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={modify}
+                                    className="text-slate-700 hover:underline"
+                                  >
+                                    修改
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      rejectMutation.mutate({ mode: "include", ids: new Set(ids) })
+                                    }
+                                    className="text-red-600 hover:underline"
+                                  >
+                                    不通过
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      exemptMutation.mutate({
+                                        exempt: true,
+                                        overrideSelection: { mode: "include", ids: new Set(ids) },
+                                      })
+                                    }
+                                    className="text-slate-600 hover:underline"
+                                  >
+                                    豁免
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDetailRows(rows)}
+                                    className="text-blue-600 hover:underline"
+                                  >
+                                    详情({rows.length})
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    exemptMutation.mutate({
+                                      exempt: false,
+                                      overrideSelection: { mode: "include", ids: new Set(ids) },
+                                    })
+                                  }
+                                  className="text-blue-600 hover:underline"
+                                >
+                                  取消豁免
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    : [];
+                  return [parent, ...variants];
                 })
               )}
             </tbody>
           </table>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
           <div className="flex items-center gap-2">
             <span>每页</span>
             <select
-              aria-label="词条质检每页条数"
+              aria-label="词条质检每页组数"
               value={pageSize}
               onChange={(e) => {
                 setPageSize(Number(e.target.value));
@@ -571,27 +789,27 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
               }}
               className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
             >
-              <option value={20}>20 条</option>
-              <option value={50}>50 条</option>
-              <option value={100}>100 条</option>
+              <option value={20}>20 组</option>
+              <option value={50}>50 组</option>
+              <option value={100}>100 组</option>
             </select>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={currentPage <= 1}
+              onClick={() => setPage(Math.max(1, currentPage - 1))}
               className="rounded border border-slate-300 bg-white px-2.5 py-1 disabled:opacity-45 cursor-pointer"
             >
               上一页
             </button>
             <span>
-              第 {page} / {totalPages} 页
+              第 {currentPage} / {totalPages} 页
             </span>
             <button
               type="button"
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={currentPage >= totalPages}
+              onClick={() => setPage(Math.min(totalPages, currentPage + 1))}
               className="rounded border border-slate-300 bg-white px-2.5 py-1 disabled:opacity-45 cursor-pointer"
             >
               下一页
@@ -604,20 +822,20 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="微调译文对比"
+          aria-label="修改译文对比"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
         >
           <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-5 space-y-4 shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
-                <h3 className="text-sm font-semibold text-slate-900">微调译文：{tweakItem.term}</h3>
+                <h3 className="text-sm font-semibold text-slate-900">修改译文：{tweakItem.term}</h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   comment：{tweakItem.comment} · {tweakItem.source}
                 </p>
               </div>
               <button
                 type="button"
-                aria-label="关闭微调弹窗"
+                aria-label="关闭修改弹窗"
                 onClick={() => setTweakItem(null)}
                 className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
               >
@@ -666,6 +884,18 @@ export function EntryQaView({ productOptions, onMutated }: EntryQaViewProps) {
           </div>
         </div>
       )}
+      <QaScopePickerModal
+        open={scopeModalOpen}
+        onClose={() => setScopeModalOpen(false)}
+        onConfirm={(products, modules) => {
+          setScopeProductIds(products);
+          setScopeModuleIds(modules);
+          setProductId(products[0] ?? productId);
+          setPage(1);
+          setSelection(createEmptySelection());
+        }}
+      />
+      <QaVariantDetailModal rows={detailRows} onClose={() => setDetailRows([])} />
     </div>
   );
 }

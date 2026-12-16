@@ -1,7 +1,8 @@
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { X } from "lucide-react";
-import { useMemo, useEffect, useState } from "react";
-import { resolveEntriesJumpSearch, type EntriesJumpSearch } from "@/shared/contracts/entriesJump";
+import { useEffect, useMemo, useState } from "react";
+import type { EntriesJumpSearch } from "@/shared/contracts/dashboardJump";
+import { resolveEntriesJumpSearch } from "@/shared/contracts/dashboardJump";
 import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 import { EntryFilterBar } from "../components/EntryFilterBar";
 import { EntryProductTree } from "../components/EntryProductTree";
@@ -9,18 +10,68 @@ import { EntryTable } from "../components/EntryTable";
 import { EntryToolbar } from "../components/EntryToolbar";
 import { ExportEntriesModal } from "../components/ExportEntriesModal";
 import { PreTranslateModal } from "../components/PreTranslateModal";
+import { ReviewEntriesModal } from "../components/ReviewEntriesModal";
 import { useEntriesWorkspace } from "../hooks/useEntriesWorkspace";
 
 export function EntriesPage() {
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as EntriesJumpSearch;
-  const resolvedJump = useMemo(
-    () => resolveEntriesJumpSearch(search),
-    [search.product, search.selectedIds, search.selectionRef, search.onlySelected, search.from, search.filterSummary]
-  );
   const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
-  const ws = useEntriesWorkspace(resolvedJump.productId, resolvedJump);
+  const selectedIdsSignature = search.selectedIds?.join(",");
+  const resolvedJump = useMemo(
+    () =>
+      resolveEntriesJumpSearch({
+        product: search.product,
+        onlySelected: search.onlySelected,
+        from: search.from,
+        filterSummary: search.filterSummary,
+        selectionRef: search.selectionRef,
+        selectedIds: selectedIdsSignature ? selectedIdsSignature.split(",") : undefined,
+      }),
+    [
+      search.product,
+      search.onlySelected,
+      search.from,
+      search.filterSummary,
+      search.selectionRef,
+      selectedIdsSignature,
+    ]
+  );
+  const ws = useEntriesWorkspace({
+    productId: resolvedJump.productId,
+    entryIds: resolvedJump.entryIds,
+    onlySelected: resolvedJump.onlySelected,
+    fromDashboard: resolvedJump.fromDashboard,
+    fromSync: resolvedJump.fromSync,
+    filterSummary: resolvedJump.filterSummary,
+  });
   const [commitNote, setCommitNote] = useState("");
+
+  function clearJumpSearch(productId: string) {
+    if (
+      ws.isJumpSelectionActive ||
+      search.onlySelected ||
+      search.selectionRef ||
+      search.selectedIds?.length
+    ) {
+      void navigate({ to: "/entries", search: { product: productId }, replace: true });
+    }
+  }
+
+  function handleExitJumpSelection() {
+    ws.exitJumpSelection();
+    void navigate({ to: "/entries", search: { product: ws.selectedProductId }, replace: true });
+  }
+
+  function handleSelectProduct(productId: string) {
+    void ws.selectProduct(productId);
+    clearJumpSearch(productId);
+  }
+
+  function handleSelectModule(productId: string, moduleName: string) {
+    void ws.selectModule(productId, moduleName);
+    clearJumpSearch(productId);
+  }
 
   useEffect(() => {
     setSubLabel(ws.selectedProduct?.name ?? null);
@@ -40,45 +91,26 @@ export function EntriesPage() {
   }
 
   return (
-    <section className="flex items-start gap-4">
+    <section className="flex h-full min-h-0 min-w-0 items-stretch gap-4 overflow-hidden">
       <EntryProductTree
         tree={ws.tree}
         selectedProductId={ws.selectedProductId}
-        onSelectProduct={ws.selectProduct}
+        selectedModuleName={ws.selectedModuleName}
+        selectedProductIds={ws.selectedProductIds}
+        onSelectProduct={handleSelectProduct}
+        onSelectModule={handleSelectModule}
         loading={ws.loadingTree}
       />
 
-      <div className="flex-1 min-w-0 space-y-3">
-        {ws.onlySelectedActive && (
-          <div
-            role="status"
-            className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-900 flex flex-wrap items-center justify-between gap-2"
-          >
-            <span>
-              当前仅查看来自{resolvedJump.from === "sync" ? "同步管理" : "首页仪表盘"}带入的{" "}
-              <strong>{ws.total}</strong> 条词条
-              {resolvedJump.filterSummary ? `（${resolvedJump.filterSummary}）` : ""}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                ws.exitOnlySelected();
-                void navigate({
-                  to: "/entries",
-                  search: { product: ws.selectedProductId },
-                  replace: true,
-                });
-              }}
-              className="rounded-md border border-blue-300 bg-white px-2.5 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-100 cursor-pointer"
-            >
-              退出仅看选中，恢复全部词条
-            </button>
-          </div>
-        )}
+      <div className="flex flex-1 min-h-0 min-w-0 flex-col gap-3 overflow-hidden">
         {ws.banner && (
           <div
-            role="status"
-            className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-800 flex flex-wrap items-center justify-between gap-2"
+            role={ws.banner.tone === "error" ? "alert" : "status"}
+            className={`rounded-xl border px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+              ws.banner.tone === "error"
+                ? "border-red-200 bg-red-50 text-red-800"
+                : "border-emerald-200 bg-emerald-50 text-emerald-800"
+            }`}
           >
             <span>{ws.banner.text}</span>
             <div className="flex items-center gap-3">
@@ -90,6 +122,25 @@ export function EntriesPage() {
                 >
                   前往同步管理做 Git Diff →
                 </Link>
+              )}
+              {(ws.banner.conflictIds?.length ?? 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void navigate({
+                      to: "/glossary",
+                      search: {
+                        view: "entry-qa",
+                        selectedIds: ws.banner?.conflictIds ?? [],
+                        productIds: ws.banner?.conflictProductIds ?? [],
+                        onlySelected: true,
+                      },
+                    })
+                  }
+                  className="font-semibold text-violet-700 hover:underline cursor-pointer"
+                >
+                  去术语库消警 →
+                </button>
               )}
               <button
                 type="button"
@@ -103,31 +154,83 @@ export function EntriesPage() {
           </div>
         )}
 
-        <EntryFilterBar
-          draftFilter={ws.draftFilter}
-          visibleFilters={ws.visibleFilters}
-          onDraftChange={ws.setDraftFilter}
-          onVisibleFiltersChange={ws.setVisibleFilters}
-          onSearch={() => ws.applySearch()}
-          onReset={ws.resetSearch}
-        />
+        {ws.isJumpSelectionActive && ws.jumpIncludeIds && (
+          <div className="shrink-0">
+            <div
+              role="status"
+              className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs text-indigo-900 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div>
+                <div className="font-semibold">
+                  已从{ws.jumpMeta?.fromSync ? "同步管理" : "首页仪表盘"}带入{" "}
+                  {ws.jumpIncludeIds.length} 条词条（当前仅展示带入项，已默认勾选）
+                </div>
+                {ws.jumpMeta?.filterSummary && (
+                  <div className="mt-1 text-indigo-700">来源摘要：{ws.jumpMeta.filterSummary}</div>
+                )}
+              </div>
+              <div className="flex items-center gap-3">
+                {ws.jumpMeta?.fromSync ? (
+                  <Link
+                    to="/sync"
+                    search={{ product: ws.selectedProduct?.name }}
+                    className="font-medium text-indigo-700 hover:underline"
+                  >
+                    返回同步管理
+                  </Link>
+                ) : (
+                  <Link
+                    to="/dashboard"
+                    search={{ product: ws.selectedProductId }}
+                    className="font-medium text-indigo-700 hover:underline"
+                  >
+                    返回首页仪表盘
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={handleExitJumpSelection}
+                  className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 font-medium text-indigo-800 hover:bg-indigo-100"
+                >
+                  退出仅看选中，恢复全部词条
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
-        <EntryToolbar
-          total={ws.total}
-          selectedCount={ws.selectedCount}
-          isAllSelected={ws.headerCheckState === "checked"}
-          dirtyCount={ws.dirtyCount}
-          visibleColumns={ws.visibleColumns}
-          onVisibleColumnsChange={ws.setVisibleColumns}
-          onClearSelection={ws.clearSelection}
-          onOpenCommit={() => {
-            setCommitNote("");
-            ws.setCommitModalOpen(true);
-          }}
-          onOpenPreTranslate={() => ws.setPreTranslateTarget({ mode: "batch" })}
-          onOpenExport={() => ws.setExportModalOpen(true)}
-          onGoSync={navigateToSync}
-        />
+        <div className="shrink-0">
+          <EntryFilterBar
+            draftFilter={ws.draftFilter}
+            visibleFilters={ws.visibleFilters}
+            onDraftChange={ws.setDraftFilter}
+            onVisibleFiltersChange={ws.setVisibleFilters}
+            onSearch={() => ws.applySearch()}
+            onReset={ws.resetSearch}
+          />
+        </div>
+
+        <div className="shrink-0">
+          <EntryToolbar
+            total={ws.total}
+            selectedCount={ws.selectedCount}
+            selectedProductCount={ws.selectedProductCount}
+            isAllSelected={ws.headerCheckState === "checked"}
+            dirtyCount={ws.dirtyCount}
+            visibleColumns={ws.visibleColumns}
+            onVisibleColumnsChange={ws.setVisibleColumns}
+            onClearSelection={ws.clearSelection}
+            onOpenCommit={() => {
+              setCommitNote("");
+              ws.setCommitModalOpen(true);
+            }}
+            onOpenPreTranslate={() => ws.setPreTranslateTarget({ mode: "batch" })}
+            canReview={ws.canReview}
+            onOpenReview={() => ws.setReviewModalOpen(true)}
+            onOpenExport={() => ws.setExportModalOpen(true)}
+            onGoSync={navigateToSync}
+          />
+        </div>
 
         <EntryTable
           items={ws.items}
@@ -144,7 +247,10 @@ export function EntriesPage() {
           onToggleRow={ws.handleToggleRow}
           onStartEdit={(row) => ws.setEditingEntryId(row.id)}
           onCancelEdit={() => ws.setEditingEntryId(null)}
-          onSaveEdit={ws.saveInlineEdit}
+          onSaveEdit={(entryId, patch) => {
+            const entry = ws.items.find((item) => item.id === entryId);
+            return entry ? ws.saveInlineEdit(entry, patch) : Promise.resolve();
+          }}
           onSinglePreTranslate={(row) => ws.setPreTranslateTarget({ mode: "single", entry: row })}
           onPageChange={ws.changePage}
           onPageSizeChange={ws.changePageSize}
@@ -156,8 +262,18 @@ export function EntriesPage() {
           open
           scope={ws.actionScope}
           submitting={ws.submittingPreTranslate}
+          canReview={ws.canReview}
           onClose={() => ws.setPreTranslateTarget(null)}
           onSubmit={ws.submitPreTranslate}
+        />
+      )}
+
+      {ws.reviewModalOpen && (
+        <ReviewEntriesModal
+          count={ws.selectedCount}
+          submitting={ws.submittingReview}
+          onClose={() => ws.setReviewModalOpen(false)}
+          onSubmit={ws.submitReview}
         />
       )}
 

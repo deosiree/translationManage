@@ -56,6 +56,7 @@ export class GoAuthAdapter implements AuthPort {
           parsed.user.permissions ??
           (isAdmin
             ? [
+                "entries:review",
                 "glossary:switchScope",
                 "glossary:delete",
                 "sync:read",

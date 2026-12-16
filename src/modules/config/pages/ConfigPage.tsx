@@ -1,26 +1,30 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
+import { findProductById, PRODUCT_TREE_SEED } from "@/modules/entries/adapters/productTreeSeed";
 import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 import { getConfigPort } from "../adapters";
 import { EnvironmentConfigPanel } from "../components/EnvironmentConfigPanel";
 import type { ConfigTabId } from "../domain/types";
 
-const VALID_TABS: readonly ConfigTabId[] = ["tasks", "users", "roles", "dictionaries", "environment"];
+const CONFIG_TAB_IDS: readonly ConfigTabId[] = [
+  "tasks",
+  "users",
+  "roles",
+  "dictionaries",
+  "environment",
+];
 
 export function ConfigPage() {
-  const search = useSearch({ strict: false }) as { product?: string; tab?: string };
-  const initialTab: ConfigTabId = VALID_TABS.includes(search.tab as ConfigTabId)
-    ? (search.tab as ConfigTabId)
-    : "tasks";
-  const [activeTab, setActiveTab] = useState<ConfigTabId>(initialTab);
+  const search = useSearch({ strict: false }) as {
+    product?: string;
+    tab?: ConfigTabId;
+    from?: "sync" | "dashboard";
+  };
+  const [activeTab, setActiveTab] = useState<ConfigTabId>(
+    search.tab && CONFIG_TAB_IDS.includes(search.tab) ? search.tab : "tasks"
+  );
   const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
-
-  useEffect(() => {
-    if (search.tab && VALID_TABS.includes(search.tab as ConfigTabId)) {
-      setActiveTab(search.tab as ConfigTabId);
-    }
-  }, [search.tab]);
 
   const { data, isLoading } = useQuery({
     queryKey: ["config", "summary"],
@@ -28,6 +32,12 @@ export function ConfigPage() {
   });
 
   const activeInfo = data?.tabs.find((tab) => tab.id === activeTab);
+  useEffect(() => {
+    if (search.tab && CONFIG_TAB_IDS.includes(search.tab)) setActiveTab(search.tab);
+  }, [search.tab]);
+  const focusedProduct = search.product?.trim()
+    ? findProductById(PRODUCT_TREE_SEED, search.product.trim())
+    : null;
 
   useEffect(() => {
     setSubLabel(activeInfo?.label ?? null);
@@ -41,25 +51,40 @@ export function ConfigPage() {
 
   if (isLoading || !data) {
     return (
-      <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
+      <div className="h-full overflow-auto rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
         正在加载...
       </div>
     );
   }
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
-      {search.product && (
-        <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900 flex flex-wrap items-center justify-between gap-2">
+    <section className="flex h-full min-h-0 min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4 overflow-hidden">
+      {search.product?.trim() && (
+        <div className="mb-3 shrink-0 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-100 bg-indigo-50 px-3 py-2 text-xs text-indigo-800">
           <span>
-            当前关注产品：<strong className="font-mono">{search.product}</strong>
+            来自{search.from === "sync" ? "同步管理" : "首页仪表盘"} · 当前配置关注产品：
+            {focusedProduct?.name ?? search.product.trim()}
           </span>
-          <Link to="/sync" search={{ product: search.product }} className="font-medium text-blue-700 hover:underline">
-            返回同步管理 →
-          </Link>
+          {search.from === "sync" ? (
+            <Link
+              to="/sync"
+              search={{ product: focusedProduct?.name ?? search.product.trim() }}
+              className="font-medium hover:underline"
+            >
+              返回同步管理
+            </Link>
+          ) : (
+            <Link
+              to="/dashboard"
+              search={{ product: search.product.trim() }}
+              className="font-medium hover:underline"
+            >
+              返回首页仪表盘
+            </Link>
+          )}
         </div>
       )}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3" role="tablist">
+      <div className="shrink-0 flex flex-wrap gap-2 border-b border-slate-200 pb-3" role="tablist">
         {data.tabs.map((tab) => (
           <button
             key={tab.id}
@@ -78,13 +103,15 @@ export function ConfigPage() {
         ))}
       </div>
 
-      {activeTab === "environment" ? (
-        <EnvironmentConfigPanel />
-      ) : (
-        <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-5 text-xs text-slate-600">
-          {activeInfo?.label} · 当前记录数：{activeInfo?.count ?? 0}
-        </div>
-      )}
+      <div className="min-h-0 flex-1 overflow-auto pt-4">
+        {activeTab === "environment" ? (
+          <EnvironmentConfigPanel />
+        ) : (
+          <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-5 text-xs text-slate-600">
+            {activeInfo?.label} · 当前记录数：{activeInfo?.count ?? 0}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

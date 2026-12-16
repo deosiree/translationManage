@@ -41,6 +41,8 @@ describe("app/router guards", () => {
     expect(breadcrumb).toHaveTextContent("任务管理");
     expect(screen.queryByText("重置 Mock 数据")).not.toBeInTheDocument();
     expect(screen.queryByText(/底座预览/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("主功能导航").parentElement).toHaveClass("w-[120px]");
+    expect(screen.getByRole("main")).toHaveClass("min-h-0", "overflow-hidden");
   });
 
   it("redirects root / to /dashboard and renders 首页 as first sidebar item", async () => {
@@ -52,7 +54,7 @@ describe("app/router guards", () => {
       </QueryClientProvider>
     );
 
-    expect(await screen.findByText("版本概览")).toBeInTheDocument();
+    expect(await screen.findByLabelText("面包屑导航")).toHaveTextContent("首页");
     expect(router.state.location.pathname).toBe("/dashboard");
     const breadcrumb = screen.getByLabelText("面包屑导航");
     expect(breadcrumb).toHaveTextContent("工作台");

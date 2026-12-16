@@ -884,7 +884,6 @@ export function buildMockRelations(
       entry: i === 0 ? termText : `${termText}（上下文 ${i + 1}）`,
       entryStatus: i % 9 === 0 ? "停用" : "启用",
       translate: translateText,
-      translateStatus: i % 4 === 0 ? "待审核" : i % 2 === 0 ? "已同步" : "已审核",
       source: p.src,
       dictionaryName: p.dict,
       version: `v2.${6 - (i % 4)}.0`,

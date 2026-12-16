@@ -91,6 +91,22 @@ export function toggleRowSelection(
   return { mode: "exclude", excludedIds: nextExcluded };
 }
 
+/** Deselect concrete IDs without interpreting the current view's total as the selection scope. */
+export function deselectSelectedIds(
+  selection: CrossPageSelection,
+  ids: readonly string[]
+): CrossPageSelection {
+  if (selection.mode === "include") {
+    const nextIds = new Set(selection.ids);
+    for (const id of ids) nextIds.delete(id);
+    return nextIds.size > 0 ? { mode: "include", ids: nextIds } : createEmptySelection();
+  }
+
+  const nextExcluded = new Set(selection.excludedIds);
+  for (const id of ids) nextExcluded.add(id);
+  return { mode: "exclude", excludedIds: nextExcluded };
+}
+
 /** Resolve all selected item IDs from a concrete filtered list under include/exclude mode. */
 export function resolveSelectedIds<T extends { id: string }>(
   selection: CrossPageSelection,

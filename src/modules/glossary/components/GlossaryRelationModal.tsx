@@ -63,7 +63,7 @@ export function GlossaryRelationModal({
                 <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
                   <th className="py-2 px-3">产品 / 分类</th>
                   <th className="py-2 px-3">词条 & 状态</th>
-                  <th className="py-2 px-3">译文 & 状态</th>
+                  <th className="py-2 px-3">翻译</th>
                   <th className="py-2 px-3">来源 / 辞典</th>
                   <th className="py-2 px-3">版本 / Tag</th>
                   <th className="py-2 px-3">创建人 / 时间</th>
@@ -90,9 +90,6 @@ export function GlossaryRelationModal({
                     </td>
                     <td className="py-2.5 px-3">
                       <div className="text-slate-800">{row.translate}</div>
-                      <span className="inline-block mt-0.5 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700">
-                        {row.translateStatus}
-                      </span>
                     </td>
                     <td className="py-2.5 px-3">
                       <div className="text-slate-800">{row.source}</div>

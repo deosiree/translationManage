@@ -3,7 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { Download, ExternalLink, GitCommitHorizontal, History, ShieldCheck, X } from "lucide-react";
 import { useState } from "react";
 import type { SessionUser } from "@/modules/auth/domain/types";
-import { buildEntriesJumpSearch } from "@/shared/contracts/entriesJump";
+import { buildEntriesJumpSearch } from "@/shared/contracts/dashboardJump";
 import { getSyncPort } from "../adapters";
 import { exportHistoryDiffCsv } from "../domain/historyDiff";
 import { evaluateSyncPermissions } from "../domain/permissions";
@@ -90,7 +90,7 @@ export function BindingDetailDrawer({
         <div className="flex items-center gap-2">
           <Link
             to="/dashboard"
-            search={{ project: binding.productId, source: "git", branch: binding.branch }}
+            search={{ product: binding.productId, source: "git" }}
             className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100"
           >
             <span>去首页仪表盘看质量报表</span>
@@ -371,7 +371,7 @@ export function BindingDetailDrawer({
               </div>
               <Link
                 to="/config"
-                search={{ product: binding.productId, tab: "roles" }}
+                search={{ product: binding.productId, tab: "roles", from: "sync" }}
                 className="rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50"
               >
                 前往配置管理调整 RBAC 权限 →

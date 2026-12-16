@@ -3,6 +3,8 @@ import { getRuntimeModuleProvider } from "@/shared/config/runtimeConfig";
 import type { ConfigPort } from "../domain/port";
 import { MockConfigAdapter } from "./mockConfigAdapter";
 
+export { ensureMockStoresRegistered } from "./mockStoreRegistry";
+
 const mockConfigAdapter = new MockConfigAdapter();
 
 export function getConfigPort(

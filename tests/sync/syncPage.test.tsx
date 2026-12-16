@@ -217,7 +217,7 @@ describe("modules/sync SyncPage V3 integration", () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/entries");
     });
-    expect(await screen.findByText(/当前仅查看来自同步管理带入的/)).toBeInTheDocument();
+    expect(await screen.findByText(/已从同步管理带入/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "退出仅看选中，恢复全部词条" }));
     expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
