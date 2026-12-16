@@ -5,7 +5,10 @@ import type { PullPreviewData, PullSyncMode } from "../domain/types";
 interface PullPreviewDialogProps {
   preview: PullPreviewData | null;
   submitting: boolean;
+  canRequestAbort: boolean;
+  abortReason?: string;
   onClose: () => void;
+  onRequestAbort: (taskId: string) => void;
   onConfirm: (options: {
     mode: PullSyncMode;
     selectedModules: readonly string[];
@@ -17,7 +20,10 @@ interface PullPreviewDialogProps {
 export function PullPreviewDialog({
   preview,
   submitting,
+  canRequestAbort,
+  abortReason,
   onClose,
+  onRequestAbort,
   onConfirm,
 }: PullPreviewDialogProps) {
   const [mode, setMode] = useState<PullSyncMode>("incremental");
@@ -209,29 +215,40 @@ export function PullPreviewDialog({
           )}
         </div>
 
-        <div className="flex justify-end gap-2 border-t border-slate-200 px-5 py-3 bg-slate-50">
+        <div className="flex justify-between gap-2 border-t border-slate-200 px-5 py-3 bg-slate-50">
           <button
             type="button"
-            onClick={onClose}
-            className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs text-slate-700 hover:bg-slate-100 cursor-pointer"
+            disabled={submitting || !canRequestAbort}
+            title={abortReason}
+            onClick={() => onRequestAbort(preview.taskId)}
+            className="rounded-lg border border-orange-300 bg-orange-50 px-3.5 py-1.5 text-xs text-orange-800 hover:bg-orange-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
-            关闭
+            请求安全终止
           </button>
-          <button
-            type="button"
-            disabled={submitting || selectedModules.length === 0 || blockedByFullConfirm}
-            onClick={() =>
-              void onConfirm({
-                mode,
-                selectedModules,
-                sharedSelections,
-                confirmDeleteRedundant,
-              })
-            }
-            className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-          >
-            确认写库
-          </button>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              关闭
+            </button>
+            <button
+              type="button"
+              disabled={submitting || selectedModules.length === 0 || blockedByFullConfirm}
+              onClick={() =>
+                void onConfirm({
+                  mode,
+                  selectedModules,
+                  sharedSelections,
+                  confirmDeleteRedundant,
+                })
+              }
+              className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              确认写库
+            </button>
+          </div>
         </div>
       </div>
     </div>

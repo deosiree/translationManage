@@ -11,6 +11,7 @@ import type {
 
 export interface EntryFilterCriteria {
   keyword: string;
+  translationKeyword?: string;
   matchMode: EntryMatchMode;
   caseSensitive: boolean;
   useRegex: boolean;
@@ -83,7 +84,7 @@ export function decideBlockInSession(
   decision: ConflictBlockDecision
 ): ConflictSession {
   const targetFile = session.files.find((f) => f.id === fileId);
-  if (!targetFile || targetFile.mappingErrors.length > 0 || targetFile.completed) {
+  if (!targetFile || hasMappingErrorsInSession(session) || targetFile.completed) {
     return session;
   }
   const withUndo = pushUndoSnapshot(session);
@@ -108,7 +109,7 @@ export function decideEntryRowsInSession(
   side: "incoming" | "current"
 ): ConflictSession {
   const targetFile = session.files.find((f) => f.id === fileId);
-  if (!targetFile || targetFile.mappingErrors.length > 0 || targetFile.completed) {
+  if (!targetFile || hasMappingErrorsInSession(session) || targetFile.completed) {
     return session;
   }
   const idSet = new Set(rowIds);
@@ -148,7 +149,7 @@ export function applyAllToFileInSession(
   side: "incoming" | "current"
 ): ConflictSession {
   const targetFile = session.files.find((f) => f.id === fileId);
-  if (!targetFile || targetFile.mappingErrors.length > 0 || targetFile.completed) {
+  if (!targetFile || hasMappingErrorsInSession(session) || targetFile.completed) {
     return session;
   }
   const withUndo = pushUndoSnapshot(session);
@@ -173,7 +174,7 @@ export function applyAllToFileInSession(
 
 export function resetFileInSession(session: ConflictSession, fileId: string): ConflictSession {
   const targetFile = session.files.find((f) => f.id === fileId);
-  if (!targetFile || targetFile.mappingErrors.length > 0) {
+  if (!targetFile || hasMappingErrorsInSession(session)) {
     return session;
   }
   const withUndo = pushUndoSnapshot(session);
@@ -221,7 +222,7 @@ export function redoConflictSession(session: ConflictSession): ConflictSession {
 
 export function completeFileInSession(session: ConflictSession, fileId: string): ConflictSession {
   const targetFile = session.files.find((f) => f.id === fileId);
-  if (!targetFile || !canCompleteConflictFile(targetFile)) {
+  if (!targetFile || hasMappingErrorsInSession(session) || !canCompleteConflictFile(targetFile)) {
     return session;
   }
   const withUndo = pushUndoSnapshot(session);
@@ -239,7 +240,9 @@ export function filterConflictEntries(
   criteria: EntryFilterCriteria
 ): { rows: ConflictEntryDiffRow[]; regexError?: string } {
   const kw = criteria.keyword.trim();
+  const translationKeyword = criteria.translationKeyword?.trim() ?? "";
   let regex: RegExp | null = null;
+  let translationRegex: RegExp | null = null;
   if (kw && criteria.useRegex) {
     try {
       regex = new RegExp(kw, criteria.caseSensitive ? "" : "i");
@@ -247,6 +250,17 @@ export function filterConflictEntries(
       return {
         rows: [],
         regexError: err instanceof Error ? `正则表达式无效：${err.message}` : "正则表达式无效",
+      };
+    }
+  }
+  if (translationKeyword && criteria.useRegex) {
+    try {
+      translationRegex = new RegExp(translationKeyword, criteria.caseSensitive ? "" : "i");
+    } catch (err) {
+      return {
+        rows: [],
+        regexError:
+          err instanceof Error ? `译文正则表达式无效：${err.message}` : "译文正则表达式无效",
       };
     }
   }
@@ -270,16 +284,39 @@ export function filterConflictEntries(
         row.resultTranslation,
       ];
       if (regex) {
-        return fields.some((f) => regex.test(f));
+        if (!fields.some((f) => regex.test(f))) return false;
+      } else if (criteria.matchMode === "exact") {
+        if (
+          !fields.some((f) =>
+            criteria.caseSensitive ? f === kw : f.toLowerCase() === kw.toLowerCase()
+          )
+        ) {
+          return false;
+        }
+      } else if (
+        !fields.some((f) =>
+          criteria.caseSensitive ? f.includes(kw) : f.toLowerCase().includes(kw.toLowerCase())
+        )
+      ) {
+        return false;
       }
-      if (criteria.matchMode === "exact") {
-        return fields.some((f) =>
-          criteria.caseSensitive ? f === kw : f.toLowerCase() === kw.toLowerCase()
-        );
+    }
+
+    if (translationKeyword) {
+      const fields = [row.remoteTranslation, row.localTranslation, row.resultTranslation];
+      if (translationRegex) {
+        if (!fields.some((f) => translationRegex.test(f))) return false;
+      } else if (criteria.matchMode === "exact") {
+        const normalize = (value: string) => (criteria.caseSensitive ? value : value.toLowerCase());
+        if (!fields.some((f) => normalize(f) === normalize(translationKeyword))) return false;
+      } else {
+        const needle = criteria.caseSensitive
+          ? translationKeyword
+          : translationKeyword.toLowerCase();
+        if (!fields.some((f) => (criteria.caseSensitive ? f : f.toLowerCase()).includes(needle))) {
+          return false;
+        }
       }
-      return fields.some((f) =>
-        criteria.caseSensitive ? f.includes(kw) : f.toLowerCase().includes(kw.toLowerCase())
-      );
     }
     return true;
   });

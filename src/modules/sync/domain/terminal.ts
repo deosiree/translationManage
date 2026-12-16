@@ -30,6 +30,7 @@ export function isAllowedGitCommand(raw: string): boolean {
   if (/^git push origin [\w./-]+$/.test(cmd)) return true;
   if (/^git merge --no-edit origin\/[\w./-]+$/.test(cmd)) return true;
   if (/^git stash( push -u)?$/.test(cmd)) return true;
+  if (/^git stash push -u -m "[\w ./:-]+"$/.test(cmd)) return true;
   return false;
 }
 
@@ -150,7 +151,7 @@ export function evaluateTerminalCommand(params: {
       action: "abort_merge",
       logs: [
         cmdLog,
-        { text: "Merge aborted. Working tree restored to pre-merge state.", tone: "info" },
+        { text: "等待确认：中止合并会丢弃当前合并结果并恢复冲突前工作区。", tone: "info" },
       ],
     };
   }

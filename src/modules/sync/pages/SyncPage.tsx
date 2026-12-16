@@ -75,6 +75,13 @@ export function SyncPage() {
   const bindings = workspaceQuery.data?.bindings ?? [];
   const tasks = workspaceQuery.data?.tasks ?? [];
   const globalPerms = evaluateSyncPermissions(user, null);
+  const activePreviewTask = activePreviewTaskId
+    ? tasks.find((task) => task.id === activePreviewTaskId)
+    : null;
+  const previewBinding = activePreviewTask
+    ? bindings.find((binding) => binding.id === activePreviewTask.bindingId)
+    : null;
+  const previewPerms = evaluateSyncPermissions(user, previewBinding);
 
   const filtered = bindings.filter((item) => {
     const q = keyword.trim().toLowerCase();
@@ -120,7 +127,15 @@ export function SyncPage() {
       await invalidateSync();
       setCreateOpen(false);
       setSelectedId(next.bindings[0]?.id ?? null);
-      setToast("绑定已创建，已自动入队首次拉取预览");
+      const firstPullFailure = next.tasks.find(
+        (task) => task.bindingId === next.bindings[0]?.id && task.status === "failed"
+      );
+      if (firstPullFailure) {
+        setFailedTaskDialog(firstPullFailure);
+        setToast("绑定和分类已创建；首次拉取失败，绑定仍可重试");
+      } else {
+        setToast("绑定已创建，已自动入队首次拉取预览");
+      }
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : "新建绑定失败");
     } finally {
@@ -131,12 +146,30 @@ export function SyncPage() {
   async function handleStartSync(bindingId: string, operation: SyncOperation) {
     setBusy(true);
     try {
+      const previousTaskIds = new Set(tasks.map((task) => task.id));
       const res = await getSyncPort().startSync(bindingId, operation, user?.username ?? "admin");
       await invalidateSync();
       if (res.openedTaskId) {
         setActivePreviewTaskId(res.openedTaskId);
+        return;
+      }
+
+      const createdTask = res.snapshot.tasks.find(
+        (task) => task.bindingId === bindingId && !previousTaskIds.has(task.id)
+      );
+      if (createdTask?.status === "failed") {
+        setFailedTaskDialog(createdTask);
+        setToast("同步失败，报错详情已打开");
+      } else if (createdTask?.status === "waiting") {
+        setToast("任务已加入等待队列，可在队列中取消排队");
+      } else if (createdTask?.status === "succeeded") {
+        setToast(operation === "push" ? "已完成推送并更新同步基线" : "同步已完成");
+      } else if (createdTask?.status === "conflict") {
+        handleOpenConflictPage(createdTask.id);
+      } else if (createdTask) {
+        setToast("同步任务已开始执行");
       } else {
-        setToast(operation === "push" ? "已完成推送并更新同步基线" : "任务已入队");
+        setToast("同步请求已提交，页面状态已刷新");
       }
     } catch (err) {
       setToast(err instanceof Error ? err.message : "发起同步失败");
@@ -148,10 +181,27 @@ export function SyncPage() {
   async function handlePendingCommit(bindingId: string, commitMessage: string) {
     setBusy(true);
     try {
-      await getSyncPort().submitPendingAndPush(bindingId, commitMessage, user?.username ?? "admin");
+      const previousTaskIds = new Set(tasks.map((task) => task.id));
+      const next = await getSyncPort().submitPendingAndPush(
+        bindingId,
+        commitMessage,
+        user?.username ?? "admin"
+      );
       setPendingCommitBinding(null);
       await invalidateSync();
-      setToast("已提交并推送本地修改");
+      const createdTask = next.tasks.find(
+        (task) => task.bindingId === bindingId && !previousTaskIds.has(task.id)
+      );
+      if (createdTask?.status === "waiting") {
+        setToast("本地修改已提交；推送已加入等待队列，可取消排队");
+      } else if (createdTask?.status === "failed") {
+        setFailedTaskDialog(createdTask);
+        setToast("提交后推送失败，已显示报错详情");
+      } else if (createdTask?.status === "succeeded") {
+        setToast("已提交并推送本地修改");
+      } else {
+        setToast("提交推送请求已处理，页面状态已刷新");
+      }
     } catch (err) {
       setToast(err instanceof Error ? err.message : "提交推送失败");
     } finally {
@@ -160,9 +210,17 @@ export function SyncPage() {
   }
 
   async function handleRequestAbort(taskId: string) {
-    await getSyncPort().requestAbortTask(taskId);
-    await invalidateSync();
-    setToast("已发起安全终止请求，等待检查点确认后释放锁");
+    setBusy(true);
+    try {
+      await getSyncPort().requestAbortTask(taskId);
+      setActivePreviewTaskId((current) => (current === taskId ? null : current));
+      await invalidateSync();
+      setToast("已发起安全终止请求，等待检查点确认后释放锁");
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "发起安全终止失败");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleCancelWaiting(taskId: string) {
@@ -180,15 +238,34 @@ export function SyncPage() {
   async function handleRetryTask(taskId: string) {
     setBusy(true);
     try {
+      const retryingTask = tasks.find((task) => task.id === taskId);
+      const previousTaskIds = new Set(tasks.map((task) => task.id));
       const next = await getSyncPort().retryTask(taskId, user?.username ?? "admin");
       setFailedTaskDialog(null);
       await invalidateSync();
-      const preview = next.tasks.find((t) => t.status === "preview_pending");
-      if (preview) {
-        setActivePreviewTaskId(preview.id);
+      const retriedTask = next.tasks.find(
+        (task) => task.bindingId === retryingTask?.bindingId && !previousTaskIds.has(task.id)
+      );
+      if (retriedTask?.status === "failed") {
+        setFailedTaskDialog(retriedTask);
+        setToast("重试仍然失败，已显示新的报错详情");
+      } else if (retriedTask?.status === "preview_pending") {
+        setActivePreviewTaskId(retriedTask.id);
+      } else if (retriedTask?.status === "waiting") {
+        setToast("重试任务已加入等待队列，可在队列中取消排队");
+      } else if (retriedTask?.status === "succeeded") {
+        setToast(
+          retryingTask?.operation === "push" ? "重试推送成功并更新同步基线" : "同步重试已完成"
+        );
+      } else if (retriedTask?.status === "conflict") {
+        handleOpenConflictPage(retriedTask.id);
+      } else if (retriedTask) {
+        setToast("重试任务已开始执行");
       } else {
-        setToast("已重新入队执行同步");
+        setToast("重试请求已提交，页面状态已刷新");
       }
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "重试同步失败");
     } finally {
       setBusy(false);
     }
@@ -338,7 +415,10 @@ export function SyncPage() {
       <PullPreviewDialog
         preview={previewQuery.data ?? null}
         submitting={busy}
+        canRequestAbort={previewPerms.canTerminate}
+        abortReason={previewPerms.reasons.terminate}
         onClose={() => setActivePreviewTaskId(null)}
+        onRequestAbort={(taskId) => void handleRequestAbort(taskId)}
         onConfirm={handleConfirmWriteback}
       />
 

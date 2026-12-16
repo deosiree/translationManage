@@ -136,6 +136,14 @@ describe("modules/sync domain & adapter", () => {
 
   it("queues concurrent tasks idempotently on same repo+branch, cancels waiting, and promotes on abort", async () => {
     const port = getSyncPort("mock");
+    const initial = await port.getWorkspaceSnapshot();
+    const seededWaiting = initial.tasks.find(
+      (t) => t.bindingId === "bind-develop-shared" && t.status === "waiting"
+    );
+    if (seededWaiting) {
+      await port.cancelWaitingTask(seededWaiting.id);
+    }
+
     const { snapshot: queued } = await port.startSync("bind-develop-shared", "push", "admin");
     const waitingTask = queued.tasks.find(
       (t) => t.bindingId === "bind-develop-shared" && t.status === "waiting"
@@ -162,6 +170,38 @@ describe("modules/sync domain & adapter", () => {
     const afterRelease = await port.completeStoppingCheckpoint("sync-1068");
     const promoted = afterRelease.tasks.find((t) => t.id === nextWaiting?.id);
     expect(promoted?.status).toBe("running");
+  });
+
+  it("keeps an unwritten Pull preview locked until a safe termination checkpoint completes", async () => {
+    const port = getSyncPort("mock");
+    const before = await port.getWorkspaceSnapshot();
+    const previewTask = before.tasks.find((task) => task.id === "sync-1062");
+    expect(previewTask?.status).toBe("preview_pending");
+    expect(await port.getPullPreview("sync-1062")).not.toBeNull();
+
+    const stopping = await port.requestAbortTask("sync-1062");
+    expect(stopping.tasks.find((task) => task.id === "sync-1062")?.status).toBe("stopping");
+    expect(
+      stopping.bindings.find((binding) => binding.id === "bind-first-pull-preview")?.locked
+    ).toBe(true);
+
+    const released = await port.completeStoppingCheckpoint("sync-1062");
+    expect(released.tasks.find((task) => task.id === "sync-1062")?.status).toBe("aborted");
+    expect(
+      released.bindings.find((binding) => binding.id === "bind-first-pull-preview")?.locked
+    ).toBe(false);
+    expect(await port.getPullPreview("sync-1062")).toBeNull();
+  });
+
+  it("blocks every repair strategy while a conflict batch has mapping errors", async () => {
+    const port = getSyncPort("mock");
+
+    await expect(port.applyConflictRepairStrategy("sync-1066", "discard")).rejects.toThrow(
+      /只能中止冲突合并/
+    );
+    await expect(port.applyConflictRepairStrategy("sync-1066", "all_current")).rejects.toThrow(
+      /只能中止冲突合并/
+    );
   });
 
   it("keeps official syncBaseCommit unchanged during history diff and exports UTF-8 BOM CSV", async () => {

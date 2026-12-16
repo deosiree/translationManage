@@ -8,6 +8,7 @@ import { getSyncPort } from "../adapters";
 import { ConflictTerminalPanel } from "../components/ConflictTerminalPanel";
 import { PullPreviewDialog } from "../components/PullPreviewDialog";
 import { SplitResizer } from "../components/SplitResizer";
+import type { EntryFilterCriteria } from "../domain/conflictEngine";
 import {
   canCompleteConflictFile,
   canSyncConflictSession,
@@ -96,7 +97,9 @@ export function SyncConflictPage() {
   const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
 
   const [viewMode, setViewMode] = useState<"entry" | "code">("entry");
+  // These controls form a draft. The table changes only after the user applies the filters.
   const [keyword, setKeyword] = useState("");
+  const [translationKeyword, setTranslationKeyword] = useState("");
   const [matchMode, setMatchMode] = useState<EntryMatchMode>("fuzzy");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [useRegex, setUseRegex] = useState(false);
@@ -106,17 +109,51 @@ export function SyncConflictPage() {
   const [translateStatus, setTranslateStatus] = useState<
     "all" | ConflictEntryDiffRow["translateStatus"]
   >("all");
+  const [filterApplied, setFilterApplied] = useState<EntryFilterCriteria>({
+    keyword: "",
+    translationKeyword: "",
+    matchMode: "fuzzy",
+    caseSensitive: false,
+    useRegex: false,
+    diffKind: "all",
+    languages: [],
+    translateStatus: "all",
+  });
+  const [filterControlsVisible, setFilterControlsVisible] = useState(true);
+  const [visibleFilterConditions, setVisibleFilterConditions] = useState({
+    language: true,
+    status: true,
+    translation: true,
+  });
   const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
   const [activeBlockCursor, setActiveBlockCursor] = useState(0);
   const [repairExpanded, setRepairExpanded] = useState(false);
   const [pendingStrategy, setPendingStrategy] = useState<ConflictRepairStrategy | null>(null);
+  const [pendingFileAction, setPendingFileAction] = useState<
+    | { kind: "accept_all"; side: "incoming" | "current"; fileId: string }
+    | { kind: "reset"; fileId: string }
+    | null
+  >(null);
+  const [abortConfirmOpen, setAbortConfirmOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(300);
   const [sidebarMergeHeight, setSidebarMergeHeight] = useState(300);
+  const [sidebarCommitHeight, setSidebarCommitHeight] = useState(145);
+  const [sidebarMappingHeight, setSidebarMappingHeight] = useState(120);
+  const [sidebarAutoHeight, setSidebarAutoHeight] = useState(190);
+  const [sidebarKeyword, setSidebarKeyword] = useState("");
+  const [collapsedSidebarSections, setCollapsedSidebarSections] = useState({
+    mapping: false,
+    merge: false,
+    automatic: false,
+  });
   const [codeSplitPct, setCodeSplitPct] = useState(50);
+  const [codeKeyword, setCodeKeyword] = useState("");
+  const [codeSearchIndex, setCodeSearchIndex] = useState(0);
   const [terminalHeightPx, setTerminalHeightPx] = useState(236);
   const [terminalCollapsed, setTerminalCollapsed] = useState(false);
   const languageFilterRef = useRef<HTMLDivElement>(null);
+  const codeBlockRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const workspaceQuery = useQuery({
     queryKey: ["sync", "workspace"],
@@ -138,7 +175,17 @@ export function SyncConflictPage() {
   const session = sessionQuery.data ?? null;
   const bindings = workspaceQuery.data?.bindings ?? [];
   const binding = bindings.find((b) => b.id === session?.bindingId) ?? null;
+  const conflictTask = workspaceQuery.data?.tasks.find((task) => task.id === taskId) ?? null;
+  const isActiveConflict = conflictTask?.status === "conflict";
+  const isPendingPullPreview =
+    conflictTask?.status === "preview_pending" && conflictTask.operation === "pull";
   const permissions = evaluateSyncPermissions(user, binding);
+
+  useEffect(() => {
+    if (isPendingPullPreview) {
+      setPreviewOpen(true);
+    }
+  }, [isPendingPullPreview]);
 
   useEffect(() => {
     if (binding) {
@@ -192,8 +239,14 @@ export function SyncConflictPage() {
 
   const filteredResult = useMemo(() => {
     if (!activeFile) return { rows: [] as ConflictEntryDiffRow[] };
+    return filterConflictEntries(activeFile.entries, filterApplied);
+  }, [activeFile, filterApplied]);
+
+  const draftFilterResult = useMemo(() => {
+    if (!activeFile) return { rows: [] as ConflictEntryDiffRow[] };
     return filterConflictEntries(activeFile.entries, {
       keyword,
+      translationKeyword,
       matchMode,
       caseSensitive,
       useRegex,
@@ -204,6 +257,7 @@ export function SyncConflictPage() {
   }, [
     activeFile,
     keyword,
+    translationKeyword,
     matchMode,
     caseSensitive,
     useRegex,
@@ -212,11 +266,23 @@ export function SyncConflictPage() {
     translateStatus,
   ]);
 
+  const visibleCodeBlocks = useMemo(() => {
+    if (!activeFile) return [];
+    const query = codeKeyword.trim().toLowerCase();
+    if (!query) return activeFile.blocks;
+    return activeFile.blocks.filter((block) =>
+      [block.indexLabel, block.baseText, block.incomingText, block.currentText, block.resultText]
+        .join("\n")
+        .toLowerCase()
+        .includes(query)
+    );
+  }, [activeFile, codeKeyword]);
+
   async function refreshAll() {
     await queryClient.invalidateQueries({ queryKey: ["sync"] });
   }
 
-  if (sessionQuery.isLoading) {
+  if (sessionQuery.isLoading || workspaceQuery.isLoading) {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
         正在加载冲突工作台...
@@ -239,20 +305,54 @@ export function SyncConflictPage() {
     );
   }
 
+  if (!isActiveConflict && !isPendingPullPreview) {
+    return (
+      <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-3 text-xs">
+        <div className="font-semibold text-slate-800">
+          该冲突任务已结束，不能继续修改或撤销合并结果。
+        </div>
+        <Link
+          to="/sync"
+          className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-white hover:bg-blue-700"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>返回同步管理</span>
+        </Link>
+      </div>
+    );
+  }
+
   const mappingErrorFiles = session.files.filter((f) => f.mappingErrors.length > 0);
   const mergeChangeFiles = session.files.filter(
     (f) => f.mappingErrors.length === 0 && !f.noConflictAutoMerged
   );
   const autoChangedFiles = session.files.filter((f) => Boolean(f.noConflictAutoMerged));
 
+  const filterSidebarFiles = (files: typeof session.files) => {
+    const query = sidebarKeyword.trim().toLowerCase();
+    if (!query) return files;
+    return files.filter((file) =>
+      [file.path, file.moduleName, ...(file.physicalPaths ?? [])]
+        .join(" ")
+        .toLowerCase()
+        .includes(query)
+    );
+  };
+  const visibleMappingErrorFiles = filterSidebarFiles(mappingErrorFiles);
+  const visibleMergeChangeFiles = filterSidebarFiles(mergeChangeFiles);
+  const visibleAutoChangedFiles = filterSidebarFiles(autoChangedFiles);
+
   const sessionBlockedByMapping = hasMappingErrorsInSession(session);
   const fileBlockedByMapping = activeFile.mappingErrors.length > 0;
   const fileCanComplete =
     permissions.canConflict &&
+    isActiveConflict &&
+    !sessionBlockedByMapping &&
     !activeFile.completed &&
     !activeFile.noConflictAutoMerged &&
     canCompleteConflictFile(activeFile);
-  const sessionCanSync = permissions.canConflict && canSyncConflictSession(session);
+  const sessionCanSync =
+    permissions.canConflict && isActiveConflict && canSyncConflictSession(session);
 
   const unresolvedBlocks = activeFile.blocks.filter((b) => !isBlockResolved(b.decision));
   const highlightedBlockId =
@@ -267,6 +367,97 @@ export function SyncConflictPage() {
     setSelectedLangs((prev) =>
       prev.includes(lang) ? prev.filter((l) => l !== lang) : [...prev, lang]
     );
+  }
+
+  function applyEntryFilters() {
+    if (draftFilterResult.regexError) return;
+    setFilterApplied({
+      keyword,
+      translationKeyword,
+      matchMode,
+      caseSensitive,
+      useRegex,
+      diffKind,
+      languages: [...selectedLangs],
+      translateStatus,
+    });
+    setSelectedRowIds([]);
+  }
+
+  function resetEntryFilters() {
+    setKeyword("");
+    setTranslationKeyword("");
+    setMatchMode("fuzzy");
+    setCaseSensitive(false);
+    setUseRegex(false);
+    setDiffKind("all");
+    setSelectedLangs([]);
+    setTranslateStatus("all");
+    setFilterApplied({
+      keyword: "",
+      translationKeyword: "",
+      matchMode: "fuzzy",
+      caseSensitive: false,
+      useRegex: false,
+      diffKind: "all",
+      languages: [],
+      translateStatus: "all",
+    });
+    setSelectedRowIds([]);
+  }
+
+  function toggleVisibleFilterCondition(
+    condition: keyof typeof visibleFilterConditions,
+    visible: boolean
+  ) {
+    setVisibleFilterConditions((current) => ({ ...current, [condition]: visible }));
+    if (visible) return;
+    if (condition === "language") setSelectedLangs([]);
+    if (condition === "status") setTranslateStatus("all");
+    if (condition === "translation") setTranslationKeyword("");
+  }
+
+  function toggleSidebarSection(section: "mapping" | "merge" | "automatic") {
+    setCollapsedSidebarSections((current) => ({ ...current, [section]: !current[section] }));
+  }
+
+  function scrollToNextCodeMatch() {
+    if (visibleCodeBlocks.length === 0) return;
+    const nextIndex = codeSearchIndex % visibleCodeBlocks.length;
+    codeBlockRefs.current[visibleCodeBlocks[nextIndex].id]?.scrollIntoView({
+      block: "center",
+      behavior: "smooth",
+    });
+    setCodeSearchIndex((index) => index + 1);
+  }
+
+  function scrollToNextUnresolvedBlock() {
+    if (unresolvedBlocks.length === 0) return;
+    const nextIndex = (activeBlockCursor + 1) % unresolvedBlocks.length;
+    codeBlockRefs.current[unresolvedBlocks[nextIndex].id]?.scrollIntoView({
+      block: "center",
+      behavior: "smooth",
+    });
+    setActiveBlockCursor((cursor) => cursor + 1);
+  }
+
+  async function confirmAbortMerge() {
+    setAbortConfirmOpen(false);
+    await getSyncPort().abortConflictMerge(taskId);
+    await refreshAll();
+    await navigate({ to: "/sync" });
+  }
+
+  async function confirmFileAction() {
+    if (!pendingFileAction) return;
+    const action = pendingFileAction;
+    setPendingFileAction(null);
+    if (action.kind === "accept_all") {
+      await getSyncPort().applyAllConflictFile(taskId, action.fileId, action.side);
+    } else {
+      await getSyncPort().resetConflictFile(taskId, action.fileId);
+    }
+    await refreshAll();
   }
 
   async function handleExecuteSync() {
@@ -289,6 +480,17 @@ export function SyncConflictPage() {
     setPreviewOpen(false);
     await refreshAll();
     await navigate({ to: "/sync" });
+  }
+
+  async function handleRequestPreviewAbort(previewTaskId: string) {
+    try {
+      await getSyncPort().requestAbortTask(previewTaskId);
+      setPreviewOpen(false);
+      await refreshAll();
+      await navigate({ to: "/sync" });
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "请求安全终止失败");
+    }
   }
 
   return (
@@ -395,14 +597,17 @@ export function SyncConflictPage() {
                   type="button"
                   disabled={
                     !permissions.canConflict ||
+                    sessionBlockedByMapping ||
                     fileBlockedByMapping ||
                     activeFile.completed ||
                     Boolean(activeFile.noConflictAutoMerged)
                   }
                   onClick={() =>
-                    void getSyncPort()
-                      .applyAllConflictFile(taskId, activeFile.id, "incoming")
-                      .then(refreshAll)
+                    setPendingFileAction({
+                      kind: "accept_all",
+                      side: "incoming",
+                      fileId: activeFile.id,
+                    })
                   }
                   className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
                 >
@@ -412,14 +617,17 @@ export function SyncConflictPage() {
                   type="button"
                   disabled={
                     !permissions.canConflict ||
+                    sessionBlockedByMapping ||
                     fileBlockedByMapping ||
                     activeFile.completed ||
                     Boolean(activeFile.noConflictAutoMerged)
                   }
                   onClick={() =>
-                    void getSyncPort()
-                      .applyAllConflictFile(taskId, activeFile.id, "current")
-                      .then(refreshAll)
+                    setPendingFileAction({
+                      kind: "accept_all",
+                      side: "current",
+                      fileId: activeFile.id,
+                    })
                   }
                   className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
                 >
@@ -429,12 +637,11 @@ export function SyncConflictPage() {
                   type="button"
                   disabled={
                     !permissions.canConflict ||
+                    sessionBlockedByMapping ||
                     fileBlockedByMapping ||
                     Boolean(activeFile.noConflictAutoMerged)
                   }
-                  onClick={() =>
-                    void getSyncPort().resetConflictFile(taskId, activeFile.id).then(refreshAll)
-                  }
+                  onClick={() => setPendingFileAction({ kind: "reset", fileId: activeFile.id })}
                   className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
                 >
                   重置本文件
@@ -470,185 +677,289 @@ export function SyncConflictPage() {
             ) : viewMode === "entry" ? (
               <div className="space-y-3">
                 <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="search"
-                      value={keyword}
-                      onChange={(e) => setKeyword(e.target.value)}
-                      placeholder="搜索原文或译文..."
-                      aria-label="筛选冲突词条"
-                      className="w-48 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
-                    />
-                    <select
-                      aria-label="匹配模式"
-                      value={matchMode}
-                      onChange={(e) => setMatchMode(e.target.value as EntryMatchMode)}
-                      className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                    >
-                      <option value="fuzzy">模糊匹配</option>
-                      <option value="exact">精确匹配</option>
-                    </select>
-                    <label className="inline-flex items-center gap-1 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={caseSensitive}
-                        onChange={(e) => setCaseSensitive(e.target.checked)}
-                      />
-                      <span>区分大小写</span>
-                    </label>
-                    <label className="inline-flex items-center gap-1 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={useRegex}
-                        onChange={(e) => setUseRegex(e.target.checked)}
-                      />
-                      <span>正则</span>
-                    </label>
-                    <select
-                      aria-label="差异筛选"
-                      value={diffKind}
-                      onChange={(e) => setDiffKind(e.target.value as "all" | EntryDiffKind)}
-                      className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                    >
-                      <option value="all">全部差异</option>
-                      <option value="remote_only">仅远端更新</option>
-                      <option value="local_only">仅本地更新</option>
-                      <option value="both">双方均更新</option>
-                    </select>
-                    <select
-                      aria-label="翻译状态筛选"
-                      value={translateStatus}
-                      onChange={(e) =>
-                        setTranslateStatus(
-                          e.target.value as "all" | ConflictEntryDiffRow["translateStatus"]
-                        )
-                      }
-                      className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                    >
-                      <option value="all">全部翻译状态</option>
-                      <option value="translated">已翻译</option>
-                      <option value="pending_review">待审核</option>
-                      <option value="approved">已审核</option>
-                      <option value="untranslated">未翻译</option>
-                    </select>
-                  </div>
-
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div ref={languageFilterRef} className="relative flex items-center gap-2">
-                      <span className="text-slate-500">语种</span>
+                    <strong className="text-slate-700">词条筛选</strong>
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
-                        aria-label="选择语种"
-                        aria-expanded={languageMenuOpen}
-                        aria-controls="conflict-language-options"
-                        onClick={() => setLanguageMenuOpen((open) => !open)}
-                        className="inline-flex min-w-28 items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        aria-expanded={filterControlsVisible}
+                        onClick={() => setFilterControlsVisible((visible) => !visible)}
+                        className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-100 cursor-pointer"
                       >
-                        <span>
-                          {selectedLangs.length === 0 || selectedLangs.length === ALL_LANGS.length
-                            ? "全部语种"
-                            : `已选 ${selectedLangs.length} 种`}
-                        </span>
-                        <ChevronDown className="h-3 w-3" />
+                        {filterControlsVisible ? "隐藏筛选条件" : "显示筛选条件"}
                       </button>
-                      {languageMenuOpen && (
-                        <div
-                          id="conflict-language-options"
-                          className="absolute left-10 top-full z-30 mt-1 min-w-40 rounded-lg border border-slate-200 bg-white p-2 shadow-lg"
-                        >
-                          <div className="mb-1.5 flex items-center justify-between border-b border-slate-100 pb-1.5">
-                            <span className="text-[10px] text-slate-500">
-                              多选语种，结果按并集筛选
-                            </span>
-                            <div className="flex gap-2 text-[10px]">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedLangs([...ALL_LANGS])}
-                                className="text-blue-700 hover:underline cursor-pointer"
-                              >
-                                全选
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedLangs([])}
-                                className="text-slate-500 hover:underline cursor-pointer"
-                              >
-                                清空
-                              </button>
-                            </div>
+                      <details className="relative">
+                        <summary className="list-none rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-100 cursor-pointer">
+                          展示条件
+                        </summary>
+                        <div className="absolute right-0 top-full z-20 mt-1 min-w-36 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+                          <div className="mb-1 flex items-center justify-between text-[10px] text-slate-600">
+                            <strong>显示筛选项</strong>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setVisibleFilterConditions({
+                                  language: true,
+                                  status: true,
+                                  translation: true,
+                                })
+                              }
+                              className="text-blue-700 hover:underline cursor-pointer"
+                            >
+                              重置
+                            </button>
                           </div>
-                          <fieldset className="m-0 space-y-1 border-0 p-0">
-                            <legend className="sr-only">可筛选语种</legend>
-                            {ALL_LANGS.map((lang) => (
-                              <label
-                                key={lang}
-                                className="flex items-center gap-2 rounded px-1 py-1 text-[11px] hover:bg-slate-50 cursor-pointer"
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={selectedLangs.includes(lang)}
-                                  onChange={() => toggleLang(lang)}
-                                />
-                                <span>{LANGUAGE_LABELS[lang]}</span>
-                              </label>
-                            ))}
-                          </fieldset>
+                          <div className="space-y-1 text-[11px]">
+                            <label className="flex items-center gap-1.5">
+                              <input
+                                type="checkbox"
+                                checked={visibleFilterConditions.language}
+                                onChange={(event) =>
+                                  toggleVisibleFilterCondition("language", event.target.checked)
+                                }
+                              />
+                              语种
+                            </label>
+                            <label className="flex items-center gap-1.5">
+                              <input
+                                type="checkbox"
+                                checked={visibleFilterConditions.status}
+                                onChange={(event) =>
+                                  toggleVisibleFilterCondition("status", event.target.checked)
+                                }
+                              />
+                              翻译状态
+                            </label>
+                            <label className="flex items-center gap-1.5">
+                              <input
+                                type="checkbox"
+                                checked={visibleFilterConditions.translation}
+                                onChange={(event) =>
+                                  toggleVisibleFilterCondition("translation", event.target.checked)
+                                }
+                              />
+                              翻译结果
+                            </label>
+                          </div>
                         </div>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] text-slate-500">
-                        已选 {selectedVisibleIds.length} / {filteredResult.rows.length} 条
-                      </span>
+                      </details>
                       <button
                         type="button"
-                        disabled={
-                          selectedVisibleIds.length === 0 ||
-                          !permissions.canConflict ||
-                          activeFile.completed
-                        }
-                        onClick={() =>
-                          void getSyncPort()
-                            .batchDecideConflictEntries(
-                              taskId,
-                              activeFile.id,
-                              selectedVisibleIds,
-                              "incoming"
-                            )
-                            .then(refreshAll)
-                        }
-                        className="rounded border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] text-sky-800 disabled:opacity-40 cursor-pointer"
+                        disabled={Boolean(draftFilterResult.regexError)}
+                        onClick={applyEntryFilters}
+                        className="rounded bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-700 disabled:opacity-40 cursor-pointer"
                       >
-                        批量接受远端
+                        应用筛选
                       </button>
                       <button
                         type="button"
-                        disabled={
-                          selectedVisibleIds.length === 0 ||
-                          !permissions.canConflict ||
-                          activeFile.completed
-                        }
-                        onClick={() =>
-                          void getSyncPort()
-                            .batchDecideConflictEntries(
-                              taskId,
-                              activeFile.id,
-                              selectedVisibleIds,
-                              "current"
-                            )
-                            .then(refreshAll)
-                        }
-                        className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 disabled:opacity-40 cursor-pointer"
+                        onClick={resetEntryFilters}
+                        className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-100 cursor-pointer"
                       >
-                        批量接受本地
+                        重置
                       </button>
                     </div>
                   </div>
 
-                  {filteredResult.regexError && (
+                  {filterControlsVisible && (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="search"
+                          value={keyword}
+                          onChange={(e) => setKeyword(e.target.value)}
+                          placeholder="搜索原文或译文..."
+                          aria-label="筛选冲突词条"
+                          className="w-48 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                        />
+                        {visibleFilterConditions.translation && (
+                          <input
+                            type="search"
+                            value={translationKeyword}
+                            onChange={(event) => setTranslationKeyword(event.target.value)}
+                            placeholder="筛选译文..."
+                            aria-label="筛选翻译结果"
+                            className="w-36 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                          />
+                        )}
+                        <select
+                          aria-label="匹配模式"
+                          value={matchMode}
+                          onChange={(e) => setMatchMode(e.target.value as EntryMatchMode)}
+                          className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                        >
+                          <option value="fuzzy">模糊匹配</option>
+                          <option value="exact">精确匹配</option>
+                        </select>
+                        <label className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={caseSensitive}
+                            onChange={(e) => setCaseSensitive(e.target.checked)}
+                          />
+                          <span>区分大小写</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={useRegex}
+                            onChange={(e) => setUseRegex(e.target.checked)}
+                          />
+                          <span>正则</span>
+                        </label>
+                        <select
+                          aria-label="差异筛选"
+                          value={diffKind}
+                          onChange={(e) => setDiffKind(e.target.value as "all" | EntryDiffKind)}
+                          className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                        >
+                          <option value="all">全部差异</option>
+                          <option value="remote_only">仅远端更新</option>
+                          <option value="local_only">仅本地更新</option>
+                          <option value="both">双方均更新</option>
+                        </select>
+                        {visibleFilterConditions.status && (
+                          <select
+                            aria-label="翻译状态筛选"
+                            value={translateStatus}
+                            onChange={(e) =>
+                              setTranslateStatus(
+                                e.target.value as "all" | ConflictEntryDiffRow["translateStatus"]
+                              )
+                            }
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                          >
+                            <option value="all">全部翻译状态</option>
+                            <option value="translated">已翻译</option>
+                            <option value="pending_review">待审核</option>
+                            <option value="approved">已审核</option>
+                            <option value="untranslated">未翻译</option>
+                          </select>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {visibleFilterConditions.language && (
+                          <div ref={languageFilterRef} className="relative flex items-center gap-2">
+                            <span className="text-slate-500">语种</span>
+                            <button
+                              type="button"
+                              aria-label="选择语种"
+                              aria-expanded={languageMenuOpen}
+                              aria-controls="conflict-language-options"
+                              onClick={() => setLanguageMenuOpen((open) => !open)}
+                              className="inline-flex min-w-28 items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-50 cursor-pointer"
+                            >
+                              <span>
+                                {selectedLangs.length === 0 ||
+                                selectedLangs.length === ALL_LANGS.length
+                                  ? "全部语种"
+                                  : `已选 ${selectedLangs.length} 种`}
+                              </span>
+                              <ChevronDown className="h-3 w-3" />
+                            </button>
+                            {languageMenuOpen && (
+                              <div
+                                id="conflict-language-options"
+                                className="absolute left-10 top-full z-30 mt-1 min-w-40 rounded-lg border border-slate-200 bg-white p-2 shadow-lg"
+                              >
+                                <div className="mb-1.5 flex items-center justify-between border-b border-slate-100 pb-1.5">
+                                  <span className="text-[10px] text-slate-500">
+                                    多选语种，结果按并集筛选
+                                  </span>
+                                  <div className="flex gap-2 text-[10px]">
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedLangs([...ALL_LANGS])}
+                                      className="text-blue-700 hover:underline cursor-pointer"
+                                    >
+                                      全选
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedLangs([])}
+                                      className="text-slate-500 hover:underline cursor-pointer"
+                                    >
+                                      清空
+                                    </button>
+                                  </div>
+                                </div>
+                                <fieldset className="m-0 space-y-1 border-0 p-0">
+                                  <legend className="sr-only">可筛选语种</legend>
+                                  {ALL_LANGS.map((lang) => (
+                                    <label
+                                      key={lang}
+                                      className="flex items-center gap-2 rounded px-1 py-1 text-[11px] hover:bg-slate-50 cursor-pointer"
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={selectedLangs.includes(lang)}
+                                        onChange={() => toggleLang(lang)}
+                                      />
+                                      <span>{LANGUAGE_LABELS[lang]}</span>
+                                    </label>
+                                  ))}
+                                </fieldset>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-slate-500">
+                            已选 {selectedVisibleIds.length} / {filteredResult.rows.length} 条
+                          </span>
+                          <button
+                            type="button"
+                            disabled={
+                              selectedVisibleIds.length === 0 ||
+                              !permissions.canConflict ||
+                              sessionBlockedByMapping ||
+                              activeFile.completed
+                            }
+                            onClick={() =>
+                              void getSyncPort()
+                                .batchDecideConflictEntries(
+                                  taskId,
+                                  activeFile.id,
+                                  selectedVisibleIds,
+                                  "incoming"
+                                )
+                                .then(refreshAll)
+                            }
+                            className="rounded border border-sky-300 bg-sky-50 px-2 py-1 text-[11px] text-sky-800 disabled:opacity-40 cursor-pointer"
+                          >
+                            批量接受远端
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              selectedVisibleIds.length === 0 ||
+                              !permissions.canConflict ||
+                              sessionBlockedByMapping ||
+                              activeFile.completed
+                            }
+                            onClick={() =>
+                              void getSyncPort()
+                                .batchDecideConflictEntries(
+                                  taskId,
+                                  activeFile.id,
+                                  selectedVisibleIds,
+                                  "current"
+                                )
+                                .then(refreshAll)
+                            }
+                            className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 disabled:opacity-40 cursor-pointer"
+                          >
+                            批量接受本地
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                  {draftFilterResult.regexError && (
                     <div role="alert" className="text-rose-600 text-[11px]">
-                      {filteredResult.regexError}
+                      {draftFilterResult.regexError}
                     </div>
                   )}
                 </div>
@@ -711,7 +1022,11 @@ export function SyncConflictPage() {
                           <td className="p-2 whitespace-nowrap space-x-1">
                             <button
                               type="button"
-                              disabled={!permissions.canConflict || activeFile.completed}
+                              disabled={
+                                !permissions.canConflict ||
+                                sessionBlockedByMapping ||
+                                activeFile.completed
+                              }
                               onClick={() =>
                                 void getSyncPort()
                                   .decideConflictEntry(taskId, activeFile.id, row.id, "incoming")
@@ -723,7 +1038,11 @@ export function SyncConflictPage() {
                             </button>
                             <button
                               type="button"
-                              disabled={!permissions.canConflict || activeFile.completed}
+                              disabled={
+                                !permissions.canConflict ||
+                                sessionBlockedByMapping ||
+                                activeFile.completed
+                              }
                               onClick={() =>
                                 void getSyncPort()
                                   .decideConflictEntry(taskId, activeFile.id, row.id, "current")
@@ -742,27 +1061,51 @@ export function SyncConflictPage() {
               </div>
             ) : (
               <div className="space-y-3">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-slate-600">
                     剩余未解决代码块：<strong>{unresolvedBlocks.length}</strong> /{" "}
-                    {activeFile.blocks.length}
+                    {activeFile.blocks.length} · 当前显示 {visibleCodeBlocks.length} 块
                   </span>
-                  <button
-                    type="button"
-                    disabled={unresolvedBlocks.length === 0}
-                    onClick={() => setActiveBlockCursor((c) => c + 1)}
-                    className="rounded border border-slate-300 px-2.5 py-1 text-[11px] hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
-                  >
-                    下一个冲突块
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      type="search"
+                      value={codeKeyword}
+                      onChange={(event) => {
+                        setCodeKeyword(event.target.value);
+                        setCodeSearchIndex(0);
+                      }}
+                      placeholder="搜索代码块..."
+                      aria-label="搜索代码块"
+                      className="w-36 rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      disabled={visibleCodeBlocks.length === 0}
+                      onClick={scrollToNextCodeMatch}
+                      className="rounded border border-slate-300 px-2 py-1 text-[11px] hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                    >
+                      下一个匹配
+                    </button>
+                    <button
+                      type="button"
+                      disabled={unresolvedBlocks.length === 0}
+                      onClick={scrollToNextUnresolvedBlock}
+                      className="rounded border border-slate-300 px-2.5 py-1 text-[11px] hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                    >
+                      下一个冲突块
+                    </button>
+                  </div>
                 </div>
 
-                {activeFile.blocks.map((block) => {
+                {visibleCodeBlocks.map((block) => {
                   const resolved = isBlockResolved(block.decision);
                   const isHighlighted = block.id === highlightedBlockId;
                   return (
                     <div
                       key={block.id}
+                      ref={(node) => {
+                        codeBlockRefs.current[block.id] = node;
+                      }}
                       className={`rounded-lg border p-3 space-y-2 text-xs ${
                         isHighlighted
                           ? "border-blue-400 bg-blue-50/30"
@@ -788,6 +1131,7 @@ export function SyncConflictPage() {
                                 "border-indigo-300 bg-indigo-50 text-indigo-800",
                               ],
                               ["ignored_incoming", "仅忽略传入", "border-slate-300 text-slate-600"],
+                              ["ignored_current", "仅忽略当前", "border-slate-300 text-slate-600"],
                               [
                                 "ignored_both_base",
                                 "双方忽略回基线",
@@ -798,7 +1142,11 @@ export function SyncConflictPage() {
                             <button
                               key={decision}
                               type="button"
-                              disabled={!permissions.canConflict || activeFile.completed}
+                              disabled={
+                                !permissions.canConflict ||
+                                sessionBlockedByMapping ||
+                                activeFile.completed
+                              }
                               onClick={() =>
                                 void getSyncPort()
                                   .decideConflictBlock(taskId, activeFile.id, block.id, decision)
@@ -844,6 +1192,11 @@ export function SyncConflictPage() {
                     </div>
                   );
                 })}
+                {visibleCodeBlocks.length === 0 && (
+                  <div className="rounded-lg border border-dashed border-slate-300 p-5 text-center text-xs text-slate-500">
+                    没有匹配的代码块
+                  </div>
+                )}
               </div>
             )}
 
@@ -883,11 +1236,7 @@ export function SyncConflictPage() {
                   await getSyncPort().appendTerminalOutput(taskId, logs);
                   await refreshAll();
                 }}
-                onAbortMerge={async () => {
-                  await getSyncPort().abortConflictMerge(taskId);
-                  await refreshAll();
-                  await navigate({ to: "/sync" });
-                }}
+                onRequestAbortMerge={() => setAbortConfirmOpen(true)}
               />
             </div>
           </div>
@@ -903,7 +1252,22 @@ export function SyncConflictPage() {
           style={{ width: `${sidebarWidth}px` }}
           className="shrink-0 min-h-0 bg-slate-50 p-4 flex flex-col gap-2 overflow-hidden text-xs"
         >
-          <div className="space-y-2">
+          <label htmlFor="conflict-sidebar-search" className="shrink-0 space-y-1">
+            <span className="block font-semibold text-slate-700">筛选模块或物理文件</span>
+            <input
+              id="conflict-sidebar-search"
+              type="search"
+              value={sidebarKeyword}
+              onChange={(event) => setSidebarKeyword(event.target.value)}
+              placeholder="输入模块名或路径"
+              className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-[11px]"
+            />
+          </label>
+
+          <div
+            className="min-h-16 shrink-0 space-y-2 overflow-y-auto"
+            style={{ flex: `0 1 ${sidebarCommitHeight}px` }}
+          >
             <label
               htmlFor="conflict-page-commit-msg"
               className="block font-semibold text-slate-800"
@@ -925,11 +1289,7 @@ export function SyncConflictPage() {
               <button
                 type="button"
                 disabled={!permissions.canConflict}
-                onClick={async () => {
-                  await getSyncPort().abortConflictMerge(taskId);
-                  await refreshAll();
-                  await navigate({ to: "/sync" });
-                }}
+                onClick={() => setAbortConfirmOpen(true)}
                 className="flex-1 rounded-lg border border-rose-300 bg-white py-1.5 text-[11px] font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-40 cursor-pointer"
               >
                 中止冲突合并
@@ -945,13 +1305,98 @@ export function SyncConflictPage() {
             </div>
           </div>
 
+          <SplitResizer
+            orientation="horizontal"
+            ariaLabel={
+              mappingErrorFiles.length > 0
+                ? "调整提交信息与映射错误区域高度"
+                : "调整提交信息与合并更改区域高度"
+            }
+            onDelta={(d) => setSidebarCommitHeight((height) => Math.max(80, height + d))}
+          />
+
           {mappingErrorFiles.length > 0 && (
-            <div className="shrink-0 max-h-40 space-y-1.5 overflow-y-auto">
-              <div className="font-semibold text-rose-700">
-                映射错误 ({mappingErrorFiles.length})
-              </div>
-              <ul className="space-y-1">
-                {mappingErrorFiles.map((file) => (
+            <div
+              className="min-h-16 flex flex-col space-y-1.5 overflow-hidden"
+              style={{ flex: `0 1 ${sidebarMappingHeight}px` }}
+            >
+              <button
+                type="button"
+                aria-expanded={!collapsedSidebarSections.mapping}
+                onClick={() => toggleSidebarSection("mapping")}
+                className="shrink-0 flex items-center justify-between font-semibold text-rose-700 cursor-pointer"
+              >
+                <span>
+                  映射错误 ({mappingErrorFiles.length})
+                  {sidebarKeyword && ` · 显示 ${visibleMappingErrorFiles.length}`}
+                </span>
+                {collapsedSidebarSections.mapping ? (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+              </button>
+              {!collapsedSidebarSections.mapping && (
+                <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+                  {visibleMappingErrorFiles.map((file) => (
+                    <li key={file.id}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void getSyncPort().setActiveConflictFile(taskId, file.id).then(refreshAll)
+                        }
+                        className={`w-full text-left rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 cursor-pointer ${
+                          file.id === activeFile.id
+                            ? "border-rose-400 bg-rose-50 text-rose-900"
+                            : "border-rose-200 bg-white text-rose-800 hover:bg-rose-50"
+                        }`}
+                      >
+                        <ConflictFileTargetLabel file={file} />
+                        <span className="shrink-0 rounded bg-rose-100 px-1.5 py-0.5 text-[10px]">
+                          阻断
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                  {visibleMappingErrorFiles.length === 0 && (
+                    <li className="text-[11px] text-slate-400">没有匹配的映射错误文件</li>
+                  )}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {mappingErrorFiles.length > 0 && (
+            <SplitResizer
+              orientation="horizontal"
+              ariaLabel="调整映射错误与合并更改区域高度"
+              onDelta={(d) => setSidebarMappingHeight((height) => Math.max(80, height + d))}
+            />
+          )}
+
+          <div
+            className="min-h-16 flex flex-col space-y-1.5 overflow-hidden"
+            style={{ flex: `0 1 ${sidebarMergeHeight}px` }}
+          >
+            <button
+              type="button"
+              aria-expanded={!collapsedSidebarSections.merge}
+              onClick={() => toggleSidebarSection("merge")}
+              className="shrink-0 flex items-center justify-between font-semibold text-slate-800 cursor-pointer"
+            >
+              <span>
+                合并更改 ({mergeChangeFiles.length})
+                {sidebarKeyword && ` · 显示 ${visibleMergeChangeFiles.length}`}
+              </span>
+              {collapsedSidebarSections.merge ? (
+                <ChevronRight className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
+            {!collapsedSidebarSections.merge && (
+              <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+                {visibleMergeChangeFiles.map((file) => (
                   <li key={file.id}>
                     <button
                       type="button"
@@ -960,54 +1405,28 @@ export function SyncConflictPage() {
                       }
                       className={`w-full text-left rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 cursor-pointer ${
                         file.id === activeFile.id
-                          ? "border-rose-400 bg-rose-50 text-rose-900"
-                          : "border-rose-200 bg-white text-rose-800 hover:bg-rose-50"
+                          ? "border-blue-400 bg-blue-50 text-blue-900"
+                          : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
                       }`}
                     >
                       <ConflictFileTargetLabel file={file} />
-                      <span className="shrink-0 rounded bg-rose-100 px-1.5 py-0.5 text-[10px]">
-                        阻断
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
+                          file.completed
+                            ? "bg-emerald-100 text-emerald-700"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {file.completed ? "已完成" : "待解决"}
                       </span>
                     </button>
                   </li>
                 ))}
+                {visibleMergeChangeFiles.length === 0 && (
+                  <li className="text-[11px] text-slate-400">没有匹配的合并模块</li>
+                )}
               </ul>
-            </div>
-          )}
-
-          <div
-            className="min-h-20 flex flex-col space-y-1.5 overflow-hidden"
-            style={{ flex: `0 1 ${sidebarMergeHeight}px` }}
-          >
-            <div className="font-semibold text-slate-800">合并更改 ({mergeChangeFiles.length})</div>
-            <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
-              {mergeChangeFiles.map((file) => (
-                <li key={file.id}>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void getSyncPort().setActiveConflictFile(taskId, file.id).then(refreshAll)
-                    }
-                    className={`w-full text-left rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 cursor-pointer ${
-                      file.id === activeFile.id
-                        ? "border-blue-400 bg-blue-50 text-blue-900"
-                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
-                    }`}
-                  >
-                    <ConflictFileTargetLabel file={file} />
-                    <span
-                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
-                        file.completed
-                          ? "bg-emerald-100 text-emerald-700"
-                          : "bg-amber-100 text-amber-800"
-                      }`}
-                    >
-                      {file.completed ? "已完成" : "待解决"}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            )}
           </div>
 
           {autoChangedFiles.length > 0 && (
@@ -1019,33 +1438,62 @@ export function SyncConflictPage() {
           )}
 
           {autoChangedFiles.length > 0 && (
-            <div className="min-h-20 flex-1 flex flex-col space-y-1.5 overflow-hidden">
-              <div className="font-semibold text-slate-700">
-                更改（自动采用 {autoChangedFiles.length}）
-              </div>
-              <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
-                {autoChangedFiles.map((file) => (
-                  <li key={file.id}>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void getSyncPort().setActiveConflictFile(taskId, file.id).then(refreshAll)
-                      }
-                      className={`w-full text-left rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 cursor-pointer ${
-                        file.id === activeFile.id
-                          ? "border-emerald-400 bg-emerald-50 text-emerald-900"
-                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
-                      }`}
-                    >
-                      <ConflictFileTargetLabel file={file} />
-                      <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-700">
-                        自动采用
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+            <div
+              className="min-h-16 flex flex-col space-y-1.5 overflow-hidden"
+              style={{ flex: `0 1 ${sidebarAutoHeight}px` }}
+            >
+              <button
+                type="button"
+                aria-expanded={!collapsedSidebarSections.automatic}
+                onClick={() => toggleSidebarSection("automatic")}
+                className="shrink-0 flex items-center justify-between font-semibold text-slate-700 cursor-pointer"
+              >
+                <span>
+                  更改（自动采用 {autoChangedFiles.length}）
+                  {sidebarKeyword && ` · 显示 ${visibleAutoChangedFiles.length}`}
+                </span>
+                {collapsedSidebarSections.automatic ? (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+              </button>
+              {!collapsedSidebarSections.automatic && (
+                <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+                  {visibleAutoChangedFiles.map((file) => (
+                    <li key={file.id}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void getSyncPort().setActiveConflictFile(taskId, file.id).then(refreshAll)
+                        }
+                        className={`w-full text-left rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 cursor-pointer ${
+                          file.id === activeFile.id
+                            ? "border-emerald-400 bg-emerald-50 text-emerald-900"
+                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                        }`}
+                      >
+                        <ConflictFileTargetLabel file={file} />
+                        <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-700">
+                          自动采用
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                  {visibleAutoChangedFiles.length === 0 && (
+                    <li className="text-[11px] text-slate-400">没有匹配的自动采用模块</li>
+                  )}
+                </ul>
+              )}
             </div>
+          )}
+
+          {autoChangedFiles.length > 0 && (
+            <SplitResizer
+              orientation="horizontal"
+              ariaLabel="调整自动采用列表与修复策略区域高度"
+              onDelta={(d) => setSidebarAutoHeight((height) => Math.max(80, height + d))}
+            />
           )}
 
           <div className="shrink-0 border-t border-slate-200 pt-2">
@@ -1067,7 +1515,12 @@ export function SyncConflictPage() {
                   <button
                     key={key}
                     type="button"
-                    disabled={!permissions.canConflict}
+                    disabled={!permissions.canConflict || sessionBlockedByMapping}
+                    title={
+                      sessionBlockedByMapping
+                        ? "存在映射错误；请先修复 GitLab 源文件，或使用终端中止冲突合并"
+                        : undefined
+                    }
                     onClick={() => setPendingStrategy(key)}
                     className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-left text-[11px] hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
                   >
@@ -1083,9 +1536,82 @@ export function SyncConflictPage() {
       <PullPreviewDialog
         preview={previewOpen ? (previewQuery.data ?? null) : null}
         submitting={false}
+        canRequestAbort={permissions.canTerminate}
+        abortReason={permissions.reasons.terminate}
         onClose={() => setPreviewOpen(false)}
+        onRequestAbort={(previewTaskId) => void handleRequestPreviewAbort(previewTaskId)}
         onConfirm={handleConfirmWriteback}
       />
+
+      {pendingFileAction && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="确认当前模块操作"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div className="w-full max-w-sm rounded-xl border border-amber-200 bg-white p-5 space-y-3 shadow-xl text-xs">
+            <h3 className="text-sm font-semibold text-slate-900">
+              {pendingFileAction.kind === "reset"
+                ? "确认重置当前模块"
+                : `确认全部使用${pendingFileAction.side === "incoming" ? "Git" : "DB"}版本`}
+            </h3>
+            <p className="text-slate-700">
+              {pendingFileAction.kind === "reset"
+                ? "重置会清除当前模块已有的词条和代码块决定；之后可以重新选择，或使用撤销恢复。"
+                : "此操作会覆盖当前模块里所有人工决定的合并结果；之后可以使用撤销恢复。"}
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingFileAction(null)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-slate-700 cursor-pointer"
+              >
+                返回
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmFileAction()}
+                className="rounded-lg bg-amber-600 px-3 py-1.5 font-medium text-white hover:bg-amber-700 cursor-pointer"
+              >
+                确认操作
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {abortConfirmOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="确认中止冲突合并"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div className="w-full max-w-sm rounded-xl border border-rose-200 bg-white p-5 space-y-3 shadow-xl text-xs">
+            <h3 className="text-sm font-semibold text-rose-900">确认中止冲突合并</h3>
+            <p className="text-slate-700">
+              中止会丢弃当前合并结果、恢复冲突前工作区并返回同步管理。此操作不能撤销。
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAbortConfirmOpen(false)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-slate-700 cursor-pointer"
+              >
+                返回继续处理
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmAbortMerge()}
+                className="rounded-lg bg-rose-600 px-3 py-1.5 font-medium text-white hover:bg-rose-700 cursor-pointer"
+              >
+                确认中止
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {pendingStrategy && (
         <div

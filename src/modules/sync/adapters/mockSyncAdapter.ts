@@ -5,6 +5,7 @@ import {
   completeFileInSession,
   decideBlockInSession,
   decideEntryRowsInSession,
+  hasMappingErrorsInSession,
   redoConflictSession,
   resetFileInSession,
   undoConflictSession,
@@ -32,7 +33,7 @@ import {
 
 export const syncBindingsMockStore = createMockStore<SyncBindingItem[]>({
   key: "tm_sync_bindings_v1",
-  version: 1,
+  version: 2,
   label: "同步绑定数据",
   module: "sync",
   createSeed: createSyncSeed,
@@ -47,7 +48,7 @@ interface SyncRuntimeState {
 
 export const syncRuntimeMockStore = createMockStore<SyncRuntimeState>({
   key: "tm_sync_runtime_v1",
-  version: 6,
+  version: 7,
   label: "同步队列与冲突会话状态",
   module: "sync",
   createSeed: () => ({
@@ -56,7 +57,13 @@ export const syncRuntimeMockStore = createMockStore<SyncRuntimeState>({
       "sync-1067": createConflictSessionFixture("sync-1067", "bind-mon-cn", "pull", false),
       "sync-1066": createConflictSessionFixture("sync-1066", "bind-mapping-err", "pull", true),
     },
-    pullPreviews: {},
+    pullPreviews: {
+      "sync-1062": createPullPreviewFixture(
+        "sync-1062",
+        "bind-first-pull-preview",
+        "思源宏瑞 / 通用平台部 / 云平台首次接入预览"
+      ),
+    },
     lastCheckedAt: "2026-12-15 03:00",
   }),
 });
@@ -67,9 +74,12 @@ export function normalizeRepoKey(remoteUrl: string, branch: string): string {
 
 function nowTimeLabel(): string {
   const d = new Date();
+  const yyyy = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
-  return `2026-12-15 ${hh}:${mm}`;
+  return `${yyyy}-${month}-${day} ${hh}:${mm}`;
 }
 
 function isLockOccupyingStatus(status: SyncTaskItem["status"]): boolean {
@@ -180,19 +190,38 @@ export class MockSyncAdapter implements SyncPort {
     if (!remoteUrl || !branch || !branchUrl || !input.parentProductId) {
       throw new Error("仓库地址、远端分支、分支链接和目标分类均为必填项");
     }
-    if (!/^https?:\/\/.+/.test(branchUrl)) {
-      throw new Error("分支绝对路径必须是以 http:// 或 https:// 开头的有效链接");
+    let parsedBranchUrl: URL;
+    try {
+      parsedBranchUrl = new URL(branchUrl);
+    } catch {
+      throw new Error("分支绝对路径必须是完整的 HTTP(S) 链接，并包含主机名");
     }
-    if (input.createNewCategory && !input.newCategoryName?.trim()) {
+    if (
+      (parsedBranchUrl.protocol !== "http:" && parsedBranchUrl.protocol !== "https:") ||
+      !parsedBranchUrl.hostname ||
+      parsedBranchUrl.username ||
+      parsedBranchUrl.password
+    ) {
+      throw new Error("分支绝对路径必须是无账号密码的 HTTP(S) 链接，并包含主机名");
+    }
+    const newCategoryName = input.newCategoryName?.trim() ?? "";
+    if (input.createNewCategory && !newCategoryName) {
       throw new Error("勾选为远端分支新建分类时，请填写新分类名称");
+    }
+    if (
+      input.createNewCategory &&
+      (newCategoryName === "." ||
+        newCategoryName === ".." ||
+        newCategoryName.includes("/") ||
+        newCategoryName.includes("\\"))
+    ) {
+      throw new Error("新分类名称只能包含一个路径段，不能使用 .、.. 或斜线");
     }
 
     const targetPath = input.createNewCategory
-      ? `${input.parentPath} / ${input.newCategoryName?.trim()}`
+      ? `${input.parentPath} / ${newCategoryName}`
       : input.parentPath;
-    const targetName = input.createNewCategory
-      ? (input.newCategoryName?.trim() ?? input.parentName)
-      : input.parentName;
+    const targetName = input.createNewCategory ? newCategoryName : input.parentName;
 
     const currentBindings = syncBindingsMockStore.get();
     if (currentBindings.some((b) => b.productPath === targetPath)) {
@@ -206,6 +235,7 @@ export class MockSyncAdapter implements SyncPort {
 
     const bindingId = `bind-${Date.now().toString(36)}`;
     const taskId = `sync-${Date.now().toString(36)}`;
+    const firstPullFailed = /\.invalid(?=[:/]|$)/i.test(remoteUrl);
     const newBinding: SyncBindingItem = {
       id: bindingId,
       productId: input.parentProductId,
@@ -215,10 +245,10 @@ export class MockSyncAdapter implements SyncPort {
       remoteUrl,
       branch,
       branchUrl,
-      state: "running",
+      state: firstPullFailed ? "download" : "running",
       stableState: "download",
       operation: "pull",
-      taskId,
+      taskId: firstPullFailed ? undefined : taskId,
       aheadCount: 0,
       behindCount: 3,
       syncBaseCommit: "0000000",
@@ -229,8 +259,10 @@ export class MockSyncAdapter implements SyncPort {
       lastCommitMessage: `chore(i18n): 初始化绑定 ${targetName} 首次拉取`,
       lastSyncedAt: "尚未完成首次写库",
       lastCheckedAt: nowTimeLabel(),
-      errorMessage: "首次 Pull 已生成预览，请在确认写库后写入 B 端分类。",
-      locked: true,
+      errorMessage: firstPullFailed
+        ? "首次 Pull 失败；绑定与分类已保留，可在执行队列查看报错并重试。"
+        : "首次 Pull 已生成预览，请在确认写库后写入 B 端分类。",
+      locked: !firstPullFailed,
       createdBy: actorName,
     };
 
@@ -242,11 +274,16 @@ export class MockSyncAdapter implements SyncPort {
       remoteUrl,
       branch,
       operation: "pull",
-      status: "preview_pending",
-      stage: "首次 Pull 已就绪 · 待确认写库",
-      progress: 90,
+      status: firstPullFailed ? "failed" : "preview_pending",
+      stage: firstPullFailed
+        ? "首次 Pull 失败：远端主机名 .invalid 无法解析"
+        : "首次 Pull 已就绪 · 待确认写库",
+      progress: firstPullFailed ? 54 : 90,
       hasConflicts: false,
       isFirstPull: true,
+      errorMessage: firstPullFailed
+        ? `无法连接远端仓库 ${remoteUrl}：域名 .invalid 无法解析。绑定和目标分类已保留，可修正远端地址后重试。`
+        : undefined,
       createdAt: nowTimeLabel(),
       createdBy: actorName,
     };
@@ -255,10 +292,12 @@ export class MockSyncAdapter implements SyncPort {
     const nextRuntime = syncRuntimeMockStore.update((state) => ({
       ...state,
       tasks: [firstTask, ...state.tasks],
-      pullPreviews: {
-        ...state.pullPreviews,
-        [taskId]: createPullPreviewFixture(taskId, bindingId, targetPath),
-      },
+      pullPreviews: firstPullFailed
+        ? state.pullPreviews
+        : {
+            ...state.pullPreviews,
+            [taskId]: createPullPreviewFixture(taskId, bindingId, targetPath),
+          },
     }));
 
     return {
@@ -320,6 +359,52 @@ export class MockSyncAdapter implements SyncPort {
     }
 
     if (operation === "pull") {
+      if (/\.invalid(?=[:/]|$)/i.test(target.remoteUrl)) {
+        const failedAt = nowTimeLabel();
+        const failedTask: SyncTaskItem = {
+          id: taskId,
+          bindingId: target.id,
+          productId: target.productId,
+          productName: target.productName,
+          remoteUrl: target.remoteUrl,
+          branch: target.branch,
+          operation: "pull",
+          status: "failed",
+          stage: "拉取失败：远端主机名 .invalid 无法解析",
+          progress: 54,
+          hasConflicts: false,
+          isFirstPull: target.syncBaseCommit === "0000000",
+          errorMessage: `无法连接远端仓库 ${target.remoteUrl}：域名 .invalid 无法解析。请修正仓库地址后重试。`,
+          createdAt: failedAt,
+          createdBy: actorName,
+        };
+        const nextBindings = syncBindingsMockStore.update((list) =>
+          list.map((b) =>
+            b.id === bindingId
+              ? {
+                  ...b,
+                  state: b.stableState ?? "download",
+                  operation: undefined,
+                  taskId: undefined,
+                  locked: false,
+                  errorMessage: failedTask.errorMessage,
+                }
+              : b
+          )
+        );
+        const nextRuntime = syncRuntimeMockStore.update((s) => ({
+          ...s,
+          tasks: [failedTask, ...s.tasks],
+        }));
+        return {
+          snapshot: {
+            bindings: nextBindings,
+            tasks: nextRuntime.tasks,
+            lastCheckedAt: nextRuntime.lastCheckedAt,
+          },
+        };
+      }
+
       const previewTask: SyncTaskItem = {
         id: taskId,
         bindingId: target.id,
@@ -478,6 +563,14 @@ export class MockSyncAdapter implements SyncPort {
   }
 
   async requestAbortTask(taskId: string): Promise<SyncWorkspaceSnapshot> {
+    const targetTask = syncRuntimeMockStore.get().tasks.find((t) => t.id === taskId);
+    if (
+      !targetTask ||
+      (targetTask.status !== "running" && targetTask.status !== "preview_pending")
+    ) {
+      throw new Error("只有运行中或待确认写库的任务可以请求安全终止");
+    }
+
     const runtime = syncRuntimeMockStore.update((s) => ({
       ...s,
       tasks: s.tasks.map((t) =>
@@ -490,7 +583,6 @@ export class MockSyncAdapter implements SyncPort {
           : t
       ),
     }));
-    const targetTask = runtime.tasks.find((t) => t.id === taskId);
     const bindings = syncBindingsMockStore.update((list) =>
       list.map((b) =>
         b.id === targetTask?.bindingId
@@ -539,6 +631,10 @@ export class MockSyncAdapter implements SyncPort {
     const finalRuntime = syncRuntimeMockStore.update((s) => ({
       ...s,
       tasks: promoted.tasks,
+      pullPreviews:
+        targetTask.operation === "pull"
+          ? Object.fromEntries(Object.entries(s.pullPreviews).filter(([id]) => id !== taskId))
+          : s.pullPreviews,
     }));
     return {
       bindings: finalBindings,
@@ -575,6 +671,10 @@ export class MockSyncAdapter implements SyncPort {
       const current = s.conflictSessions[taskId];
       if (!current) {
         throw new Error(`冲突会话 ${taskId} 不存在`);
+      }
+      const task = s.tasks.find((item) => item.id === taskId);
+      if (task?.status !== "conflict") {
+        throw new Error("冲突任务已结束，不能继续修改或撤销合并结果");
       }
       nextSession = updater(current);
       return {
@@ -657,6 +757,13 @@ export class MockSyncAdapter implements SyncPort {
     taskId: string,
     strategy: ConflictRepairStrategy
   ): Promise<{ session: ConflictSession | null; snapshot: SyncWorkspaceSnapshot }> {
+    const currentSession = await this.getConflictSession(taskId);
+    if (!currentSession) {
+      throw new Error(`冲突会话 ${taskId} 不存在`);
+    }
+    if (hasMappingErrorsInSession(currentSession)) {
+      throw new Error("存在映射错误，只能中止冲突合并；请先修正 GitLab 源文件后重新打开冲突");
+    }
     if (strategy === "discard") {
       const snapshot = await this.abortConflictMerge(taskId);
       return { session: null, snapshot };

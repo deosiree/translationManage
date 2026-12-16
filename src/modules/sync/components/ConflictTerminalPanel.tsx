@@ -12,7 +12,7 @@ interface ConflictTerminalPanelProps {
   onAppendLogs: (
     logs: readonly { text: string; tone: "info" | "command" | "error" }[]
   ) => Promise<void>;
-  onAbortMerge: () => Promise<void>;
+  onRequestAbortMerge: () => void;
 }
 
 export function ConflictTerminalPanel({
@@ -22,17 +22,20 @@ export function ConflictTerminalPanel({
   permissions,
   onCollapsedChange,
   onAppendLogs,
-  onAbortMerge,
+  onRequestAbortMerge,
 }: ConflictTerminalPanelProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [input, setInput] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [logsCleared, setLogsCleared] = useState(false);
 
   const shortcuts = [
     { label: "状态", cmd: "git status" },
     { label: "差异", cmd: "git diff --stat" },
     { label: "获取", cmd: `git fetch origin ${branch}` },
     { label: "历史查询", cmd: `git log --oneline --decorate -n 20 origin/${branch}` },
+    { label: "合并", cmd: `git merge --no-edit origin/${branch}` },
+    { label: "暂存", cmd: `git stash push -u -m "sync/${branch}"` },
     { label: "拉取", cmd: `git pull --no-rebase origin ${branch}` },
     { label: "推送", cmd: `git push origin ${branch}` },
     { label: "中止合并", cmd: "git merge --abort" },
@@ -52,9 +55,10 @@ export function ConflictTerminalPanel({
       permissions,
     });
     setNotice(result.toastMessage ?? null);
+    setLogsCleared(false);
     await onAppendLogs(result.logs);
     if (result.action === "abort_merge") {
-      await onAbortMerge();
+      onRequestAbortMerge();
     }
   }
 
@@ -77,6 +81,16 @@ export function ConflictTerminalPanel({
               {s.label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => {
+              setLogsCleared(true);
+              setNotice(null);
+            }}
+            className="rounded border border-slate-600 bg-slate-700 px-2 py-0.5 text-[10px] text-slate-200 hover:bg-slate-600 cursor-pointer"
+          >
+            清空输出
+          </button>
           <button
             type="button"
             aria-label={collapsed ? "展开终端" : "折叠终端"}
@@ -107,7 +121,7 @@ export function ConflictTerminalPanel({
             aria-live="polite"
             className="min-h-0 flex-1 overflow-y-auto space-y-1 font-mono text-[11px] leading-relaxed"
           >
-            {session.terminalLogs.map((line) => (
+            {(logsCleared ? [] : session.terminalLogs).map((line) => (
               <div
                 key={line.id}
                 className={

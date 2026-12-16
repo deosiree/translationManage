@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { queryClient } from "@/app/queryClient";
 import { createAppRouter } from "@/app/router";
@@ -54,9 +54,13 @@ describe("modules/sync SyncPage V3 integration", () => {
     expect(screen.queryByRole("region", { name: "绑定详情" })).not.toBeInTheDocument();
 
     // Failed task inspection modal & retry
-    fireEvent.click(screen.getByRole("button", { name: "查看报错" }));
-    expect(await screen.findByRole("dialog", { name: "同步任务失败" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "查看报错" })[0]);
+    const failedDialog = await screen.findByRole("dialog", { name: "同步任务失败" });
+    expect(failedDialog).toBeInTheDocument();
+    const retryButtons = screen.getAllByRole("button", { name: "重试" });
+    fireEvent.click(retryButtons[retryButtons.length - 1]);
+    const retryPreview = await screen.findByRole("dialog", { name: "确认写库" });
+    fireEvent.click(within(retryPreview).getByRole("button", { name: "关闭" }));
     expect(screen.queryByRole("dialog", { name: "同步任务失败" })).not.toBeInTheDocument();
 
     // Pending commit validation & submission
@@ -92,12 +96,12 @@ describe("modules/sync SyncPage V3 integration", () => {
     expect(
       screen.getByRole("separator", { name: "调整合并更改与自动采用列表高度" })
     ).toBeInTheDocument();
-    expect(screen.getByText("合并更改 (40)").parentElement?.querySelector("ul")).toHaveClass(
-      "overflow-y-auto"
-    );
-    expect(screen.getByText("更改（自动采用 20）").parentElement?.querySelector("ul")).toHaveClass(
-      "overflow-y-auto"
-    );
+    expect(
+      screen.getByText("合并更改 (40)").closest("button")?.parentElement?.querySelector("ul")
+    ).toHaveClass("overflow-y-auto");
+    expect(
+      screen.getByText("更改（自动采用 20）").closest("button")?.parentElement?.querySelector("ul")
+    ).toHaveClass("overflow-y-auto");
     expect(screen.getByLabelText("面包屑导航")).toHaveTextContent(
       "合并冲突（mon-cn-1.12.0 · mon-cn-1.12.1）"
     );
@@ -105,6 +109,7 @@ describe("modules/sync SyncPage V3 integration", () => {
     fireEvent.click(screen.getByRole("button", { name: "选择语种" }));
     fireEvent.click(screen.getByLabelText("英文"));
     fireEvent.click(screen.getByLabelText("中文"));
+    fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
     const filteredLanguages = new Set(
       screen
         .getAllByRole("row")
@@ -169,12 +174,16 @@ describe("modules/sync SyncPage V3 integration", () => {
 
     // Resolve file 1 and file 2, then execute sync -> Pull Preview
     fireEvent.click(screen.getByRole("button", { name: "全部接受传入" }));
+    const fileConfirm1 = await screen.findByRole("dialog", { name: "确认当前模块操作" });
+    fireEvent.click(within(fileConfirm1).getByRole("button", { name: "确认操作" }));
     const completeBtn1 = screen.getByRole("button", { name: "完成本文件合并" });
     await waitFor(() => expect(completeBtn1).toBeEnabled());
     fireEvent.click(completeBtn1);
     expect(await screen.findByText("已完成")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "全部接受传入" }));
+    const fileConfirm2 = await screen.findByRole("dialog", { name: "确认当前模块操作" });
+    fireEvent.click(within(fileConfirm2).getByRole("button", { name: "确认操作" }));
     const completeBtn2 = screen.getByRole("button", { name: "完成本文件合并" });
     await waitFor(() => expect(completeBtn2).toBeEnabled());
     fireEvent.click(completeBtn2);
