@@ -1,6 +1,8 @@
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { EntriesJumpSearch } from "@/shared/contracts/dashboardJump";
+import { resolveEntriesJumpSearch } from "@/shared/contracts/dashboardJump";
 import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 import { EntryFilterBar } from "../components/EntryFilterBar";
 import { EntryProductTree } from "../components/EntryProductTree";
@@ -13,10 +15,62 @@ import { useEntriesWorkspace } from "../hooks/useEntriesWorkspace";
 
 export function EntriesPage() {
   const navigate = useNavigate();
-  const search = useSearch({ strict: false }) as { product?: string };
+  const search = useSearch({ strict: false }) as EntriesJumpSearch;
   const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
-  const ws = useEntriesWorkspace(search.product);
+  const selectedIdsSignature = search.selectedIds?.join(",");
+  const resolvedJump = useMemo(
+    () =>
+      resolveEntriesJumpSearch({
+        product: search.product,
+        onlySelected: search.onlySelected,
+        from: search.from,
+        filterSummary: search.filterSummary,
+        selectionRef: search.selectionRef,
+        selectedIds: selectedIdsSignature ? selectedIdsSignature.split(",") : undefined,
+      }),
+    [
+      search.product,
+      search.onlySelected,
+      search.from,
+      search.filterSummary,
+      search.selectionRef,
+      selectedIdsSignature,
+    ]
+  );
+  const ws = useEntriesWorkspace({
+    productId: resolvedJump.productId,
+    entryIds: resolvedJump.entryIds,
+    onlySelected: resolvedJump.onlySelected,
+    fromDashboard: resolvedJump.fromDashboard,
+    filterSummary: resolvedJump.filterSummary,
+  });
   const [commitNote, setCommitNote] = useState("");
+
+  function clearJumpSearch(productId: string) {
+    if (
+      ws.isJumpSelectionActive ||
+      search.onlySelected ||
+      search.selectionRef ||
+      search.selectedIds?.length
+    ) {
+      void navigate({ to: "/entries", search: { product: productId }, replace: true });
+    }
+  }
+
+  function handleExitJumpSelection() {
+    ws.exitJumpSelection();
+    void navigate({ to: "/entries", search: { product: ws.selectedProductId }, replace: true });
+  }
+
+  function handleSelectProduct(productId: string) {
+    void ws.selectProduct(productId);
+    clearJumpSearch(productId);
+  }
+
+  function handleSelectModule(productId: string, moduleName: string) {
+    void ws.selectModule(productId, moduleName);
+    clearJumpSearch(productId);
+  }
 
   useEffect(() => {
     setSubLabel(ws.selectedProduct?.name ?? null);
@@ -36,18 +90,18 @@ export function EntriesPage() {
   }
 
   return (
-    <section className="flex h-full min-h-0 items-stretch gap-4 overflow-hidden">
+    <section className="flex h-full min-h-0 min-w-0 items-stretch gap-4 overflow-hidden">
       <EntryProductTree
         tree={ws.tree}
         selectedProductId={ws.selectedProductId}
         selectedModuleName={ws.selectedModuleName}
         selectedProductIds={ws.selectedProductIds}
-        onSelectProduct={ws.selectProduct}
-        onSelectModule={ws.selectModule}
+        onSelectProduct={handleSelectProduct}
+        onSelectModule={handleSelectModule}
         loading={ws.loadingTree}
       />
 
-      <div className="flex flex-1 min-w-0 min-h-0 flex-col gap-3 overflow-hidden">
+      <div className="flex flex-1 min-h-0 min-w-0 flex-col gap-3 overflow-hidden">
         {ws.banner && (
           <div
             role={ws.banner.tone === "error" ? "alert" : "status"}
@@ -95,6 +149,41 @@ export function EntriesPage() {
               >
                 <X className="h-3.5 w-3.5" />
               </button>
+            </div>
+          </div>
+        )}
+
+        {ws.isJumpSelectionActive && ws.jumpIncludeIds && (
+          <div className="shrink-0">
+            <div
+              role="status"
+              className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs text-indigo-900 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div>
+                <div className="font-semibold">
+                  已从首页仪表盘带入 {ws.jumpIncludeIds.length}{" "}
+                  条问题词条（当前仅展示带入项，已默认勾选）
+                </div>
+                {ws.jumpMeta?.filterSummary && (
+                  <div className="mt-1 text-indigo-700">来源摘要：{ws.jumpMeta.filterSummary}</div>
+                )}
+              </div>
+              <div className="flex items-center gap-3">
+                <Link
+                  to="/dashboard"
+                  search={{ product: ws.selectedProductId }}
+                  className="font-medium text-indigo-700 hover:underline"
+                >
+                  返回首页仪表盘
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleExitJumpSelection}
+                  className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 font-medium text-indigo-800 hover:bg-indigo-100"
+                >
+                  退出仅看选中，恢复全部词条
+                </button>
+              </div>
             </div>
           </div>
         )}

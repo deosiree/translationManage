@@ -1,123 +1,133 @@
 import type { DashboardCompletenessBreakdown, DashboardCompletenessScope } from "../domain/types";
 
-interface CompletenessCardProps {
+interface Props {
   activeScope: DashboardCompletenessScope;
   completeness: Record<DashboardCompletenessScope, DashboardCompletenessBreakdown>;
-  selectedModuleName: string | null;
   onChangeScope: (scope: DashboardCompletenessScope) => void;
-  onSelectModule: (moduleName: string) => void;
 }
 
-const SCOPE_TABS: readonly { id: DashboardCompletenessScope; title: string }[] = [
-  { id: "internal_zh", title: "中文词条（内部实现 · 过滤中文）" },
-  { id: "third_party", title: "其他词条（第三方库 · Qt英文译中文）" },
-];
+function rateText(rate: number): string {
+  return `${rate.toFixed(1)}%`;
+}
 
-export function CompletenessCard({
-  activeScope,
-  completeness,
-  selectedModuleName,
-  onChangeScope,
-  onSelectModule,
-}: CompletenessCardProps) {
-  const current = completeness[activeScope];
-
+/** Stripe 风进度条行：正向百分比 + 悬浮明细（翻译 / 总数）。 */
+function CompletionBar({
+  label,
+  rate,
+  translated,
+  total,
+  emphasis,
+}: {
+  label: string;
+  rate: number;
+  translated: number;
+  total: number;
+  emphasis?: boolean;
+}) {
+  const detail = `翻译 ${translated} / ${total}`;
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-slate-900">1. 翻译完整度</h3>
-        <span className="text-[11px] text-slate-500">{current.subtitle}</span>
+    <div className="grid h-5 grid-cols-[2.6rem_1fr_3.4rem] items-center gap-3" title={detail}>
+      <span
+        className={
+          emphasis ? "text-[11.5px] font-semibold text-slate-900" : "text-[11.5px] text-slate-500"
+        }
+      >
+        {label}
+      </span>
+      <div
+        role="progressbar"
+        aria-label={`${label}完整度，${detail}`}
+        aria-valuenow={rate}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        className="h-1.5 overflow-hidden rounded-full bg-slate-200/70"
+      >
+        <div
+          className={
+            emphasis
+              ? "h-full rounded-full bg-gradient-to-r from-blue-600 to-blue-400"
+              : "h-full rounded-full bg-blue-500"
+          }
+          style={{ width: `${rate}%` }}
+        />
       </div>
-
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="翻译完整度范围切换">
-        {SCOPE_TABS.map((tab) => {
-          const isActive = activeScope === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => onChangeScope(tab.id)}
-              className={`rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
-                isActive
-                  ? "border-blue-600 bg-blue-50 text-blue-700"
-                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-              }`}
-            >
-              {tab.title}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 items-start">
-        <div className="lg:col-span-7 space-y-2.5">
-          <div className="flex flex-wrap items-baseline gap-3">
-            <span className="text-2xl font-bold text-slate-900">{current.overallRate}%</span>
-            <span className="text-xs text-slate-600">
-              总词条 {current.totalEntries} 条 · 缺译{" "}
-              <strong className="text-amber-700">{current.missingEntries}</strong> 条 · 模块覆盖{" "}
-              {current.coveredModules} / {current.totalModules}
-            </span>
-          </div>
-
-          <div className="space-y-2">
-            {current.languages.map((lang) => (
-              <div key={lang.language} className="grid grid-cols-12 items-center gap-2 text-xs">
-                <span className="col-span-4 truncate font-mono text-slate-700">{lang.label}</span>
-                <div className="col-span-5 h-2.5 overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className={`h-full rounded-full ${
-                      lang.completionRate >= 98
-                        ? "bg-emerald-500"
-                        : lang.completionRate >= 90
-                          ? "bg-blue-500"
-                          : "bg-amber-500"
-                    }`}
-                    style={{ width: `${lang.completionRate}%` }}
-                  />
-                </div>
-                <span className="col-span-3 text-right font-semibold text-slate-800">
-                  {lang.completionRate}%
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="lg:col-span-5 rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2 text-xs">
-          <div className="font-medium text-slate-800">模块覆盖详情（点击未翻模块下钻）</div>
-          <div className="text-slate-600 leading-relaxed">
-            <span className="font-medium text-emerald-700">已翻：</span>
-            {current.translatedModules.length > 0 ? current.translatedModules.join("、") : "暂无"}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-medium text-red-700">未翻：</span>
-            {current.untranslatedModules.length > 0 ? (
-              current.untranslatedModules.map((mod) => {
-                const isSelected = selectedModuleName === mod;
-                return (
-                  <button
-                    key={mod}
-                    type="button"
-                    onClick={() => onSelectModule(mod)}
-                    className={`rounded px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
-                      isSelected
-                        ? "bg-red-600 text-white"
-                        : "bg-red-50 text-red-700 border border-red-200 hover:bg-red-100"
-                    }`}
-                  >
-                    {mod}
-                  </button>
-                );
-              })
-            ) : (
-              <span className="text-slate-500">无</span>
-            )}
-          </div>
-        </div>
-      </div>
+      <span
+        className={
+          emphasis
+            ? "text-right text-[11.5px] font-semibold tabular-nums text-slate-900"
+            : "text-right text-[11.5px] font-medium tabular-nums text-slate-700"
+        }
+      >
+        {rateText(rate)}
+      </span>
     </div>
+  );
+}
+
+export function CompletenessCard({ activeScope, completeness, onChangeScope }: Props) {
+  const current = completeness[activeScope];
+  const translated = Math.max(0, current.totalEntries - current.missingEntries);
+  const overallDetail = `翻译 ${translated} / ${current.totalEntries}`;
+  const tabs: readonly { id: DashboardCompletenessScope; label: string }[] = [
+    { id: "internal_zh", label: "中文词条" },
+    { id: "third_party", label: "其他词条" },
+  ];
+  return (
+    <section className="h-full flex flex-col gap-3.5 rounded-2xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,41,0.04),0_12px_28px_-22px_rgba(15,23,41,0.28)]">
+      <div className="flex items-start justify-between gap-3">
+        <h3 className="text-[13px] font-semibold text-slate-900">翻译完整度</h3>
+        <div className="text-right leading-none">
+          <strong className="block text-[26px] font-semibold tracking-tight tabular-nums text-slate-900">
+            {rateText(current.overallRate)}
+          </strong>
+          <em className="mt-1.5 block text-[11px] font-medium not-italic tabular-nums text-slate-500">
+            {overallDetail}
+          </em>
+        </div>
+      </div>
+      <div
+        className="inline-flex w-fit gap-0.5 rounded-[9px] bg-slate-100 p-[3px]"
+        role="tablist"
+        aria-label="翻译完整度范围切换"
+      >
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeScope === tab.id}
+            onClick={() => onChangeScope(tab.id)}
+            className={`rounded-[7px] px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+              activeScope === tab.id
+                ? "bg-white text-slate-900 shadow-sm"
+                : "text-slate-500 hover:text-slate-900"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+        <CompletionBar
+          label="总体"
+          rate={current.overallRate}
+          translated={translated}
+          total={current.totalEntries}
+          emphasis
+        />
+        {/* 语种继续扩展时只在列表内滚动：固定列表高度，卡片高度恒定不膨胀 */}
+        <div className="h-[4.75rem] min-h-0 space-y-1 overflow-y-auto pr-1 [scrollbar-width:thin]">
+          {current.languages.map((language) => (
+            <CompletionBar
+              key={language.language}
+              label={language.label}
+              rate={language.completionRate}
+              translated={language.translatedCount}
+              total={language.totalCount}
+            />
+          ))}
+        </div>
+      </div>
+    </section>
   );
 }

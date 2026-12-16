@@ -1,153 +1,203 @@
-import { Link } from "@tanstack/react-router";
 import type {
-  DashboardDataSource,
-  DashboardIssueRuleId,
   DashboardQualitySnapshot,
+  DashboardReviewBucket,
   DashboardReviewStatusId,
 } from "../domain/types";
 
-interface CredibilityAndReviewCardsProps {
-  source: DashboardDataSource;
+interface Props {
   credibility: DashboardQualitySnapshot["credibility"];
   reviewSummary?: DashboardQualitySnapshot["reviewSummary"];
-  activeRuleId: DashboardIssueRuleId | null;
-  activeReviewStatusId: DashboardReviewStatusId | null;
-  onSelectRule: (ruleId: DashboardIssueRuleId) => void;
-  onSelectReviewStatus: (statusId: DashboardReviewStatusId) => void;
+  totalEntries?: number;
 }
 
-export function CredibilityAndReviewCards({
-  source,
-  credibility,
-  reviewSummary,
-  activeRuleId,
-  activeReviewStatusId,
-  onSelectRule,
-  onSelectReviewStatus,
-}: CredibilityAndReviewCardsProps) {
-  const blockingBuckets = credibility.buckets.filter((b) => b.severity === "blocking");
-  const reportOnlyBuckets = credibility.buckets.filter((b) => b.severity === "report_only");
-  const showReviewCard = source === "db" && Boolean(reviewSummary);
+const REVIEW_TONE: Readonly<
+  Record<DashboardReviewStatusId, { bar: string; dot: string; text: string; soft: string }>
+> = {
+  pending_review: {
+    bar: "bg-amber-400",
+    dot: "bg-amber-400",
+    text: "text-amber-600",
+    soft: "bg-amber-50/60",
+  },
+  approved: {
+    bar: "bg-emerald-500",
+    dot: "bg-emerald-500",
+    text: "text-emerald-600",
+    soft: "bg-emerald-50/60",
+  },
+  rejected: {
+    bar: "bg-rose-500",
+    dot: "bg-rose-500",
+    text: "text-rose-600",
+    soft: "bg-rose-50/60",
+  },
+};
 
+function rateText(rate: number): string {
+  return `${rate.toFixed(1)}%`;
+}
+
+/** 审核态展示顺序：待审核 → 审核不通过 → 审核通过。 */
+const REVIEW_ORDER: readonly DashboardReviewStatusId[] = ["pending_review", "rejected", "approved"];
+
+function sortReviewBuckets(buckets: readonly DashboardReviewBucket[]): DashboardReviewBucket[] {
+  const rank = (id: DashboardReviewStatusId) => {
+    const index = REVIEW_ORDER.indexOf(id);
+    return index === -1 ? REVIEW_ORDER.length : index;
+  };
+  return [...buckets].sort((left, right) => rank(left.statusId) - rank(right.statusId));
+}
+
+/** Stripe 风占比行：标签 + 数量 + 正向百分比。 */
+function ShareRow({
+  label,
+  count,
+  total,
+  dotClass,
+  detail,
+}: {
+  label: string;
+  count: number;
+  total: number;
+  dotClass?: string;
+  detail: string;
+}) {
+  const rate = total ? (count * 100) / total : 0;
   return (
-    <div className="space-y-4">
-      <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-900">2. 翻译可信度（Eval #1 体检）</h3>
-          <span className="text-[11px] text-slate-500">点击规则项可过滤下方词条明细</span>
-        </div>
+    <div
+      title={detail}
+      className="grid grid-cols-[1fr_auto_3.2rem] items-baseline gap-2.5 py-0.5 text-[11.5px]"
+    >
+      <span className="flex items-center gap-1.5 text-slate-500">
+        {dotClass && <i className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`} />}
+        {label}
+      </span>
+      <span className="font-semibold tabular-nums text-slate-900">{count}</span>
+      <span className="text-right font-medium tabular-nums text-slate-400">{rateText(rate)}</span>
+    </div>
+  );
+}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div className="rounded-lg border border-red-200 bg-red-50/70 p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-red-800">阻断项（占位符/字符/空格）</span>
-              <span className="text-base font-bold text-red-700">
-                {credibility.blockingTotal} 条
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {blockingBuckets.map((bucket) => {
-                const isSelected = activeRuleId === bucket.ruleId;
-                return (
-                  <button
-                    key={bucket.ruleId}
-                    type="button"
-                    title={bucket.description}
-                    onClick={() => onSelectRule(bucket.ruleId)}
-                    className={`rounded-md px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
-                      isSelected
-                        ? "bg-red-700 text-white"
-                        : "bg-white text-red-800 border border-red-200 hover:bg-red-100"
-                    }`}
-                  >
-                    {bucket.label} ({bucket.count})
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-amber-900">
-                仅报告项（纯度/消歧/缺译）
-              </span>
-              <span className="text-base font-bold text-amber-800">
-                {credibility.reportOnlyTotal} 条
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {reportOnlyBuckets.map((bucket) => {
-                const isSelected = activeRuleId === bucket.ruleId;
-                return (
-                  <button
-                    key={bucket.ruleId}
-                    type="button"
-                    title={bucket.description}
-                    onClick={() => onSelectRule(bucket.ruleId)}
-                    className={`rounded-md px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
-                      isSelected
-                        ? "bg-amber-700 text-white"
-                        : "bg-white text-amber-900 border border-amber-200 hover:bg-amber-100"
-                    }`}
-                  >
-                    {bucket.label} ({bucket.count})
-                  </button>
-                );
-              })}
-            </div>
+export function CredibilityAndReviewCards({ credibility, reviewSummary, totalEntries }: Props) {
+  const blocking = credibility.buckets.filter((item) => item.severity === "blocking");
+  const report = credibility.buckets.filter((item) => item.severity === "report_only");
+  // 审核桶覆盖全部词条：合计恒等于总词条数，与「翻译完整度」口径一致。
+  const bucketTotal = (reviewSummary?.buckets ?? []).reduce((sum, item) => sum + item.count, 0);
+  const denominator = reviewSummary?.total ?? bucketTotal;
+  const approvedCount =
+    reviewSummary?.buckets.find((item) => item.statusId === "approved")?.count ?? 0;
+  const consistentTotal =
+    totalEntries !== undefined && totalEntries > 0 ? totalEntries : denominator;
+  const passRate = consistentTotal ? (approvedCount * 100) / consistentTotal : 0;
+  // 可信度正向口径：总词条 - 命中可信度问题的去重词条数（flaggedTotal，跨规则去重）
+  const flaggedTotal =
+    credibility.flaggedTotal ?? credibility.blockingTotal + credibility.reportOnlyTotal;
+  const trustedCount = Math.max(0, consistentTotal - flaggedTotal);
+  const trustedRate = consistentTotal ? (trustedCount * 100) / consistentTotal : 0;
+  const groupSum = (rows: typeof blocking) => rows.reduce((sum, row) => sum + row.count, 0);
+  const reviewBuckets = reviewSummary ? sortReviewBuckets(reviewSummary.buckets) : [];
+  return (
+    <>
+      <section className="h-full flex flex-col gap-3.5 rounded-2xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,41,0.04),0_12px_28px_-22px_rgba(15,23,41,0.28)]">
+        <div className="flex items-start justify-between gap-3">
+          <h3 className="text-[13px] font-semibold text-slate-900">翻译可信度</h3>
+          <div className="text-right leading-none">
+            <strong className="block text-[26px] font-semibold tracking-tight tabular-nums text-slate-900">
+              {rateText(trustedRate)}
+            </strong>
+            <em className="mt-1.5 block text-[11px] font-medium not-italic tabular-nums text-slate-500">
+              可信 {trustedCount} / {consistentTotal}
+            </em>
           </div>
         </div>
-      </div>
-
-      {showReviewCard && reviewSummary && (
-        <section
-          aria-label="DB 审核状态检查"
-          className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <h3 className="text-sm font-semibold text-indigo-950">3. DB 审核状态检查</h3>
-              <span className="rounded bg-indigo-100 px-2 py-0.5 text-[11px] font-medium text-indigo-800">
-                共 {reviewSummary.total} 条待治理
-              </span>
+        <div className="flex flex-col gap-2.5">
+          {[
+            { label: "阻断项", rows: blocking, dot: "bg-rose-500" },
+            { label: "仅报告项", rows: report, dot: "bg-amber-400" },
+          ].map((group) => (
+            <div key={group.label} className="flex flex-col gap-0.5">
+              <div className="flex items-baseline justify-between gap-2 border-b border-slate-100 pb-1.5">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                  <i className={`h-1.5 w-1.5 rounded-full ${group.dot}`} />
+                  {group.label}
+                </span>
+                <span className="text-[11px] font-medium tabular-nums text-slate-500">
+                  {groupSum(group.rows)} ·{" "}
+                  {rateText(consistentTotal ? (groupSum(group.rows) * 100) / consistentTotal : 0)}
+                </span>
+              </div>
+              {group.rows.map((row) => (
+                <ShareRow
+                  key={row.ruleId}
+                  label={row.label}
+                  count={row.count}
+                  total={consistentTotal}
+                  detail={`${row.description}：${row.count} / ${consistentTotal} 词条`}
+                />
+              ))}
             </div>
-            <Link
-              to="/glossary"
-              search={{ view: "entry-qa" }}
-              className="text-xs font-medium text-indigo-700 hover:underline"
-            >
-              前往术语库消警 →
-            </Link>
+          ))}
+        </div>
+      </section>
+      {reviewSummary && (
+        <section className="h-full flex flex-col gap-3.5 rounded-2xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,41,0.04),0_12px_28px_-22px_rgba(15,23,41,0.28)]">
+          <div className="flex items-start justify-between gap-3">
+            <h3 className="text-[13px] font-semibold text-slate-900">审核状态</h3>
+            <div className="text-right leading-none">
+              <strong className="block text-[26px] font-semibold tracking-tight tabular-nums text-slate-900">
+                {rateText(passRate)}
+              </strong>
+              <em className="mt-1.5 block text-[11px] font-medium not-italic tabular-nums text-slate-500">
+                通过 {approvedCount} / {consistentTotal}
+              </em>
+            </div>
           </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {reviewSummary.buckets.map((bucket) => {
-              const isSelected = activeReviewStatusId === bucket.statusId;
+          <div className="grid grid-cols-3 gap-2">
+            {reviewBuckets.map((row) => {
+              const tone = REVIEW_TONE[row.statusId];
+              const rate = consistentTotal ? (row.count * 100) / consistentTotal : 0;
               return (
-                <button
-                  key={bucket.statusId}
-                  type="button"
-                  title={bucket.description}
-                  onClick={() => onSelectReviewStatus(bucket.statusId)}
-                  className={`rounded-lg border p-2.5 text-left cursor-pointer transition-colors ${
-                    isSelected
-                      ? "border-indigo-600 bg-indigo-600 text-white"
-                      : "border-indigo-200 bg-white text-slate-800 hover:bg-indigo-50"
-                  }`}
+                <div
+                  key={row.statusId}
+                  title={`${row.description}：${row.count} / ${consistentTotal} 词条`}
+                  className={`flex flex-col gap-1 rounded-[11px] border border-slate-200 p-2.5 ${tone.soft}`}
                 >
-                  <div
-                    className={`text-[11px] ${isSelected ? "text-indigo-100" : "text-slate-500"}`}
+                  <span className="text-[11px] text-slate-500">{row.label}</span>
+                  <strong
+                    className={`text-[21px] font-semibold leading-none tracking-tight tabular-nums ${tone.text}`}
                   >
-                    {bucket.label}
-                  </div>
-                  <div className="text-base font-bold mt-0.5">{bucket.count}</div>
-                </button>
+                    {row.count}
+                  </strong>
+                  <span className="text-[11px] font-medium tabular-nums text-slate-400">
+                    {rateText(rate)}
+                  </span>
+                </div>
               );
             })}
           </div>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex h-2 gap-0.5 overflow-hidden rounded-full">
+              {reviewBuckets.map((row) => (
+                <div
+                  key={row.statusId}
+                  title={`${row.label} ${row.count}`}
+                  className={`h-full rounded-full ${REVIEW_TONE[row.statusId].bar}`}
+                  style={{
+                    width: `${consistentTotal ? (row.count * 100) / consistentTotal : 0}%`,
+                  }}
+                />
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-x-3.5 gap-y-1 text-[10.5px] font-medium tabular-nums text-slate-400">
+              {reviewBuckets.map((row) => (
+                <span key={row.statusId}>
+                  {row.label} {rateText(consistentTotal ? (row.count * 100) / consistentTotal : 0)}
+                </span>
+              ))}
+            </div>
+          </div>
         </section>
       )}
-    </div>
+    </>
   );
 }

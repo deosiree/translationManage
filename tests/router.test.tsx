@@ -54,7 +54,7 @@ describe("app/router guards", () => {
       </QueryClientProvider>
     );
 
-    expect(await screen.findByText("版本概览")).toBeInTheDocument();
+    expect(await screen.findByLabelText("面包屑导航")).toHaveTextContent("首页");
     expect(router.state.location.pathname).toBe("/dashboard");
     const breadcrumb = screen.getByLabelText("面包屑导航");
     expect(breadcrumb).toHaveTextContent("工作台");

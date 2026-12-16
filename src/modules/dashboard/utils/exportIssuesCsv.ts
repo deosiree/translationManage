@@ -1,28 +1,25 @@
 import type { DashboardDataSource, DashboardIssueRow } from "../domain/types";
-
 export interface ExportIssuesCsvMeta {
   productName: string;
   source: DashboardDataSource;
   branch?: string;
   rangeLabel?: string;
 }
-
 function escapeCsvCell(value: string): string {
   const normalized = value.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  if (/[",\n]/.test(normalized)) {
-    return `"${normalized.replace(/"/g, '""')}"`;
-  }
-  return normalized;
+  const safe = normalized !== "-" && /^[=+\-@\t]/.test(normalized) ? `'${normalized}` : normalized;
+  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
-
-function formatSeverityLabel(row: DashboardIssueRow): string {
-  return row.severity === "blocking" ? "阻断" : "仅报告";
+function dimensionLabel(row: DashboardIssueRow): string {
+  return row.dimension === "completeness"
+    ? "完整性"
+    : row.dimension === "credibility"
+      ? "可信度"
+      : "审核状态";
 }
-
-function formatSyncStateLabel(row: DashboardIssueRow): string {
-  return row.syncState === "synced" ? "已同步DB" : "待同步(Git未入库)";
+function syncLabel(row: DashboardIssueRow): string {
+  return row.syncState === "synced" ? "已同步" : "待同步";
 }
-
 export function buildIssuesCsv(
   rows: readonly DashboardIssueRow[],
   meta: ExportIssuesCsvMeta
@@ -30,66 +27,79 @@ export function buildIssuesCsv(
   const headers = [
     "产品",
     "视角",
-    "分支/断面",
-    "格式",
-    "词条范围",
-    "模块",
-    "逻辑文件名",
-    "仓库相对路径",
-    "原文(Source)",
+    "分支/版本",
+    "类型",
+    "检查维度",
+    "语种",
+    "规则",
+    "审核状态",
+    "问题原因",
+    "词条",
+    "英文",
+    "俄文",
+    "西文",
+    "中文",
+    "缺项语言",
+    "文件名",
+    "DB 同步状态",
     "tag",
     "comment",
-    "源码定位",
-    "语种",
-    "当前译文",
-    "检查类别",
-    "规则/审核项",
-    "分级",
-    "问题原因",
-    "DB同步状态",
+    "相对路径",
+    "全部定位",
+    "属性明细",
     "词条ID",
   ];
-
-  const sourceLabel = meta.source === "git" ? "Git端(发包基准)" : "DB端(日常治理)";
-  const branchText =
-    meta.source === "git"
-      ? [meta.branch, meta.rangeLabel].filter(Boolean).join(" / ") || "-"
-      : "DB当前工作区";
-
-  const lines: string[] = [headers.map(escapeCsvCell).join(",")];
-
+  const sourceLabel = meta.source === "git" ? "Git 端" : "DB 端";
+  const versionLabel =
+    [meta.branch, meta.rangeLabel].filter(Boolean).join(" / ") ||
+    (meta.source === "db" ? "DB 最新工作区" : "-");
+  const lines = [headers.map(escapeCsvCell).join(",")];
   for (const row of rows) {
-    const scopeLabel =
-      row.completenessScope === "internal_zh" ? "中文词条(内部实现)" : "其他词条(第三方库)";
-    const categoryLabel = row.issueCategory === "eval" ? "翻译Eval体检" : "DB审核状态";
-    const cells = [
-      meta.productName,
-      sourceLabel,
-      branchText,
-      row.format.toUpperCase(),
-      scopeLabel,
-      row.moduleName,
-      row.fileName,
-      row.relativePath,
-      row.sourceText,
-      row.tag,
-      row.comment,
-      row.locations.join("; "),
-      row.languageLabel,
-      row.translation,
-      categoryLabel,
-      row.ruleLabel,
-      formatSeverityLabel(row),
-      row.reason,
-      formatSyncStateLabel(row),
-      row.entryId ?? "",
-    ];
-    lines.push(cells.map(escapeCsvCell).join(","));
+    lines.push(
+      [
+        meta.productName,
+        sourceLabel,
+        versionLabel,
+        row.format.toUpperCase(),
+        dimensionLabel(row),
+        row.languageLabel,
+        row.dimension === "credibility" ? row.ruleLabel : "",
+        row.dimension === "review" ? row.ruleLabel : "",
+        row.reason,
+        row.sourceText,
+        row.translations.english ?? "",
+        row.translations.russian ?? "",
+        row.translations.spanish ?? "",
+        row.translations.chinese ?? "",
+        (row.missingLanguages && row.missingLanguages.length > 0
+          ? row.missingLanguages.map((code) =>
+              code === "english"
+                ? "英文"
+                : code === "russian"
+                  ? "俄文"
+                  : code === "spanish"
+                    ? "西文"
+                    : "中文"
+            )
+          : row.dimension === "completeness"
+            ? [row.languageLabel]
+            : []
+        ).join("、"),
+        row.fileName,
+        syncLabel(row),
+        row.tag,
+        row.comment,
+        row.relativePath,
+        row.locations.join("; "),
+        row.attributes,
+        row.entryId ?? "",
+      ]
+        .map(escapeCsvCell)
+        .join(",")
+    );
   }
-
   return `\uFEFF${lines.join("\r\n")}`;
 }
-
 export function downloadIssuesCsv(
   rows: readonly DashboardIssueRow[],
   meta: ExportIssuesCsvMeta
@@ -97,7 +107,6 @@ export function downloadIssuesCsv(
   const content = buildIssuesCsv(rows, meta);
   const safeProduct = meta.productName.replace(/[^a-zA-Z0-9._-]+/g, "_");
   const filename = `translation-issues-${safeProduct}-${meta.source}.csv`;
-
   if (typeof document !== "undefined" && typeof URL.createObjectURL === "function") {
     const blob = new Blob([content], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -109,6 +118,5 @@ export function downloadIssuesCsv(
     link.remove();
     URL.revokeObjectURL(url);
   }
-
   return { filename, content };
 }
