@@ -41,6 +41,31 @@ describe("entries MockEntriesAdapter", () => {
     expect(emptyRes.items).toEqual([]);
   });
 
+  it("filters by includeIds using exact entry IDs", async () => {
+    const adapter = new MockEntriesAdapter();
+    const all = await adapter.queryEntries({
+      productId: "prod-develop",
+      filter: {},
+      page: 1,
+      pageSize: 3,
+    });
+    const first = all.items[0];
+    const third = all.items[2];
+    expect(first).toBeDefined();
+    expect(third).toBeDefined();
+    if (!first || !third) return;
+
+    const included = await adapter.queryEntries({
+      productId: "prod-develop",
+      filter: { includeIds: [first.id, third.id, `${first.id}-extra`] },
+      page: 1,
+      pageSize: 20,
+    });
+
+    expect(included.items.map((entry) => entry.id)).toEqual([first.id, third.id]);
+    expect(included.total).toBe(2);
+  });
+
   it("filters by combination including byte length and stores lightweight patches", async () => {
     const adapter = new MockEntriesAdapter();
     const filtered = await adapter.queryEntries({

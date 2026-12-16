@@ -1,10 +1,5 @@
-import type {
-  DashboardFilterQuery,
-  DashboardPreviewSnapshot,
-  DashboardProjectOption,
-} from "./types";
+import type { DashboardQualityQuery, DashboardQualitySnapshot } from "./types";
 
 export interface DashboardPort {
-  listProjectOptions(): Promise<DashboardProjectOption[]>;
-  getPreviewSnapshot(query: DashboardFilterQuery): Promise<DashboardPreviewSnapshot>;
+  getQualitySnapshot(query: DashboardQualityQuery): Promise<DashboardQualitySnapshot>;
 }

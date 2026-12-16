@@ -8,8 +8,22 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { LoginPage, NotPermissionPage, resolveSafeRedirect, useAuthStore } from "@/modules/auth";
+import type { ConfigTabId } from "@/modules/config/domain/types";
 import type { DashboardDataSource } from "@/modules/dashboard";
+import type { EntriesJumpSearch } from "@/shared/contracts/dashboardJump";
 import { WorkspaceLayout } from "@/shared/layout/WorkspaceLayout";
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+const CONFIG_TAB_IDS: readonly ConfigTabId[] = [
+  "tasks",
+  "users",
+  "roles",
+  "dictionaries",
+  "environment",
+];
 
 function NotFoundView() {
   return (
@@ -97,10 +111,10 @@ const dashboardRoute = createRoute({
   path: "/dashboard",
   validateSearch: (
     search: Record<string, unknown>
-  ): { project?: string; source?: DashboardDataSource; branch?: string } => ({
-    project: typeof search.project === "string" ? search.project : undefined,
+  ): { product?: string; source?: DashboardDataSource; version?: string } => ({
+    product: nonEmptyString(search.product) ?? nonEmptyString(search.project),
     source: search.source === "git" || search.source === "db" ? search.source : undefined,
-    branch: typeof search.branch === "string" ? search.branch : undefined,
+    version: nonEmptyString(search.version),
   }),
   component: lazyRouteComponent(
     () => import("@/modules/dashboard/pages/DashboardPage"),
@@ -112,7 +126,7 @@ const syncRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/sync",
   validateSearch: (search: Record<string, unknown>): { product?: string } => ({
-    product: typeof search.product === "string" ? search.product : undefined,
+    product: nonEmptyString(search.product),
   }),
   component: lazyRouteComponent(() => import("@/modules/sync/pages/SyncPage"), "SyncPage"),
 });
@@ -120,9 +134,32 @@ const syncRoute = createRoute({
 const entriesRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/entries",
-  validateSearch: (search: Record<string, unknown>): { product?: string } => ({
-    product: typeof search.product === "string" ? search.product : undefined,
-  }),
+  validateSearch: (search: Record<string, unknown>): EntriesJumpSearch => {
+    const selectedIds = Array.isArray(search.selectedIds)
+      ? search.selectedIds
+          .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+          .map((id) => id.trim())
+      : typeof search.selectedIds === "string"
+        ? search.selectedIds
+            .split(",")
+            .map((id) => id.trim())
+            .filter(Boolean)
+        : undefined;
+    return {
+      product: nonEmptyString(search.product),
+      selectedIds: selectedIds?.length ? selectedIds : undefined,
+      selectionRef: nonEmptyString(search.selectionRef),
+      onlySelected:
+        search.onlySelected === true ||
+        search.onlySelected === "true" ||
+        search.onlySelected === 1 ||
+        search.onlySelected === "1"
+          ? true
+          : undefined,
+      from: search.from === "dashboard" ? "dashboard" : undefined,
+      filterSummary: nonEmptyString(search.filterSummary),
+    };
+  },
   component: lazyRouteComponent(() => import("@/modules/entries/pages/EntriesPage"), "EntriesPage"),
 });
 
@@ -181,6 +218,10 @@ const glossaryRoute = createRoute({
 const configRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/config",
+  validateSearch: (search: Record<string, unknown>): { product?: string; tab?: ConfigTabId } => ({
+    product: nonEmptyString(search.product),
+    tab: CONFIG_TAB_IDS.find((tab) => tab === search.tab),
+  }),
   component: lazyRouteComponent(() => import("@/modules/config/pages/ConfigPage"), "ConfigPage"),
 });
 

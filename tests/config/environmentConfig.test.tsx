@@ -53,4 +53,24 @@ describe("modules/config environment tab", () => {
     expect(mockSwitch).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("button", { name: "重置全部 Mock 数据" })).toBeInTheDocument();
   });
+
+  it("initializes the selected tab from validated route search", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    const router = createAppRouter(
+      createMemoryHistory({
+        initialEntries: ["/config?product=prod-develop&tab=environment"],
+      })
+    );
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByRole("tab", { name: /环境配置/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    expect(screen.getByText("来自首页仪表盘 · 当前配置关注产品：develop")).toBeInTheDocument();
+  });
 });

@@ -1,5 +1,5 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hasPermission, useAuthStore } from "@/modules/auth";
 import {
   getProductSelection,
@@ -98,11 +98,44 @@ export interface EntriesBanner {
 
 export type PreTranslateTarget = { mode: "batch" } | { mode: "single"; entry: EntryRecord } | null;
 
-export function useEntriesWorkspace(initialProductId?: string) {
+export interface EntriesWorkspaceInitialOptions {
+  productId?: string;
+  entryIds?: readonly string[];
+  onlySelected?: boolean;
+  fromDashboard?: boolean;
+  filterSummary?: string;
+}
+
+export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOptions) {
+  const initialOptions = typeof initial === "string" ? { productId: initial } : (initial ?? {});
+  const initProductId = initialOptions.productId?.trim() || undefined;
+  const entryIdsSignature = initialOptions.entryIds?.join(",") ?? "";
+  const initEntryIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          entryIdsSignature
+            .split(",")
+            .map((id) => id.trim())
+            .filter(Boolean)
+        )
+      ),
+    [entryIdsSignature]
+  );
+  const initOnlySelected = Boolean(initialOptions.onlySelected);
+  const initFromDashboard = Boolean(initialOptions.fromDashboard);
+  const initFilterSummary = initialOptions.filterSummary?.trim() || undefined;
+  const jumpSignature = JSON.stringify([
+    initProductId,
+    initOnlySelected,
+    initFromDashboard,
+    initEntryIds,
+    initFilterSummary,
+  ]);
   const queryClient = useQueryClient();
   const user = useAuthStore((state) => state.user);
   const canReview = hasPermission(user, "entries:review");
-  const [selectedProductId, setSelectedProductId] = useState(initialProductId || "prod-develop");
+  const [selectedProductId, setSelectedProductId] = useState(initProductId || "prod-develop");
   const [selectionByProduct, setSelectionByProduct] = useState<MultiProductSelection>(
     () => new Map()
   );
@@ -116,6 +149,12 @@ export function useEntriesWorkspace(initialProductId?: string) {
   const [appliedFilter, setAppliedFilter] = useState<EntryQueryFilter>({});
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const [jumpIncludeIds, setJumpIncludeIds] = useState<string[] | null>(null);
+  const [jumpMeta, setJumpMeta] = useState<{
+    fromDashboard: boolean;
+    filterSummary?: string;
+  } | null>(null);
+  const lastAppliedJumpRef = useRef<string | null>(null);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [preTranslateTarget, setPreTranslateTarget] = useState<PreTranslateTarget>(null);
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
@@ -162,13 +201,34 @@ export function useEntriesWorkspace(initialProductId?: string) {
   });
   const allProducts = useMemo(() => collectProducts(treeQuery.data ?? []), [treeQuery.data]);
   useEffect(() => {
-    if (!initialProductId || !treeQuery.data) return;
-    if (findProductNode(treeQuery.data, initialProductId)) {
-      setSelectedProductId(initialProductId);
+    if (!treeQuery.data || lastAppliedJumpRef.current === jumpSignature) return;
+    const [productId, onlySelected, fromDashboard, entryIds, filterSummary] = JSON.parse(
+      jumpSignature
+    ) as [string | undefined, boolean, boolean, string[], string | undefined];
+    const matched = productId ? findProductNode(treeQuery.data, productId) : null;
+    if (matched) setSelectedProductId(matched.id);
+    if (onlySelected && entryIds.length > 0 && matched) {
+      setSelectedModuleByProduct((current) => {
+        const next = new Map(current);
+        next.delete(matched.id);
+        return next;
+      });
+      setJumpIncludeIds(entryIds);
+      setJumpMeta({ fromDashboard, filterSummary });
+      setSelectionByProduct((current) =>
+        setProductSelection(current, matched.id, {
+          mode: "include",
+          ids: new Set(entryIds),
+        })
+      );
       setPage(1);
       setEditingEntryId(null);
+    } else {
+      setJumpIncludeIds(null);
+      setJumpMeta(null);
     }
-  }, [initialProductId, treeQuery.data]);
+    lastAppliedJumpRef.current = jumpSignature;
+  }, [jumpSignature, treeQuery.data]);
 
   const visibleProductIds = useMemo(
     () =>
@@ -180,10 +240,15 @@ export function useEntriesWorkspace(initialProductId?: string) {
       new Map(
         visibleProductIds.map((productId) => [
           productId,
-          mergeFilter(appliedFilter, selectedModuleByProduct.get(productId)),
+          {
+            ...mergeFilter(appliedFilter, selectedModuleByProduct.get(productId)),
+            ...(productId === selectedProductId && jumpIncludeIds?.length
+              ? { includeIds: jumpIncludeIds }
+              : {}),
+          },
         ])
       ),
-    [visibleProductIds, appliedFilter, selectedModuleByProduct]
+    [visibleProductIds, selectedProductId, appliedFilter, selectedModuleByProduct, jumpIncludeIds]
   );
   const productQueries = useQueries({
     queries: visibleProductIds.map((productId) => ({
@@ -315,6 +380,8 @@ export function useEntriesWorkspace(initialProductId?: string) {
       setPage(1);
       setEditingEntryId(null);
       setBanner(null);
+      setJumpIncludeIds(null);
+      setJumpMeta(null);
     },
     [materializeProductSelection]
   );
@@ -326,9 +393,20 @@ export function useEntriesWorkspace(initialProductId?: string) {
       setPage(1);
       setEditingEntryId(null);
       setBanner(null);
+      setJumpIncludeIds(null);
+      setJumpMeta(null);
     },
     [materializeProductSelection]
   );
+  const exitJumpSelection = useCallback(() => {
+    setJumpIncludeIds(null);
+    setJumpMeta(null);
+    setSelectionByProduct((current) =>
+      setProductSelection(current, selectedProductId, createEmptySelection())
+    );
+    setPage(1);
+    setEditingEntryId(null);
+  }, [selectedProductId]);
   const materializeAllSelections = useCallback(async () => {
     const selectedProducts = [...selectionByProduct.keys()];
     const selections = await Promise.all(
@@ -603,6 +681,10 @@ export function useEntriesWorkspace(initialProductId?: string) {
     tree: treeQuery.data ?? [],
     loadingTree: treeQuery.isLoading,
     selectedProductId,
+    jumpIncludeIds,
+    isJumpSelectionActive: Boolean(jumpIncludeIds?.length),
+    jumpMeta,
+    exitJumpSelection,
     selectedProduct,
     selectedProductIds: [...selection.keys()],
     selectedModuleName,
