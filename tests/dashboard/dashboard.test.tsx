@@ -42,7 +42,9 @@ describe("dashboard quality workspace", () => {
     expect(screen.getByLabelText("选择历史版本")).toHaveValue("git-latest");
     expect(screen.getByRole("button", { name: "检查维度" })).toHaveTextContent("全部（2项）");
     expect(screen.getByRole("tab", { name: "问题详情" })).toHaveAttribute("aria-selected", "true");
+    // Git 端没有审核状态数据：审核详情页签保留渲染但置灰禁用
     expect(screen.getByRole("tab", { name: "审核详情" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "审核详情" })).toBeDisabled();
     expect(screen.getByText("翻译可信度")).toBeInTheDocument();
     expect(screen.queryByText("产品状态树")).not.toBeInTheDocument();
     expect(screen.queryByText(/Git 交付态|DB 编辑态|Eval #1|点击规则项/)).not.toBeInTheDocument();
@@ -362,6 +364,104 @@ describe("dashboard quality workspace", () => {
       expect.stringMatching(/^审核不通过 /),
       expect.stringMatching(/^审核通过 /),
     ]);
+  });
+  it("uses deduplicated group totals on the credibility card", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    renderAt("/dashboard?product=prod-develop&source=db");
+    await ready();
+    const snapshot = await getDashboardPort().getQualitySnapshot({
+      productId: "prod-develop",
+      source: "db",
+    });
+    const card = screen.getByRole("heading", { name: "翻译可信度" }).closest("section");
+    if (!card) throw new Error("Expected the credibility card");
+    expect(snapshot.credibility.blockingTotal).toBe(50);
+    expect(snapshot.credibility.reportOnlyTotal).toBe(34);
+    // 分组头用去重词条口径（50 / 34），不是按规则桶求和（51 / 35）
+    expect(within(card).getByText("阻断项").textContent).toContain("阻断项");
+    expect(within(card).getByText("阻断项").parentElement?.textContent).toContain("50");
+    expect(within(card).getByText("仅报告项").parentElement?.textContent).toContain("34");
+    expect(within(card).getByText("阻断项").parentElement?.textContent).not.toContain("51");
+  });
+  it("shows review rows with multi-language gaps, and approves carry none", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    const snapshot = await getDashboardPort().getQualitySnapshot({
+      productId: "prod-develop",
+      source: "db",
+    });
+    const multi = snapshot.reviewDetails.filter((row) => (row.missingLanguages?.length ?? 0) > 1);
+    expect(multi).toHaveLength(143);
+    const approved = snapshot.reviewDetails.filter((row) => row.reviewStatusId === "approved");
+    expect(approved).toHaveLength(286);
+    expect(approved.every((row) => (row.missingLanguages?.length ?? 0) === 0)).toBe(true);
+    expect(approved.every((row) => row.reason === "已完成审核")).toBe(true);
+    // 审核详情默认勾选待审核 + 审核不通过 = 715
+    const defaultRows = snapshot.reviewDetails.filter((row) => row.reviewStatusId !== "approved");
+    expect(defaultRows).toHaveLength(715);
+  });
+  it("keeps selection per tab and only clears the current tab", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    renderAt("/dashboard?product=prod-develop&source=db");
+    await ready();
+    // 问题详情勾 1 条
+    fireEvent.click(screen.getAllByRole("checkbox", { name: /选择问题词条/ })[0] as HTMLElement);
+    expect(screen.getByText(/已选 1 词条/)).toBeInTheDocument();
+    // 切审核详情：不显示问题详情的已选；勾 1 条并清空
+    fireEvent.click(screen.getByRole("tab", { name: "审核详情" }));
+    expect(screen.queryByText(/已选 1 词条/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("checkbox", { name: /选择问题词条/ })[0] as HTMLElement);
+    expect(screen.getByText(/已选 1 词条/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "清空已选" }));
+    expect(screen.queryByText(/已选 \d+ 词条/)).not.toBeInTheDocument();
+    // 切回问题详情：原选中仍保留
+    fireEvent.click(screen.getByRole("tab", { name: "问题详情" }));
+    expect(screen.getByText(/已选 1 词条/)).toBeInTheDocument();
+  });
+  it("removes the scope filter from the review tab", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    renderAt("/dashboard?product=prod-develop&source=db");
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "展示条件" }));
+    expect(screen.getByText("词条范围", { selector: "label" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(screen.getByRole("tab", { name: "审核详情" }));
+    fireEvent.click(screen.getByRole("button", { name: "展示条件" }));
+    expect(screen.queryByText("词条范围", { selector: "label" })).not.toBeInTheDocument();
+  });
+  it("shows the review-tab export message without the problem count", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    renderAt("/dashboard?product=prod-develop&source=db");
+    await ready();
+    fireEvent.click(screen.getByRole("tab", { name: "审核详情" }));
+    fireEvent.click(screen.getAllByRole("checkbox", { name: /选择问题词条/ })[0] as HTMLElement);
+    fireEvent.click(screen.getByRole("button", { name: "导出" }));
+    expect(screen.getByRole("status")).toHaveTextContent(/^已导出 1 词条到 /);
+    expect(screen.getByRole("status")).not.toHaveTextContent("问题");
+  });
+  it("shows Git-side completeness and credibility values", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    renderAt("/dashboard?product=prod-develop&source=git");
+    await ready();
+    const snapshot = await getDashboardPort().getQualitySnapshot({
+      productId: "prod-develop",
+      source: "git",
+    });
+    expect(snapshot.missingTranslationEntries).toBe(18);
+    expect(snapshot.completeness.internal_zh.missingEntries).toBe(18);
+    expect(snapshot.completeness.internal_zh.overallRate).toBe(98.2);
+    expect(snapshot.credibility.flaggedTotal).toBe(90);
+    expect(snapshot.credibility.blockingTotal).toBe(58);
+    expect(snapshot.credibility.reportOnlyTotal).toBe(39);
+    const completenessCard = screen.getByRole("heading", { name: "翻译完整度" }).closest("section");
+    if (!completenessCard) throw new Error("Expected the completeness card");
+    expect(within(completenessCard).getByText("98.2%", { selector: "strong" })).toBeInTheDocument();
+    expect(within(completenessCard).getByText("翻译 983 / 1001")).toBeInTheDocument();
+    const credibilityCard = screen.getByRole("heading", { name: "翻译可信度" }).closest("section");
+    if (!credibilityCard) throw new Error("Expected the credibility card");
+    expect(within(credibilityCard).getByText("91.0%", { selector: "strong" })).toBeInTheDocument();
+    expect(within(credibilityCard).getByText("可信 911 / 1001")).toBeInTheDocument();
+    // Git 端没有审核状态卡片
+    expect(screen.queryByRole("heading", { name: "审核状态" })).not.toBeInTheDocument();
   });
   it("shows positive credibility rates without the removed subtitle", async () => {
     await useAuthStore.getState().quickLogin("admin");

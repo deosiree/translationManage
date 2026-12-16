@@ -139,9 +139,14 @@ function createReviewRows(
     const languageLabel =
       language === "english" ? "英文" : language === "russian" ? "俄文" : "西文";
     // 审核行可对应多个缺项语种：每 5 行多带一个语种，单元格显示「英文、俄文」，筛选任一语种都能命中。
+    // 审核通过的行不再携带缺项语种与待确认原因；approved 行的 missingLanguages 固定为空数组。
     const secondLanguage = (["english", "russian", "spanish"] as const)[(i + 1) % 3];
     const missingLanguages =
-      i % 5 === 0 ? ([language, secondLanguage] as const) : ([language] as const);
+      statusId === "approved"
+        ? ([] as const)
+        : i % 5 === 0
+          ? ([language, secondLanguage] as const)
+          : ([language] as const);
     const missingLabels = missingLanguages.map((item) =>
       item === "english" ? "英文" : item === "russian" ? "俄文" : "西文"
     );
@@ -177,7 +182,10 @@ function createReviewRows(
       reviewStatusId: statusId,
       severity: "report_only",
       ruleLabel: reviewStatusLabel(statusId),
-      reason: `${reviewStatusLabel(statusId)}：需要确认${missingLabels.map((label) => `${label}翻译`).join("、")}`,
+      reason:
+        statusId === "approved"
+          ? "已完成审核"
+          : `${reviewStatusLabel(statusId)}：需要确认${missingLabels.map((label) => `${label}翻译`).join("、")}`,
       syncState: "synced",
     });
   }
@@ -387,9 +395,7 @@ export class MockDashboardAdapter implements DashboardPort {
       const scopeIssues = all.filter(
         (row) => row.dimension === "completeness" && row.completenessScope === scope
       );
-      const missingEntryIds = new Set(
-        scopeIssues.flatMap((row) => (row.entryId ? [row.entryId] : []))
-      );
+      const missingEntryIds = new Set(scopeIssues.map(entryKeyOfRow));
       const totalEntries = product.entryCount;
       const missingEntries = missingEntryIds.size;
       return {
@@ -417,20 +423,14 @@ export class MockDashboardAdapter implements DashboardPort {
                   : "中文",
           translatedCount:
             totalEntries -
-            new Set(
-              scopeIssues
-                .filter((row) => row.language === language)
-                .flatMap((row) => (row.entryId ? [row.entryId] : []))
-            ).size,
+            new Set(scopeIssues.filter((row) => row.language === language).map(entryKeyOfRow)).size,
           totalCount: totalEntries,
           completionRate: totalEntries
             ? Number(
                 (
                   ((totalEntries -
                     new Set(
-                      scopeIssues
-                        .filter((row) => row.language === language)
-                        .flatMap((row) => (row.entryId ? [row.entryId] : []))
+                      scopeIssues.filter((row) => row.language === language).map(entryKeyOfRow)
                     ).size) /
                     totalEntries) *
                   100

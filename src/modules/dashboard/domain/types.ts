@@ -118,7 +118,7 @@ export interface DashboardQualitySnapshot {
   isEmptyProduct: boolean;
   jumpCapability: DashboardJumpCapability;
   completeness: Record<DashboardCompletenessScope, DashboardCompletenessBreakdown>;
-  /** 翻译完整度卡片顶部口径：全产品去重后的缺翻译词条数（两个范围取并集，不重复计数）。 */
+  /** 全产品去重缺翻译词条数（含待同步词条，两个范围取并集，不重复计数）。 */
   missingTranslationEntries: number;
   credibility: {
     blockingTotal: number;

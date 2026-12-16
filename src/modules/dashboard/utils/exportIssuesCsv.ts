@@ -39,7 +39,7 @@ export function buildIssuesCsv(
     "俄文",
     "西文",
     "中文",
-    "缺项语言",
+    "缺项语种",
     "文件名",
     "DB 同步状态",
     "tag",
