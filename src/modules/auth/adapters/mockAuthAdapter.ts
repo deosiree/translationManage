@@ -26,6 +26,8 @@ const PRESET_PROFILES: Record<
     roleNames: ["系统管理员"],
     isAdmin: true,
     permissions: [
+      "entries:read",
+      "entries:edit",
       "entries:review",
       "glossary:switchScope",
       "glossary:delete",
@@ -41,7 +43,13 @@ const PRESET_PROFILES: Record<
     department: "测试部",
     roleNames: ["术语审核员"],
     isAdmin: false,
-    permissions: ["entries:review", "glossary:switchScope", "sync:read", "sync:conflict"],
+    permissions: [
+      "entries:read",
+      "entries:review",
+      "glossary:switchScope",
+      "sync:read",
+      "sync:conflict",
+    ],
   },
   translator: {
     username: "translator",
@@ -49,7 +57,7 @@ const PRESET_PROFILES: Record<
     department: "通用平台部",
     roleNames: ["翻译员"],
     isAdmin: false,
-    permissions: ["sync:read", "sync:execute"],
+    permissions: ["entries:read", "entries:edit", "sync:read", "sync:execute"],
   },
 };
 

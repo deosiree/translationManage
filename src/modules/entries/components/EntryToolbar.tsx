@@ -1,4 +1,13 @@
-import { ArrowRightLeft, Columns3, Download, GitCommitVertical, Languages, X } from "lucide-react";
+import {
+  ArrowRightLeft,
+  Columns3,
+  Download,
+  Languages,
+  Layers,
+  RefreshCw,
+  Upload,
+  X,
+} from "lucide-react";
 import { useState } from "react";
 import { type EntryColumnKey, TABLE_COLUMN_DEFS } from "../domain/constants";
 
@@ -11,12 +20,21 @@ interface EntryToolbarProps {
   visibleColumns: readonly EntryColumnKey[];
   onVisibleColumnsChange: (next: EntryColumnKey[]) => void;
   onClearSelection: () => void;
-  onOpenCommit: () => void;
   onOpenPreTranslate: () => void;
+  canEdit: boolean;
   canReview: boolean;
   onOpenReview: () => void;
   onOpenExport: () => void;
+  onOpenImport: () => void;
   onGoSync: () => void;
+  /** 聚合状态：null = 取消聚合（默认）。 */
+  aggregateFields: readonly string[] | null;
+  onOpenAggregateConfig: () => void;
+  onCancelAggregate: () => void;
+  onOpenSimilarity: () => void;
+  onRefresh: () => void;
+  refreshing?: boolean;
+  disabled?: boolean;
 }
 
 export function EntryToolbar({
@@ -28,15 +46,24 @@ export function EntryToolbar({
   visibleColumns,
   onVisibleColumnsChange,
   onClearSelection,
-  onOpenCommit,
   onOpenPreTranslate,
+  canEdit,
   canReview,
   onOpenReview,
   onOpenExport,
+  onOpenImport,
   onGoSync,
+  aggregateFields,
+  onOpenAggregateConfig,
+  onCancelAggregate,
+  onOpenSimilarity,
+  onRefresh,
+  refreshing = false,
+  disabled = false,
 }: EntryToolbarProps) {
   const [colsOpen, setColsOpen] = useState(false);
   const colSet = new Set(visibleColumns);
+  const aggregating = aggregateFields !== null && aggregateFields.length > 0;
 
   function toggleCol(key: EntryColumnKey) {
     if (colSet.has(key)) {
@@ -52,6 +79,17 @@ export function EntryToolbar({
         <span className="text-slate-600">
           共 <strong className="text-slate-900">{total}</strong> 条
         </span>
+
+        {dirtyCount > 0 && (
+          <button
+            type="button"
+            onClick={onGoSync}
+            title="前往同步管理查看未提交改动"
+            className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-amber-800 font-medium hover:bg-amber-100 cursor-pointer"
+          >
+            <span>未提交改动 {dirtyCount} 条 · 前往同步管理 →</span>
+          </button>
+        )}
 
         {selectedCount > 0 && (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-blue-700 font-medium">
@@ -81,21 +119,9 @@ export function EntryToolbar({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        {dirtyCount > 0 && (
-          <button
-            type="button"
-            title="冻结本地 DB 修改，供同步管理与对应 Git 远端分支做 Diff 对比"
-            onClick={onOpenCommit}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 cursor-pointer transition-colors"
-          >
-            <GitCommitVertical className="h-3.5 w-3.5" />
-            <span>提交（{dirtyCount}）</span>
-          </button>
-        )}
-
         <button
           type="button"
-          disabled={total === 0}
+          disabled={total === 0 || disabled || !canEdit}
           onClick={onOpenPreTranslate}
           className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40 cursor-pointer"
         >
@@ -116,12 +142,62 @@ export function EntryToolbar({
 
         <button
           type="button"
-          disabled={total === 0}
+          disabled={total === 0 || disabled}
           onClick={onOpenExport}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
         >
           <Download className="h-3.5 w-3.5" />
           <span>导出</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={onOpenImport}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+        >
+          <Upload className="h-3.5 w-3.5" />
+          <span>导入</span>
+        </button>
+
+        <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white">
+          <button
+            type="button"
+            disabled={total === 0}
+            onClick={onOpenAggregateConfig}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-40 ${
+              aggregating ? "text-indigo-700" : "text-slate-700"
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            <span>聚合</span>
+          </button>
+          <button
+            type="button"
+            disabled={!aggregating}
+            onClick={onCancelAggregate}
+            className="border-l border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-40 cursor-pointer"
+          >
+            取消聚合
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenSimilarity}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+        >
+          <span>相似推荐</span>
+        </button>
+
+        <button
+          type="button"
+          title="拉取并更新当前产品快照"
+          onClick={onRefresh}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+          <span>拉取</span>
         </button>
 
         <button

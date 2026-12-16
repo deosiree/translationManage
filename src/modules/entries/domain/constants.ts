@@ -1,4 +1,13 @@
-import type { EntryLanguageCode, EntryStatus, TranslateStatus } from "./types";
+import type {
+  AggregateFieldOption,
+  EntryLanguageCode,
+  EntryStatus,
+  MachineTranslateEngine,
+  PreTranslateFileTabId,
+  PreTranslateSourceId,
+  ReviewStatus,
+  TranslateStatus,
+} from "./types";
 
 export interface LanguageOption {
   code: EntryLanguageCode;
@@ -14,6 +23,14 @@ export const ENTRY_LANGUAGES: readonly LanguageOption[] = [
   { code: "chinese", label: "中文", shortLabel: "中" },
 ];
 
+/** 每语种审核状态（三态）。 */
+export const REVIEW_STATUS_OPTIONS: readonly { value: ReviewStatus; label: string }[] = [
+  { value: "pending_review", label: "待审核" },
+  { value: "approved", label: "审核通过" },
+  { value: "rejected", label: "审核不通过" },
+];
+
+/** 历史单状态标签（兼容筛选与展示）。 */
 export const TRANSLATE_STATUS_OPTIONS: readonly { value: TranslateStatus; label: string }[] = [
   { value: "translated", label: "已翻译" },
   { value: "untranslated", label: "未翻译" },
@@ -27,10 +44,16 @@ export const ENTRY_STATUS_OPTIONS: readonly { value: EntryStatus; label: string 
   { value: "disabled", label: "禁用" },
 ];
 
+export const COMPLETENESS_OPTIONS: readonly { value: "complete" | "missing"; label: string }[] = [
+  { value: "complete", label: "完整" },
+  { value: "missing", label: "缺失" },
+];
+
 export type FilterConditionKey =
   | "entry"
   | "language"
-  | "translateStatus"
+  | "completeness"
+  | "reviewStatus"
   | "translate"
   | "entryStatus"
   | "tag"
@@ -49,7 +72,8 @@ export interface FilterConditionDef {
 export const FILTER_CONDITION_DEFS: readonly FilterConditionDef[] = [
   { key: "entry", label: "词条", defaultVisible: true },
   { key: "language", label: "翻译语种", defaultVisible: true },
-  { key: "translateStatus", label: "翻译状态", defaultVisible: true },
+  { key: "completeness", label: "完整度", defaultVisible: true },
+  { key: "reviewStatus", label: "审核状态", defaultVisible: true },
   { key: "translate", label: "翻译结果", defaultVisible: true },
   { key: "entryStatus", label: "词条状态", defaultVisible: true },
   { key: "tag", label: "tag", defaultVisible: false },
@@ -60,8 +84,13 @@ export const FILTER_CONDITION_DEFS: readonly FilterConditionDef[] = [
   { key: "updater", label: "修改人", defaultVisible: false },
 ];
 
+/**
+ * 表格列：语种翻译列与语种审核状态列成对出现（Spec §3、C-03）。
+ * 列 key 形如 `english`（翻译）与 `review:english`（该语种审核状态）。
+ */
 export type EntryColumnKey =
   | "index"
+  | "source"
   | "entry"
   | "comment"
   | "english"
@@ -69,7 +98,7 @@ export type EntryColumnKey =
   | "spanish"
   | "french"
   | "chinese"
-  | "translateStatus"
+  | `review:${EntryLanguageCode}`
   | "tag"
   | "entrySource"
   | "diFileName"
@@ -85,14 +114,19 @@ export interface TableColumnDef {
 
 export const TABLE_COLUMN_DEFS: readonly TableColumnDef[] = [
   { key: "index", label: "序号", defaultVisible: true, required: true },
+  { key: "source", label: "产品/分支", defaultVisible: true },
   { key: "entry", label: "词条", defaultVisible: true, required: true },
   { key: "comment", label: "Comment", defaultVisible: true },
   { key: "english", label: "英文翻译", defaultVisible: true },
+  { key: "review:english", label: "英文审核状态", defaultVisible: true },
   { key: "russian", label: "俄文翻译", defaultVisible: true },
+  { key: "review:russian", label: "俄文审核状态", defaultVisible: true },
   { key: "spanish", label: "西文翻译", defaultVisible: true },
+  { key: "review:spanish", label: "西文审核状态", defaultVisible: true },
   { key: "french", label: "法文翻译", defaultVisible: true },
+  { key: "review:french", label: "法文审核状态", defaultVisible: true },
   { key: "chinese", label: "中文翻译", defaultVisible: true },
-  { key: "translateStatus", label: "翻译状态", defaultVisible: true },
+  { key: "review:chinese", label: "中文审核状态", defaultVisible: true },
   { key: "tag", label: "tag", defaultVisible: false },
   { key: "entrySource", label: "词条来源", defaultVisible: false },
   { key: "diFileName", label: "辞典名称", defaultVisible: false },
@@ -106,3 +140,73 @@ export const DEFAULT_VISIBLE_FILTER_KEYS: readonly FilterConditionKey[] =
 export const DEFAULT_VISIBLE_COLUMN_KEYS: readonly EntryColumnKey[] = TABLE_COLUMN_DEFS.filter(
   (d) => d.defaultVisible || d.required
 ).map((d) => d.key);
+
+/** 预翻译五来源一级入口（FR-04）。 */
+export const PRETRANSLATE_SOURCES: readonly {
+  id: PreTranslateSourceId;
+  label: string;
+  hint: string;
+}[] = [
+  { id: "glossary", label: "基于术语库", hint: "按术语库身份证（词条 + Comment）命中" },
+  {
+    id: "file",
+    label: "基于文件",
+    hint: "普通文件按稳定标识匹配 / 聚合文件按聚合字段匹配",
+  },
+  { id: "product", label: "基于产品", hint: "优先 DB ID，其次词条身份证" },
+  { id: "machine", label: "基于机翻", hint: "单选机翻方式" },
+  { id: "combo", label: "基于组合", hint: "自定义或配置管理的组合方案" },
+];
+
+export const PRETRANSLATE_FILE_TABS: readonly { id: PreTranslateFileTabId; label: string }[] = [
+  { id: "plain", label: "普通文件" },
+  { id: "aggregate", label: "聚合文件" },
+];
+
+export const MACHINE_ENGINES: readonly { id: MachineTranslateEngine; label: string }[] = [
+  { id: "deepl", label: "DeepL" },
+  { id: "youdao", label: "有道" },
+  { id: "baidu", label: "百度" },
+  { id: "google", label: "Google" },
+  { id: "local", label: "本地模型" },
+  { id: "aggregate_priority", label: "综合优先级" },
+];
+
+/** 预翻译冲突/空白策略。 */
+export const CONFLICT_POLICY_OPTIONS = [
+  { value: "source", label: "来源" },
+  { value: "self", label: "自身" },
+] as const;
+
+export const BLANK_POLICY_OPTIONS = [
+  { value: "keep_blank", label: "保留空白" },
+  { value: "fill_non_blank", label: "用非空白填充" },
+] as const;
+
+/** 聚合默认字段「词条 + Tag + Comment」，每次打开都从默认开始、不记忆。 */
+export const DEFAULT_AGGREGATE_FIELD_KEYS: readonly string[] = ["entry", "tag", "comment"];
+
+export const AGGREGATE_FIELD_OPTIONS: readonly AggregateFieldOption[] = TABLE_COLUMN_DEFS.filter(
+  (def) => def.key !== "index"
+).map((def) => ({
+  key: def.key,
+  label: def.label,
+}));
+
+export const SNAPSHOT_MISSING_MESSAGE =
+  "当前产品缺少内容快照，操作区已临时禁用。是否要重新拉取并创建快照？";
+
+export const SNAPSHOT_REBASELINE_MESSAGE = "重新拉取完成并已做全量 hash 比较";
+
+export const VALIDATION_FAILED_EXPORT_NAME = "校验失败行.xlsx";
+
+export const QUALITY_RULE_NAMES: readonly string[] = [
+  "文件结构",
+  "全部/部分缺译",
+  "占位符一致性",
+  "异常字符",
+  "连续空格",
+  "翻译纯度",
+  "词条唯一性/实体消歧",
+  "字符长度限制",
+];

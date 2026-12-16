@@ -1,4 +1,10 @@
-import type { EntryRecord, EntryStatus, TranslateStatus } from "../domain/types";
+import type {
+  EntryLanguageCode,
+  EntryRecord,
+  EntryStatus,
+  ReviewStatus,
+  TranslateStatus,
+} from "../domain/types";
 import { LARGE_MOCK_PRODUCT_IDS } from "./productTreeSeed";
 
 const TOTAL_PER_LARGE_PRODUCT = 1001;
@@ -89,6 +95,37 @@ const STATUS_CYCLE: readonly TranslateStatus[] = [
   "approved",
 ];
 
+const REVIEW_CYCLE: readonly ReviewStatus[] = [
+  "pending_review",
+  "approved",
+  "pending_review",
+  "pending_review",
+  "rejected",
+  "approved",
+  "pending_review",
+];
+
+function buildReviewMap(
+  index: number,
+  translations: Record<EntryLanguageCode, string>
+): Record<EntryLanguageCode, ReviewStatus> {
+  const legacy = STATUS_CYCLE[index % STATUS_CYCLE.length] ?? "pending_review";
+  const english: ReviewStatus =
+    legacy === "approved" ? "approved" : legacy === "rejected" ? "rejected" : "pending_review";
+  const derived = (offset: number, lang: EntryLanguageCode): ReviewStatus => {
+    if (translations[lang].trim().length === 0) return "pending_review";
+    const value = REVIEW_CYCLE[(index + offset) % REVIEW_CYCLE.length];
+    return value ?? "pending_review";
+  };
+  return {
+    english,
+    russian: derived(2, "russian"),
+    spanish: derived(4, "spanish"),
+    french: derived(6, "french"),
+    chinese: "approved",
+  };
+}
+
 const UPDATERS: readonly string[] = ["张工", "李译", "王审", "刘工", "陈工"];
 
 const cache = new Map<string, readonly EntryRecord[]>();
@@ -104,6 +141,15 @@ function buildProductRecords(productId: string): readonly EntryRecord[] {
     const prefix = i === 0 ? "" : `[#${padded}] `;
     const isUntranslated = translateStatus === "untranslated";
 
+    const translations: Record<EntryLanguageCode, string> = {
+      chinese: `${prefix}${tpl.zh}`,
+      english: isUntranslated ? "" : `${prefix}${tpl.en}`,
+      russian: isUntranslated || i % 7 === 0 ? "" : `${prefix}${tpl.ru}`,
+      spanish: isUntranslated ? "" : `${prefix}${tpl.es}`,
+      french: isUntranslated || i % 11 === 0 ? "" : `${prefix}${tpl.fr}`,
+    };
+    const reviewByLanguage = buildReviewMap(i, translations);
+
     records.push({
       id: `${productId}-entry-${padded}`,
       productId,
@@ -111,6 +157,7 @@ function buildProductRecords(productId: string): readonly EntryRecord[] {
       entry: `${prefix}${tpl.zh}`,
       entryStatus,
       translateStatus,
+      reviewByLanguage,
       tag: tpl.tag,
       entrySource: tpl.source,
       diFileName: tpl.diFileName,
@@ -118,13 +165,8 @@ function buildProductRecords(productId: string): readonly EntryRecord[] {
       maxByte: 120,
       updater: UPDATERS[i % UPDATERS.length],
       updatedAt: `2026-12-${String((i % 14) + 1).padStart(2, "0")} 10:${String(i % 60).padStart(2, "0")}`,
-      translations: {
-        chinese: `${prefix}${tpl.zh}`,
-        english: isUntranslated ? "" : `${prefix}${tpl.en}`,
-        russian: isUntranslated || i % 7 === 0 ? "" : `${prefix}${tpl.ru}`,
-        spanish: isUntranslated ? "" : `${prefix}${tpl.es}`,
-        french: isUntranslated || i % 11 === 0 ? "" : `${prefix}${tpl.fr}`,
-      },
+      translations,
+      sourceProductPath: productId,
     });
   }
   return records;

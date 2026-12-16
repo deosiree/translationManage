@@ -18,6 +18,8 @@ interface EntryProductTreeProps {
   selectedProductIds: readonly string[];
   onSelectProduct: (productId: string) => void;
   onSelectModule: (productId: string, moduleName: string) => void;
+  onToggleProductCheck?: (productId: string) => void;
+  onClearProductChecks?: () => void;
   loading?: boolean;
 }
 
@@ -58,6 +60,8 @@ export function EntryProductTree({
   selectedProductIds,
   onSelectProduct,
   onSelectModule,
+  onToggleProductCheck,
+  onClearProductChecks,
   loading = false,
 }: EntryProductTreeProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -122,6 +126,16 @@ export function EntryProductTree({
               </button>
             ) : (
               <span className="w-5 shrink-0" style={{ marginLeft: `${depth * 12 + 4}px` }} />
+            )}
+            {isProduct && onToggleProductCheck && (
+              <input
+                type="checkbox"
+                aria-label={`多选产品 ${node.name}`}
+                checked={selectedProductIds.includes(node.id)}
+                onChange={() => onToggleProductCheck(node.id)}
+                onClick={(e) => e.stopPropagation()}
+                className="ml-1 shrink-0 cursor-pointer"
+              />
             )}
             <button
               type="button"
@@ -222,6 +236,19 @@ export function EntryProductTree({
         >
           <PanelLeftClose className="h-3.5 w-3.5" />
         </button>
+      </div>
+
+      <div className="flex items-center justify-between gap-1.5 px-1 text-[11px] text-slate-500">
+        <span>产品树多选</span>
+        {selectedProductIds.length > 0 && onClearProductChecks && (
+          <button
+            type="button"
+            onClick={onClearProductChecks}
+            className="text-blue-600 hover:underline cursor-pointer"
+          >
+            清空多选（{selectedProductIds.length}）
+          </button>
+        )}
       </div>
 
       <div className="relative">

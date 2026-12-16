@@ -1,40 +1,38 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hasPermission, useAuthStore } from "@/modules/auth";
-import {
-  getProductSelection,
-  type MultiProductSelection,
-  setProductSelection,
-} from "@/shared/selection/multiProductSelection";
+import type { AggregateGroup } from "@/shared/aggregate";
 import { getEntriesPort } from "../adapters";
+import type { PreTranslateConflictItem } from "../components/PreTranslateModal";
+import { getEntriesConfigView, isMissingTranslationBlocking } from "../domain/configConsume";
 import {
   DEFAULT_VISIBLE_COLUMN_KEYS,
   DEFAULT_VISIBLE_FILTER_KEYS,
   type EntryColumnKey,
   type FilterConditionKey,
 } from "../domain/constants";
+import type { ImportPreviewRow } from "../domain/port";
+import type { ConflictResolution } from "../domain/pretranslate";
 import {
   type CrossPageSelection,
   createEmptySelection,
-  type HeaderCheckState,
   isRowSelected,
-  resolveSelectedIds,
   toggleRowSelection,
 } from "../domain/selection";
+import { querySimilarity, type SimilarityQueryOutcome } from "../domain/similarity";
 import type {
   ActionScope,
   EntryEditablePatch,
   EntryLanguageCode,
   EntryQueryFilter,
   EntryRecord,
-  PreTranslateTabId,
+  PreTranslateConfig,
   ProductTreeNode,
-  TranslateStatus,
+  ReviewStatus,
 } from "../domain/types";
 
-const FILTER_PREF_KEY = "tm_entries_filter_prefs_v1";
-const COLUMN_PREF_KEY = "tm_entries_col_prefs_v1";
-const PAGE_SIZE_FOR_ACTIONS = 2000;
+const FILTER_PREF_KEY = "tm_entries_filter_prefs_v2";
+const COLUMN_PREF_KEY = "tm_entries_col_prefs_v2";
 
 function readStoredKeys<T extends string>(
   storageKey: string,
@@ -78,15 +76,47 @@ function collectProducts(nodes: readonly ProductTreeNode[]): ProductTreeNode[] {
   );
 }
 
-function mergeFilter(base: EntryQueryFilter, moduleName: string | undefined): EntryQueryFilter {
-  return moduleName === undefined ? base : { ...base, moduleNames: [moduleName] };
+function selectionCount(selection: CrossPageSelection, total: number): number {
+  if (selection.mode === "include") return selection.ids.size;
+  return Math.max(0, total - selection.excludedIds.size);
 }
 
-function selectionCount(selection: CrossPageSelection, total: number): number {
-  return selection.mode === "include"
-    ? selection.ids.size
-    : Math.max(0, total - selection.excludedIds.size);
-}
+const ALL_FILTER_KEYS: readonly FilterConditionKey[] = [
+  "entry",
+  "language",
+  "completeness",
+  "reviewStatus",
+  "translate",
+  "entryStatus",
+  "tag",
+  "entrySource",
+  "maxByteLimit",
+  "comment",
+  "diFileName",
+  "updater",
+];
+
+const ALL_COLUMN_KEYS: readonly EntryColumnKey[] = [
+  "index",
+  "source",
+  "entry",
+  "comment",
+  "english",
+  "review:english",
+  "russian",
+  "review:russian",
+  "spanish",
+  "review:spanish",
+  "french",
+  "review:french",
+  "chinese",
+  "review:chinese",
+  "tag",
+  "entrySource",
+  "diFileName",
+  "updater",
+  "updatedAt",
+];
 
 export interface EntriesBanner {
   text: string;
@@ -105,6 +135,10 @@ export interface EntriesWorkspaceInitialOptions {
   fromDashboard?: boolean;
   fromSync?: boolean;
   filterSummary?: string;
+}
+
+export interface GroupDetailState {
+  group: AggregateGroup<EntryRecord>;
 }
 
 export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOptions) {
@@ -137,12 +171,17 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   ]);
   const queryClient = useQueryClient();
   const user = useAuthStore((state) => state.user);
+  const canRead = hasPermission(user, "entries:read");
+  const canEdit = hasPermission(user, "entries:edit");
   const canReview = hasPermission(user, "entries:review");
+
+  const configView = getEntriesConfigView();
+  const blankPolicyDisabled = isMissingTranslationBlocking(configView.qualityRules);
+
   const [selectedProductId, setSelectedProductId] = useState(initProductId || "prod-develop");
-  const [selectionByProduct, setSelectionByProduct] = useState<MultiProductSelection>(
-    () => new Map()
-  );
-  const [knownTotalsByProduct, setKnownTotalsByProduct] = useState<ReadonlyMap<string, number>>(
+  /** 产品树多选（查询范围）；空数组时使用 selectedProductId 单选视图。 */
+  const [treeSelectedIds, setTreeSelectedIds] = useState<string[]>([]);
+  const [selectionByProduct, setSelectionByProduct] = useState<Map<string, CrossPageSelection>>(
     () => new Map()
   );
   const [selectedModuleByProduct, setSelectedModuleByProduct] = useState<
@@ -161,49 +200,38 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   const lastAppliedJumpRef = useRef<string | null>(null);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [preTranslateTarget, setPreTranslateTarget] = useState<PreTranslateTarget>(null);
+  const [preTranslateStage, setPreTranslateStage] = useState<"form" | "preview">("form");
+  const [preTranslateConflicts, setPreTranslateConflicts] = useState<PreTranslateConflictItem[]>(
+    []
+  );
+  const [preTranslateKeptBlank, setPreTranslateKeptBlank] = useState(0);
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
-  const [commitModalOpen, setCommitModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [similarityOpen, setSimilarityOpen] = useState(false);
+  const [similarityQuery, setSimilarityQuery] = useState("");
+  const [similarityOutcome, setSimilarityOutcome] = useState<SimilarityQueryOutcome | null>(null);
+  const [aggregateFields, setAggregateFields] = useState<string[] | null>(null);
+  const [aggregateConfigOpen, setAggregateConfigOpen] = useState(false);
+  const [groupDetail, setGroupDetail] = useState<GroupDetailState | null>(null);
   const [banner, setBanner] = useState<EntriesBanner | null>(null);
+  const [snapshotMissing, setSnapshotMissing] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
   const [visibleFilters, setVisibleFiltersState] = useState<FilterConditionKey[]>(() =>
-    readStoredKeys(FILTER_PREF_KEY, DEFAULT_VISIBLE_FILTER_KEYS, [
-      "entry",
-      "language",
-      "translateStatus",
-      "translate",
-      "entryStatus",
-      "tag",
-      "entrySource",
-      "maxByteLimit",
-      "comment",
-      "diFileName",
-      "updater",
-    ])
+    readStoredKeys(FILTER_PREF_KEY, DEFAULT_VISIBLE_FILTER_KEYS, ALL_FILTER_KEYS)
   );
   const [visibleColumns, setVisibleColumnsState] = useState<EntryColumnKey[]>(() =>
-    readStoredKeys(COLUMN_PREF_KEY, DEFAULT_VISIBLE_COLUMN_KEYS, [
-      "index",
-      "entry",
-      "comment",
-      "english",
-      "russian",
-      "spanish",
-      "french",
-      "chinese",
-      "translateStatus",
-      "tag",
-      "entrySource",
-      "diFileName",
-      "updater",
-      "updatedAt",
-    ])
+    readStoredKeys(COLUMN_PREF_KEY, DEFAULT_VISIBLE_COLUMN_KEYS, ALL_COLUMN_KEYS)
   );
 
   const treeQuery = useQuery({
     queryKey: ["entries", "tree"],
     queryFn: () => getEntriesPort().getProductTree(),
+    enabled: canRead,
   });
   const allProducts = useMemo(() => collectProducts(treeQuery.data ?? []), [treeQuery.data]);
+
   useEffect(() => {
     if (!treeQuery.data || lastAppliedJumpRef.current === jumpSignature) return;
     const [productId, onlySelected, fromDashboard, fromSync, entryIds, filterSummary] = JSON.parse(
@@ -219,12 +247,11 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
       });
       setJumpIncludeIds(entryIds);
       setJumpMeta({ fromDashboard, fromSync, filterSummary });
-      setSelectionByProduct((current) =>
-        setProductSelection(current, matched.id, {
-          mode: "include",
-          ids: new Set(entryIds),
-        })
-      );
+      setSelectionByProduct((current) => {
+        const next = new Map(current);
+        next.set(matched.id, { mode: "include", ids: new Set(entryIds) });
+        return next;
+      });
       setPage(1);
       setEditingEntryId(null);
     } else {
@@ -234,116 +261,142 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     lastAppliedJumpRef.current = jumpSignature;
   }, [jumpSignature, treeQuery.data]);
 
-  const visibleProductIds = useMemo(
-    () =>
-      allProducts.some((product) => product.id === selectedProductId) ? [selectedProductId] : [],
-    [allProducts, selectedProductId]
-  );
-  const queryFilters = useMemo(
-    () =>
-      new Map(
-        visibleProductIds.map((productId) => [
-          productId,
-          {
-            ...mergeFilter(appliedFilter, selectedModuleByProduct.get(productId)),
-            ...(productId === selectedProductId && jumpIncludeIds?.length
-              ? { includeIds: jumpIncludeIds }
-              : {}),
-          },
-        ])
-      ),
-    [visibleProductIds, selectedProductId, appliedFilter, selectedModuleByProduct, jumpIncludeIds]
-  );
-  const productQueries = useQueries({
-    queries: visibleProductIds.map((productId) => ({
-      queryKey: ["entries", "list", productId, queryFilters.get(productId), "all"],
-      enabled: true,
-      queryFn: () =>
-        getEntriesPort().queryEntries({
-          productId,
-          filter: queryFilters.get(productId) ?? appliedFilter,
-          page: 1,
-          pageSize: PAGE_SIZE_FOR_ACTIONS,
-        }),
-    })),
+  /** 查询范围产品：树多选优先，否则聚焦的单产品。 */
+  const queryProductIds = useMemo(() => {
+    const known = new Set(allProducts.map((item) => item.id));
+    if (treeSelectedIds.length > 0) {
+      return treeSelectedIds.filter((id) => known.has(id));
+    }
+    return known.has(selectedProductId) ? [selectedProductId] : [];
+  }, [allProducts, selectedProductId, treeSelectedIds]);
+
+  const effectiveModuleNames = useMemo(() => {
+    if (queryProductIds.length !== 1) return undefined;
+    const moduleName = selectedModuleByProduct.get(queryProductIds[0] ?? "");
+    return moduleName ? [moduleName] : undefined;
+  }, [queryProductIds, selectedModuleByProduct]);
+
+  const effectiveFilter = useMemo<EntryQueryFilter>(() => {
+    const filter: EntryQueryFilter = { ...appliedFilter };
+    if (effectiveModuleNames) filter.moduleNames = effectiveModuleNames;
+    if (jumpIncludeIds?.length && queryProductIds.includes(selectedProductId)) {
+      filter.includeIds = jumpIncludeIds;
+    }
+    return filter;
+  }, [appliedFilter, effectiveModuleNames, jumpIncludeIds, queryProductIds, selectedProductId]);
+
+  const listQuery = useQuery({
+    queryKey: ["entries", "merged", queryProductIds, effectiveFilter],
+    enabled: canRead && queryProductIds.length > 0,
+    queryFn: () => getEntriesPort().queryMergedEntries(queryProductIds, effectiveFilter, 1, 100000),
   });
-  const itemsByProduct = useMemo(
-    () =>
-      new Map(
-        visibleProductIds.map((productId, index) => [
-          productId,
-          productQueries[index]?.data?.items ?? [],
-        ])
-      ),
-    [visibleProductIds, productQueries]
-  );
-  const totalsByProduct = useMemo(
-    () =>
-      new Map(
-        visibleProductIds.map((productId, index) => [
-          productId,
-          productQueries[index]?.data?.total ?? knownTotalsByProduct.get(productId) ?? 0,
-        ])
-      ),
-    [visibleProductIds, productQueries, knownTotalsByProduct]
-  );
+
+  const allFilteredItems = useMemo(() => listQuery.data?.items ?? [], [listQuery.data]);
+  const dirtyCount = listQuery.data?.dirtyCount ?? 0;
+
+  const snapshotQuery = useQuery({
+    queryKey: ["entries", "snapshot", selectedProductId],
+    enabled: canRead,
+    queryFn: () => getEntriesPort().getSnapshot(selectedProductId),
+  });
+
+  // 首次进入产品时拉取并创建快照（FR-08）；此前建过快照但当前缺失 ⇒ 进入缺快照门禁（M-6）。
+  const ensuredProductsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    setKnownTotalsByProduct((current) => {
-      let changed = false;
-      const next = new Map(current);
-      for (const [index, productId] of visibleProductIds.entries()) {
-        const count = productQueries[index]?.data?.total;
-        if (count !== undefined && current.get(productId) !== count) {
-          next.set(productId, count);
-          changed = true;
+    if (!canRead || snapshotQuery.isLoading) return;
+    if (snapshotQuery.data) {
+      ensuredProductsRef.current.add(selectedProductId);
+      setSnapshotMissing(false);
+      return;
+    }
+    const seenBefore = getEntriesPort().hasSeenSnapshot?.(selectedProductId) ?? false;
+    if (seenBefore || ensuredProductsRef.current.has(selectedProductId)) {
+      setSnapshotMissing(true);
+      return;
+    }
+    ensuredProductsRef.current.add(selectedProductId);
+    let cancelled = false;
+    void getEntriesPort()
+      .ensureSnapshot(selectedProductId)
+      .then(() => {
+        if (!cancelled) {
+          setSnapshotMissing(false);
+          void queryClient.invalidateQueries({
+            queryKey: ["entries", "snapshot", selectedProductId],
+          });
         }
-      }
-      return changed ? next : current;
-    });
-  }, [visibleProductIds, productQueries]);
-  const combinedItems = useMemo(
-    () => visibleProductIds.flatMap((productId) => itemsByProduct.get(productId) ?? []),
-    [visibleProductIds, itemsByProduct]
-  );
+      })
+      .catch(() => {
+        if (!cancelled) setSnapshotMissing(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canRead, queryClient, selectedProductId, snapshotQuery.data, snapshotQuery.isLoading]);
+
   const items = useMemo(
-    () => combinedItems.slice((page - 1) * pageSize, page * pageSize),
-    [combinedItems, page, pageSize]
+    () => allFilteredItems.slice((page - 1) * pageSize, page * pageSize),
+    [allFilteredItems, page, pageSize]
   );
-  const total = combinedItems.length;
+  const total = allFilteredItems.length;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
-  const selection: MultiProductSelection = selectionByProduct;
-  const selectedCount = useMemo(
-    () =>
-      [...selection].reduce(
-        (totalCount, [productId, productSelection]) =>
-          totalCount + selectionCount(productSelection, totalsByProduct.get(productId) ?? 0),
-        0
-      ),
-    [selection, totalsByProduct]
-  );
+
+  useEffect(() => {
+    if (page > pageCount) setPage(pageCount);
+  }, [page, pageCount]);
+
+  const totalsByProduct = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of allFilteredItems) {
+      map.set(item.productId, (map.get(item.productId) ?? 0) + 1);
+    }
+    return map;
+  }, [allFilteredItems]);
+
+  const selectedCount = useMemo(() => {
+    let count = 0;
+    for (const [productId, productSelection] of selectionByProduct) {
+      count += selectionCount(productSelection, totalsByProduct.get(productId) ?? 0);
+    }
+    return count;
+  }, [selectionByProduct, totalsByProduct]);
+
   const selectedProductCount = useMemo(
     () =>
-      [...selection.values()].filter((productSelection) =>
-        productSelection.mode === "include"
-          ? productSelection.ids.size > 0
-          : productSelection.excludedIds.size < 1
-      ).length,
-    [selection]
+      [...selectionByProduct].filter(([productId, productSelection]) => {
+        const total = totalsByProduct.get(productId) ?? 0;
+        return selectionCount(productSelection, total) > 0;
+      }).length,
+    [selectionByProduct, totalsByProduct]
   );
-  const headerCheckState: HeaderCheckState = useMemo(() => {
-    const rows = itemsByProduct.get(selectedProductId) ?? [];
-    if (rows.length === 0) return "unchecked";
-    const selectionForProduct = getProductSelection(selection, selectedProductId);
-    const selected = rows.filter((entry) => isRowSelected(selectionForProduct, entry.id)).length;
-    if (selected === 0) return "unchecked";
-    return selected === rows.length ? "checked" : "indeterminate";
-  }, [selection, selectedProductId, itemsByProduct]);
-  const dirtyCount =
-    productQueries[visibleProductIds.indexOf(selectedProductId)]?.data?.dirtyCount ?? 0;
+
+  const headerCheckState = useMemo(() => {
+    const scoped = queryProductIds.length > 0 ? queryProductIds : [selectedProductId];
+    let rowsTotal = 0;
+    let rowsSelected = 0;
+    for (const productId of scoped) {
+      const productSelection = getProductSelectionLocal(selectionByProduct, productId);
+      const rows = allFilteredItems.filter((item) => item.productId === productId);
+      rowsTotal += rows.length;
+      rowsSelected += rows.filter((entry) => isRowSelected(productSelection, entry.id)).length;
+    }
+    if (rowsTotal === 0) return "unchecked" as const;
+    if (rowsSelected === 0) return "unchecked" as const;
+    return rowsSelected >= rowsTotal ? ("checked" as const) : ("indeterminate" as const);
+  }, [allFilteredItems, queryProductIds, selectedProductId, selectionByProduct]);
 
   const updateSelection = useCallback((productId: string, next: CrossPageSelection) => {
-    setSelectionByProduct((current) => setProductSelection(current, productId, next));
+    setSelectionByProduct((current) => {
+      const map = new Map(current);
+      if (next.mode === "include" && next.ids.size === 0) {
+        map.delete(productId);
+      } else {
+        map.set(productId, next);
+      }
+      return map;
+    });
   }, []);
+
   const setVisibleFilters = useCallback((next: FilterConditionKey[]) => {
     setVisibleFiltersState(next);
     writeStoredKeys(FILTER_PREF_KEY, next);
@@ -352,247 +405,273 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     setVisibleColumnsState(next);
     writeStoredKeys(COLUMN_PREF_KEY, next);
   }, []);
-  const materializeProductSelection = useCallback(
-    async (productId: string) => {
-      const currentSelection = getProductSelection(selectionByProduct, productId);
-      if (currentSelection.mode === "include") return;
-      const filter = mergeFilter(appliedFilter, selectedModuleByProduct.get(productId));
-      const result = await getEntriesPort().queryEntries({
-        productId,
-        filter,
-        page: 1,
-        pageSize: PAGE_SIZE_FOR_ACTIONS,
-      });
-      setSelectionByProduct((current) =>
-        setProductSelection(current, productId, {
-          mode: "include",
-          ids: new Set(resolveSelectedIds(currentSelection, result.items)),
-        })
-      );
-    },
-    [selectionByProduct, appliedFilter, selectedModuleByProduct]
-  );
+
+  const applyProductScopeReset = useCallback(() => {
+    setPage(1);
+    setEditingEntryId(null);
+    setBanner(null);
+    setJumpIncludeIds(null);
+    setJumpMeta(null);
+  }, []);
+
   const selectProduct = useCallback(
-    async (productId: string) => {
-      await materializeProductSelection(productId);
+    (productId: string) => {
+      setSelectedProductId(productId);
+      setTreeSelectedIds([]);
       setSelectedModuleByProduct((current) => {
         const next = new Map(current);
         next.delete(productId);
         return next;
       });
-      setSelectedProductId(productId);
-      setPage(1);
-      setEditingEntryId(null);
-      setBanner(null);
-      setJumpIncludeIds(null);
-      setJumpMeta(null);
+      applyProductScopeReset();
     },
-    [materializeProductSelection]
+    [applyProductScopeReset]
   );
+
   const selectModule = useCallback(
-    async (productId: string, moduleName: string) => {
-      await materializeProductSelection(productId);
-      setSelectedModuleByProduct((current) => new Map(current).set(productId, moduleName));
+    (productId: string, moduleName: string) => {
       setSelectedProductId(productId);
-      setPage(1);
-      setEditingEntryId(null);
-      setBanner(null);
-      setJumpIncludeIds(null);
-      setJumpMeta(null);
+      setTreeSelectedIds([]);
+      setSelectedModuleByProduct((current) => new Map(current).set(productId, moduleName));
+      applyProductScopeReset();
     },
-    [materializeProductSelection]
+    [applyProductScopeReset]
   );
-  const exitJumpSelection = useCallback(() => {
-    setJumpIncludeIds(null);
-    setJumpMeta(null);
-    setSelectionByProduct((current) =>
-      setProductSelection(current, selectedProductId, createEmptySelection())
+
+  /** 产品树多选：只改查询范围，不清空表格行选择（INV-07）。 */
+  const toggleTreeProduct = useCallback((productId: string) => {
+    setTreeSelectedIds((prev) =>
+      prev.includes(productId) ? prev.filter((id) => id !== productId) : [...prev, productId]
     );
-    setPage(1);
-    setEditingEntryId(null);
-  }, [selectedProductId]);
-  const materializeAllSelections = useCallback(async () => {
-    const selectedProducts = [...selectionByProduct.keys()];
-    const selections = await Promise.all(
-      selectedProducts.map(async (productId) => {
-        const currentSelection = getProductSelection(selectionByProduct, productId);
-        if (currentSelection.mode === "include") return [productId, currentSelection] as const;
-        const result = await getEntriesPort().queryEntries({
-          productId,
-          filter: mergeFilter(appliedFilter, selectedModuleByProduct.get(productId)),
-          page: 1,
-          pageSize: PAGE_SIZE_FOR_ACTIONS,
-        });
-        return [
-          productId,
-          { mode: "include", ids: new Set(resolveSelectedIds(currentSelection, result.items)) },
-        ] as const;
-      })
-    );
-    setSelectionByProduct((current) => {
-      const next = new Map(current);
-      for (const [productId, selection] of selections) {
-        next.set(productId, selection);
-      }
-      return next;
-    });
-  }, [selectionByProduct, appliedFilter, selectedModuleByProduct]);
-  const applySearch = useCallback(
-    async (overrideFilter?: EntryQueryFilter) => {
-      await materializeAllSelections();
-      setAppliedFilter({ ...(overrideFilter ?? draftFilter) });
-      setPage(1);
-      setEditingEntryId(null);
-    },
-    [draftFilter, materializeAllSelections]
-  );
-  const resetSearch = useCallback(() => {
-    void materializeAllSelections().then(() => {
-      setDraftFilter({});
-      setAppliedFilter({});
-      setPage(1);
-      setEditingEntryId(null);
-    });
-  }, [materializeAllSelections]);
-  const changePage = useCallback(
-    (nextPage: number) => {
-      setPage(Math.min(Math.max(1, nextPage), pageCount));
-      setEditingEntryId(null);
-    },
-    [pageCount]
-  );
-  const changePageSize = useCallback((nextSize: number) => {
-    setPageSize(nextSize);
     setPage(1);
     setEditingEntryId(null);
   }, []);
-  const handleToggleSelectAll = useCallback(() => {
-    setSelectionByProduct((current) => {
-      const productSelection = getProductSelection(current, selectedProductId);
-      const rows = itemsByProduct.get(selectedProductId) ?? [];
-      const unchecking = headerCheckState === "checked";
-      const selectedIds =
-        productSelection.mode === "include"
-          ? new Set(productSelection.ids)
-          : new Set(resolveSelectedIds(productSelection, rows));
-      for (const row of rows) {
-        if (unchecking) selectedIds.delete(row.id);
-        else selectedIds.add(row.id);
+
+  const clearTreeProducts = useCallback(() => {
+    setTreeSelectedIds([]);
+    setPage(1);
+  }, []);
+
+  const exitJumpSelection = useCallback(() => {
+    setJumpIncludeIds(null);
+    setJumpMeta(null);
+    updateSelection(selectedProductId, createEmptySelection());
+    setPage(1);
+    setEditingEntryId(null);
+  }, [selectedProductId, updateSelection]);
+
+  const selectAllInScope = useCallback(
+    async (checked: boolean) => {
+      const byProduct = new Map<string, EntryRecord[]>();
+      for (const item of allFilteredItems) {
+        byProduct.set(item.productId, [...(byProduct.get(item.productId) ?? []), item]);
       }
-      return setProductSelection(
-        current,
-        selectedProductId,
-        selectedIds.size > 0 ? { mode: "include", ids: selectedIds } : createEmptySelection()
-      );
-    });
-  }, [selectedProductId, itemsByProduct, headerCheckState]);
+      const next = new Map(selectionByProduct);
+      for (const [productId, rows] of byProduct) {
+        const scopeTotal = rows.length;
+        if (checked) {
+          next.set(productId, {
+            mode: "include",
+            ids: new Set(rows.map((row) => row.id)),
+          });
+        } else if (scopeTotal > 0) {
+          next.delete(productId);
+        }
+      }
+      setSelectionByProduct(next);
+    },
+    [allFilteredItems, selectionByProduct]
+  );
+
+  const handleToggleSelectAll = useCallback(() => {
+    void selectAllInScope(headerCheckState !== "checked");
+  }, [headerCheckState, selectAllInScope]);
+
   const handleToggleRow = useCallback(
     (entry: EntryRecord) => {
-      const current = getProductSelection(selection, entry.productId);
-      if (current.mode === "include") {
-        const ids = new Set(current.ids);
-        if (ids.has(entry.id)) ids.delete(entry.id);
-        else ids.add(entry.id);
-        updateSelection(
-          entry.productId,
-          ids.size > 0 ? { mode: "include", ids } : createEmptySelection()
-        );
-      } else {
-        updateSelection(
-          entry.productId,
-          toggleRowSelection(current, entry.id, totalsByProduct.get(entry.productId) ?? 0)
-        );
-      }
+      const current = getProductSelectionLocal(selectionByProduct, entry.productId);
+      const totalCount = totalsByProduct.get(entry.productId) ?? 0;
+      updateSelection(entry.productId, toggleRowSelection(current, entry.id, totalCount));
     },
-    [selection, totalsByProduct, updateSelection]
+    [selectionByProduct, totalsByProduct, updateSelection]
   );
+
   const clearSelection = useCallback(() => setSelectionByProduct(new Map()), []);
 
   const getActionEntries = useCallback(
     async (selectedOnly: boolean): Promise<EntryRecord[]> => {
-      const productIds =
-        selectedOnly && selection.size > 0 ? [...selection.keys()] : [selectedProductId];
-      const all = await Promise.all(
-        productIds.map(async (productId) => {
-          const productSelection = getProductSelection(selection, productId);
-          const result = await getEntriesPort().queryEntries({
-            productId,
-            filter:
-              selectedOnly && productSelection.mode === "include"
-                ? {}
-                : mergeFilter(appliedFilter, selectedModuleByProduct.get(productId)),
-            page: 1,
-            pageSize: PAGE_SIZE_FOR_ACTIONS,
-          });
-          if (!selectedOnly) return result.items;
-          const chosen = new Set(resolveSelectedIds(productSelection, result.items));
-          return result.items.filter((entry) => chosen.has(entry.id));
-        })
-      );
-      return all.flat();
+      if (selectedOnly) {
+        const chosen: EntryRecord[] = [];
+        for (const [productId, productSelection] of selectionByProduct) {
+          const rows = allFilteredItems.filter((item) => item.productId === productId);
+          for (const row of rows) {
+            if (isRowSelected(productSelection, row.id)) chosen.push(row);
+          }
+        }
+        return chosen;
+      }
+      return [...allFilteredItems];
     },
-    [selectedProductId, appliedFilter, selectedModuleByProduct, selection]
+    [allFilteredItems, selectionByProduct]
   );
+
+  const invalidate = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: ["entries"] });
+  }, [queryClient]);
 
   const saveInlineMutation = useMutation({
     mutationFn: ({ entry, patch }: { entry: EntryRecord; patch: EntryEditablePatch }) =>
       getEntriesPort().updateEntryPatch(entry.productId, entry.id, patch),
     onSuccess: async () => {
       setEditingEntryId(null);
-      await queryClient.invalidateQueries({ queryKey: ["entries", "list"] });
+      await invalidate();
+      setBanner({ text: "翻译修改已保存（计入未提交改动）。", showSyncLink: true });
+    },
+    onError: (error) => {
       setBanner({
-        text: "词条修改已保存。切换到对应产品点击「提交」冻结修改。",
+        text: error instanceof Error ? error.message : "保存失败，请重试。",
         showSyncLink: false,
+        tone: "error",
       });
     },
   });
-  const preTranslateMutation = useMutation({
-    mutationFn: async (payload: {
-      tab: PreTranslateTabId;
-      summary: string;
-      languages: readonly EntryLanguageCode[];
-      status: TranslateStatus;
+
+  const saveGroupEditMutation = useMutation({
+    mutationFn: async ({
+      entries,
+      patch,
+    }: {
+      entries: readonly EntryRecord[];
+      patch: EntryEditablePatch;
     }) => {
-      const chosen = await getActionEntries(
-        selectedCount > 0 || preTranslateTarget?.mode === "single"
-      );
-      const scoped =
+      for (const entry of entries) {
+        await getEntriesPort().updateEntryPatch(entry.productId, entry.id, patch);
+      }
+      return entries.length;
+    },
+    onSuccess: async (count) => {
+      await invalidate();
+      setBanner({
+        text: `聚合组内 ${count} 条词条的翻译已应用（各产品未提交改动已更新）。`,
+        showSyncLink: true,
+      });
+    },
+    onError: (error) => {
+      setBanner({
+        text: error instanceof Error ? error.message : "组内编辑失败，请重试。",
+        showSyncLink: false,
+        tone: "error",
+      });
+    },
+  });
+
+  const preTranslatePreviewMutation = useMutation({
+    mutationFn: async (config: PreTranslateConfig) => {
+      if (!canEdit) {
+        throw new Error("无 entries:edit 权限，不能执行预翻译写入。");
+      }
+      const targetEntries =
         preTranslateTarget?.mode === "single"
           ? [preTranslateTarget.entry]
           : selectedCount > 0
-            ? chosen
-            : (await getActionEntries(false)).slice(0, 3);
-      if (selectedCount > 0 && scoped.length === 0) {
-        throw new Error("当前已选词条无法加载，请重新选择后再试。");
+            ? await getActionEntries(true)
+            : await getActionEntries(false);
+      const productIds = [...new Set(targetEntries.map((entry) => entry.productId))];
+      const entryIds = targetEntries.map((entry) => entry.id);
+      if (productIds.length === 0) {
+        throw new Error("当前范围内没有可预翻译的词条。");
       }
-      const groups = new Map<string, EntryRecord[]>();
-      for (const entry of scoped)
-        groups.set(entry.productId, [...(groups.get(entry.productId) ?? []), entry]);
-      const results = await Promise.all(
-        [...groups].map(([productId, entries]) =>
-          getEntriesPort().preTranslateEntries(
-            productId,
-            entries.map((entry) => entry.id),
-            payload.languages,
-            canReview ? payload.status : "pending_review"
-          )
-        )
-      );
-      return { ...payload, results, updatedCount: scoped.length };
+      const outcome = await getEntriesPort().preTranslate({
+        productIds,
+        entryIds: selectedCount > 0 || preTranslateTarget?.mode === "single" ? entryIds : [],
+        languages: config.languages,
+        config,
+        strategy: config.strategy,
+        status: canReview ? config.status : "pending_review",
+        dryRun: true,
+      });
+      return { config, outcome, scopeCount: targetEntries.length };
     },
-    onSuccess: async (res) => {
-      setPreTranslateTarget(null);
-      await queryClient.invalidateQueries({ queryKey: ["entries", "list"] });
-      const conflicts = res.results.flatMap((result) => result.conflicts);
+    onSuccess: async (result) => {
+      await invalidate();
+      setPreTranslateConflicts(result.outcome.conflictItems ?? []);
+      setPreTranslateKeptBlank(result.outcome.keptBlankCount ?? 0);
+      setPreTranslateStage("preview");
+    },
+    onError: (error) => {
       setBanner({
-        text:
-          conflicts.length > 0
-            ? `${conflicts.length} 条译文与标准术语冲突，审核未通过并保持「待审核」，请先处理术语质检。`
-            : `已执行预翻译（${res.summary}，Mock 预览），共更新 ${res.updatedCount} 条。`,
+        text: error instanceof Error ? error.message : "预翻译预览失败，请重试。",
         showSyncLink: false,
-        tone: conflicts.length > 0 ? "error" : "success",
-        conflictIds: conflicts.map((conflict) => conflict.conflictId),
-        conflictProductIds: [...new Set(conflicts.map((conflict) => conflict.productId))],
+        tone: "error",
+      });
+    },
+  });
+
+  const preTranslateApplyMutation = useMutation({
+    mutationFn: async ({
+      config,
+      resolutions,
+    }: {
+      config: PreTranslateConfig;
+      resolutions: readonly ConflictResolution[];
+    }) => {
+      if (!canEdit) {
+        throw new Error("无 entries:edit 权限，不能执行预翻译写入。");
+      }
+      const targetEntries =
+        preTranslateTarget?.mode === "single"
+          ? [preTranslateTarget.entry]
+          : selectedCount > 0
+            ? await getActionEntries(true)
+            : await getActionEntries(false);
+      const productIds = [...new Set(targetEntries.map((entry) => entry.productId))];
+      const entryIds =
+        selectedCount > 0 || preTranslateTarget?.mode === "single"
+          ? targetEntries.map((entry) => entry.id)
+          : [];
+      const outcome = await getEntriesPort().preTranslate({
+        productIds,
+        entryIds,
+        languages: config.languages,
+        config,
+        strategy: config.strategy,
+        status: canReview ? config.status : "pending_review",
+      });
+      if (resolutions.length > 0) {
+        for (const resolution of resolutions) {
+          const value =
+            resolution.choice === "self"
+              ? preTranslateConflicts.find(
+                  (item) =>
+                    item.productId === resolution.productId &&
+                    item.entryId === resolution.entryId &&
+                    item.language === resolution.language
+                )?.selfTranslation
+              : preTranslateConflicts.find(
+                  (item) =>
+                    item.productId === resolution.productId &&
+                    item.entryId === resolution.entryId &&
+                    item.language === resolution.language
+                )?.sourceTranslation;
+          if (value?.trim()) {
+            await getEntriesPort().updateEntryPatch(resolution.productId, resolution.entryId, {
+              translations: { [resolution.language]: value },
+            });
+          }
+        }
+      }
+      return { outcome, resolved: resolutions.length };
+    },
+    onSuccess: async (result) => {
+      setPreTranslateTarget(null);
+      setPreTranslateStage("form");
+      setPreTranslateConflicts([]);
+      setPreTranslateKeptBlank(0);
+      await invalidate();
+      setBanner({
+        text: `已执行预翻译：自动写入 ${result.outcome.updatedCount} 条，冲突处理 ${result.resolved} 条。`,
+        showSyncLink: true,
+        tone: "success",
       });
     },
     onError: (error) => {
@@ -603,17 +682,18 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
       });
     },
   });
+
   const reviewMutation = useMutation({
     mutationFn: async ({
       language,
       status,
     }: {
       language: EntryLanguageCode;
-      status: TranslateStatus;
+      status: ReviewStatus;
     }) => {
       const selected = await getActionEntries(true);
-      if (selectedCount > 0 && selected.length === 0) {
-        throw new Error("当前已选词条无法加载，请重新选择后再试。");
+      if (selected.length === 0) {
+        throw new Error("请先勾选要审核的词条。");
       }
       const candidates = selected.map((entry) => ({
         productId: entry.productId,
@@ -630,12 +710,12 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     },
     onSuccess: async (result) => {
       setReviewModalOpen(false);
-      await queryClient.invalidateQueries({ queryKey: ["entries", "list"] });
+      await invalidate();
       setBanner({
         text:
           result.conflicts.length > 0
-            ? `${result.conflicts.length} 条词条审核通过失败，状态仍为「待审核」。`
-            : `已更新审核状态。`,
+            ? `${result.conflicts.length} 条词条审核通过失败（术语冲突），状态仍为「待审核」。`
+            : "审核状态已更新。",
         showSyncLink: false,
         tone: result.conflicts.length > 0 ? "error" : "success",
         conflictIds: result.conflicts.map((item) => item.conflictId),
@@ -644,29 +724,141 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     },
     onError: (error) => {
       setBanner({
-        text: error instanceof Error ? error.message : "词条审核失败，请重试。",
+        text: error instanceof Error ? error.message : "审核失败，请重试。",
         showSyncLink: false,
         tone: "error",
       });
     },
   });
-  const commitMutation = useMutation({
-    mutationFn: (message?: string) =>
-      getEntriesPort().commitProductChanges(selectedProductId, message),
+
+  const importPreviewMutation = useMutation({
+    mutationFn: async (csvText: string) => {
+      const { parseImportCsv } = await import("../domain/csvExchange");
+      const rows = parseImportCsv(csvText);
+      return getEntriesPort().previewImport(rows);
+    },
+  });
+
+  const importApplyMutation = useMutation({
+    mutationFn: async (rows: readonly ImportPreviewRow[]) => {
+      return getEntriesPort().importTranslations(rows);
+    },
     onSuccess: async (result) => {
-      setCommitModalOpen(false);
-      await queryClient.invalidateQueries({ queryKey: ["entries", "list"] });
+      setImportModalOpen(false);
+      await invalidate();
       setBanner({
-        text: `已提交冻结 ${result.committedCount} 条「${selectedProduct?.name ?? selectedProductId}」的本地修改（快照 ${result.commitHash}）。`,
+        text: `导入完成：写入 ${result.appliedCount} 行，失败 ${result.failedRows.length} 行。`,
         showSyncLink: true,
+        tone: result.failedRows.length > 0 ? "error" : "success",
+      });
+    },
+    onError: (error) => {
+      setBanner({
+        text: error instanceof Error ? error.message : "导入失败，请重试。",
+        showSyncLink: false,
+        tone: "error",
       });
     },
   });
+
+  const refreshSnapshot = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const port = getEntriesPort();
+      const existing = await port.getSnapshot(selectedProductId);
+      if (existing) {
+        const result = await port.rebaselineSnapshot(selectedProductId);
+        setSnapshotMissing(false);
+        await invalidate();
+        setBanner({
+          text: `已拉取并更新快照：本地修改 ${result.dirtyCount} 条。`,
+          showSyncLink: result.dirtyCount > 0,
+          tone: "success",
+        });
+      } else {
+        await port.ensureSnapshot(selectedProductId);
+        setSnapshotMissing(false);
+        await invalidate();
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [invalidate, selectedProductId]);
+
+  const rebaseline = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const result = await getEntriesPort().rebaselineSnapshot(selectedProductId);
+      setSnapshotMissing(false);
+      await invalidate();
+      setBanner({
+        text: `重新拉取完成并已做全量 hash 比较：发现待提交本地修改 ${result.dirtyCount} 条。`,
+        showSyncLink: result.dirtyCount > 0,
+        tone: "success",
+      });
+    } finally {
+      setRefreshing(false);
+    }
+  }, [invalidate, selectedProductId]);
+
+  const openPreTranslate = useCallback((target: PreTranslateTarget) => {
+    setPreTranslateTarget(target);
+    setPreTranslateStage("form");
+    setPreTranslateConflicts([]);
+    setPreTranslateKeptBlank(0);
+  }, []);
+
+  const closePreTranslate = useCallback(() => {
+    setPreTranslateTarget(null);
+    setPreTranslateStage("form");
+    setPreTranslateConflicts([]);
+  }, []);
+
+  const runSimilarity = useCallback(
+    (overrideElapsedMs?: number) => {
+      const startedAt = performance.now();
+      const base = {
+        threshold: configView.searchRecommend.threshold,
+        topK: configView.searchRecommend.topK,
+        indexState: configView.searchRecommend.indexState,
+        timeoutMs: configView.searchRecommend.timeoutMs,
+      };
+      const corpus = allFilteredItems.slice(0, 200).map((entry) => ({
+        term: entry.entry,
+        translation: entry.translations.english || entry.entry,
+        entryId: entry.id,
+      }));
+      const elapsed = overrideElapsedMs ?? performance.now() - startedAt;
+      const outcome = querySimilarity(corpus, {
+        ...base,
+        query: similarityQuery,
+        simulatedElapsedMs: elapsed > base.timeoutMs ? base.timeoutMs + 1 : elapsed,
+      });
+      setSimilarityOutcome(outcome);
+      return outcome;
+    },
+    [allFilteredItems, configView.searchRecommend, similarityQuery]
+  );
+
+  const applySearch = useCallback(() => {
+    setAppliedFilter({ ...draftFilter });
+    setPage(1);
+    setEditingEntryId(null);
+  }, [draftFilter]);
+
+  const resetSearch = useCallback(() => {
+    setDraftFilter({});
+    setAppliedFilter({});
+    setPage(1);
+    setEditingEntryId(null);
+  }, []);
+
   const selectedProduct = useMemo(
     () => findProductNode(treeQuery.data ?? [], selectedProductId),
     [treeQuery.data, selectedProductId]
   );
   const selectedModuleName = selectedModuleByProduct.get(selectedProductId) ?? null;
+
   const actionScope: ActionScope = useMemo(
     () =>
       preTranslateTarget?.mode === "single"
@@ -682,70 +874,112 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   );
 
   return {
+    canRead,
+    canEdit,
+    canReview,
+    configView,
+    blankPolicyDisabled,
     tree: treeQuery.data ?? [],
     loadingTree: treeQuery.isLoading,
     selectedProductId,
+    selectedProduct,
+    selectedModuleName,
+    selectedProductIds: queryProductIds,
+    treeSelectedIds,
+    toggleTreeProduct,
+    clearTreeProducts,
+    selectProduct,
+    selectModule,
     jumpIncludeIds,
     isJumpSelectionActive: Boolean(jumpIncludeIds?.length),
     jumpMeta,
     exitJumpSelection,
-    selectedProduct,
-    selectedProductIds: [...selection.keys()],
-    selectedModuleName,
     draftFilter,
     setDraftFilter,
     appliedFilter,
+    applySearch,
+    resetSearch,
     page,
     pageSize,
+    changePage: (next: number) => setPage(Math.max(1, next)),
+    changePageSize: (next: number) => {
+      setPageSize(next);
+      setPage(1);
+    },
     items,
     total,
     dirtyCount,
-    loadingEntries: productQueries.some((query) => query.isLoading || query.isPending),
-    selection,
+    loadingEntries: listQuery.isLoading,
+    selection: selectionByProduct as ReadonlyMap<string, CrossPageSelection>,
     selectedCount,
     selectedProductCount,
     headerCheckState,
+    handleToggleSelectAll,
+    handleToggleRow,
+    clearSelection,
     visibleFilters,
     setVisibleFilters,
     visibleColumns,
     setVisibleColumns,
     editingEntryId,
     setEditingEntryId,
-    preTranslateTarget,
-    setPreTranslateTarget,
-    reviewModalOpen,
-    setReviewModalOpen,
-    canReview,
-    exportModalOpen,
-    setExportModalOpen,
-    commitModalOpen,
-    setCommitModalOpen,
-    banner,
-    setBanner,
-    actionScope,
-    selectProduct,
-    selectModule,
-    applySearch,
-    resetSearch,
-    changePage,
-    changePageSize,
-    handleToggleSelectAll,
-    handleToggleRow,
-    clearSelection,
     saveInlineEdit: (entry: EntryRecord, patch: EntryEditablePatch) =>
       saveInlineMutation.mutateAsync({ entry, patch }),
     savingInline: saveInlineMutation.isPending,
-    submitPreTranslate: (
-      tab: PreTranslateTabId,
-      summary: string,
-      languages: readonly EntryLanguageCode[],
-      status: TranslateStatus
-    ) => preTranslateMutation.mutateAsync({ tab, summary, languages, status }),
-    submittingPreTranslate: preTranslateMutation.isPending,
-    submitReview: (language: EntryLanguageCode, status: TranslateStatus) =>
+    saveGroupEdit: (entries: readonly EntryRecord[], patch: EntryEditablePatch) =>
+      saveGroupEditMutation.mutateAsync({ entries, patch }),
+    preTranslateTarget,
+    openPreTranslate,
+    closePreTranslate,
+    preTranslateStage,
+    preTranslateConflicts,
+    preTranslateKeptBlank,
+    previewPreTranslate: (config: PreTranslateConfig) =>
+      preTranslatePreviewMutation.mutateAsync(config),
+    applyPreTranslate: (config: PreTranslateConfig, resolutions: readonly ConflictResolution[]) =>
+      preTranslateApplyMutation.mutateAsync({ config, resolutions }),
+    submittingPreTranslate:
+      preTranslatePreviewMutation.isPending || preTranslateApplyMutation.isPending,
+    reviewModalOpen,
+    setReviewModalOpen,
+    submitReview: (language: EntryLanguageCode, status: ReviewStatus) =>
       reviewMutation.mutateAsync({ language, status }),
     submittingReview: reviewMutation.isPending,
-    submitCommit: (message?: string) => commitMutation.mutateAsync(message),
-    submittingCommit: commitMutation.isPending,
+    exportModalOpen,
+    setExportModalOpen,
+    importModalOpen,
+    setImportModalOpen,
+    previewImport: (csvText: string) => importPreviewMutation.mutateAsync(csvText),
+    applyImport: (rows: readonly ImportPreviewRow[]) => importApplyMutation.mutateAsync(rows),
+    aggregateFields,
+    aggregateConfigOpen,
+    setAggregateConfigOpen,
+    confirmAggregate: (fields: string[]) => {
+      setAggregateFields(fields);
+      setAggregateConfigOpen(false);
+    },
+    cancelAggregate: () => setAggregateFields(null),
+    groupDetail,
+    setGroupDetail,
+    similarityOpen,
+    setSimilarityOpen,
+    similarityQuery,
+    setSimilarityQuery,
+    similarityOutcome,
+    runSimilarity,
+    snapshotMissing,
+    refreshSnapshot,
+    rebaseline,
+    refreshing,
+    banner,
+    setBanner,
+    actionScope,
   };
+}
+
+function getProductSelectionLocal(
+  map: ReadonlyMap<string, CrossPageSelection>,
+  productId: string
+): CrossPageSelection {
+  return map.get(productId) ?? createEmptySelection();
 }
