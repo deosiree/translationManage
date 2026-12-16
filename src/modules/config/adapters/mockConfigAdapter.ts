@@ -1,4 +1,4 @@
-import type { ConfigCenterData } from "@/shared/contracts/configCenter";
+import { type ConfigCenterData, ConfigCenterDataSchema } from "@/shared/contracts/configCenter";
 import { createMockStore } from "@/shared/mock/storage";
 import { makeSeedConfigCenterData } from "../domain/configLogic";
 import type { ConfigPort } from "../domain/port";
@@ -17,7 +17,11 @@ export class MockConfigAdapter implements ConfigPort {
   }
 
   async saveData(next: ConfigCenterData): Promise<ConfigCenterData> {
-    return configCenterMockStore.set(next);
+    const parsed = ConfigCenterDataSchema.safeParse(next);
+    if (!parsed.success) {
+      throw new Error(`配置数据校验失败：${parsed.error.issues[0]?.message ?? "非法数据"}`);
+    }
+    return configCenterMockStore.set(parsed.data);
   }
 
   async reset(): Promise<ConfigCenterData> {

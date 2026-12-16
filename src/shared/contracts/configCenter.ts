@@ -236,16 +236,20 @@ export const VectorWeightsSchema = z
   });
 export type VectorWeights = z.infer<typeof VectorWeightsSchema>;
 
-export const VectorBaseSchema = z.object({
-  id: z.literal("vector-base"),
-  name: z.string().min(1),
-  model: z.string().min(1),
-  semanticWeight: z.number().min(0).max(1),
-  keywordWeight: z.number().min(0).max(1),
-  topK: z.number().int().min(1).max(100),
-  timeoutMs: z.number().int().min(1),
-  indexState: VectorIndexStateSchema,
-});
+export const VectorBaseSchema = z
+  .object({
+    id: z.literal("vector-base"),
+    name: z.string().min(1),
+    model: z.string().min(1),
+    semanticWeight: z.number().min(0).max(1),
+    keywordWeight: z.number().min(0).max(1),
+    topK: z.number().int().min(1).max(100),
+    timeoutMs: z.number().int().min(1),
+    indexState: VectorIndexStateSchema,
+  })
+  .refine((base) => Math.abs(base.semanticWeight + base.keywordWeight - 1) <= 0.001, {
+    message: "基座语义权重与关键词权重之和必须为 1",
+  });
 export type VectorBase = z.infer<typeof VectorBaseSchema>;
 
 export const VectorSceneSchema = z.object({

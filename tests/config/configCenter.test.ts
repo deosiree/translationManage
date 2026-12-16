@@ -22,10 +22,12 @@ import {
   precheckRuleIntersection,
   pruneUserGrantsOnDeptShrink,
   resolveVisibleTab,
+  saveRuleWithProductMode,
   validateAutomationTask,
   validateVectorWeights,
   vectorGroupScenes,
 } from "@/modules/config/domain/configLogic";
+import type { ProductRule } from "@/shared/contracts/configCenter";
 import { VECTOR_SCENE_KEYS } from "@/shared/contracts/configCenter";
 import { createMockStore, resetAllMockStores } from "@/shared/mock/storage";
 
@@ -154,17 +156,52 @@ describe("INV-09..16 rules and templates", () => {
 });
 
 describe("INV-17..20 automation", () => {
+  it("keeps product-level whitelist/blacklist mode exclusive on save", () => {
+    const base: ProductRule[] = [
+      {
+        id: "r1",
+        productId: "prod-develop",
+        branch: "develop",
+        number: 0,
+        name: "规则 0",
+        description: "",
+        enabled: true,
+        mode: "whitelist",
+        spaces: ["界面"],
+        contentLevels: ["按钮"],
+        languages: ["zh-CN"],
+      },
+      {
+        id: "r2",
+        productId: "prod-develop",
+        branch: "develop",
+        number: 1,
+        name: "规则 1",
+        description: "",
+        enabled: true,
+        mode: "whitelist",
+        spaces: ["告警"],
+        contentLevels: ["标题"],
+        languages: ["en-US"],
+      },
+    ];
+    const saved = saveRuleWithProductMode(base, { ...base[0], mode: "blacklist" });
+    expect(saved.every((r) => r.mode === "blacklist")).toBe(true);
+  });
+
   it("validates task product requirement, duplicate keys and time format", () => {
     const ok = validateAutomationTask({
       scriptId: "script-sync-fallback",
       productIds: ["prod-develop"],
       params: [{ key: "strategy", value: "A" }],
+      time: "03:00",
     });
     expect(ok.ok).toBe(true);
     const needsProduct = validateAutomationTask({
       scriptId: "script-sync-fallback",
       productIds: [],
       params: [],
+      time: "03:00",
     });
     expect(needsProduct.ok).toBe(false);
     const dupKey = validateAutomationTask({
@@ -174,8 +211,28 @@ describe("INV-17..20 automation", () => {
         { key: "a", value: "1" },
         { key: "a", value: "2" },
       ],
+      time: "02:00",
     });
     expect(dupKey.ok).toBe(false);
+    expect(
+      validateAutomationTask({
+        scriptId: "script-glossary-check",
+        productIds: [],
+        params: [],
+        time: "25:99",
+      }).ok
+    ).toBe(false);
+    expect(
+      validateAutomationTask(
+        {
+          scriptId: "script-sync-fallback",
+          productIds: ["prod-base-entries"],
+          params: [],
+          time: "03:00",
+        },
+        ["prod-base-entries"]
+      ).ok
+    ).toBe(false);
     const seed = makeSeedConfigCenterData();
     expect(seed.tasks.every((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t.time))).toBe(true);
   });

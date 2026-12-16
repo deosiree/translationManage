@@ -156,6 +156,14 @@ export function normalizeRuleModeForProduct(
   return rules.map((r) => (r.productId === productId && r.branch === branch ? { ...r, mode } : r));
 }
 
+export function saveRuleWithProductMode(
+  rules: readonly ProductRule[],
+  draft: ProductRule
+): ProductRule[] {
+  const normalized = normalizeRuleModeForProduct(rules, draft.productId, draft.branch, draft.mode);
+  return normalized.map((r) => (r.id === draft.id ? draft : r));
+}
+
 export function deriveTemplateUsage(
   templates: readonly RuleTemplate[],
   rules: readonly ProductRule[]
@@ -289,17 +297,27 @@ function mergeTemplateRules(
   return Array.from(map.values());
 }
 
-export function validateAutomationTask(task: {
-  scriptId: string;
-  productIds: string[];
-  params: { key: string; value: string }[];
-}): { ok: boolean; errors: string[] } {
+export function validateAutomationTask(
+  task: {
+    scriptId: string;
+    productIds: string[];
+    params: { key: string; value: string }[];
+    time?: string;
+  },
+  archivedProductIds: readonly string[] = []
+): { ok: boolean; errors: string[] } {
   const errors: string[] = [];
   const script = AutomationScripts.find((s) => s.id === task.scriptId);
   if (!script) errors.push("未知脚本");
   const keys = task.params.map((p) => p.key.trim()).filter(Boolean);
   if (new Set(keys).size !== keys.length) errors.push("参数 key 重复");
+  if (task.time !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(task.time)) {
+    errors.push("执行时间必须是 HH:mm");
+  }
   if (script?.needsProduct && task.productIds.length === 0) errors.push("该脚本需要至少一个产品");
+  if (script?.channel === "sync" && task.productIds.some((id) => archivedProductIds.includes(id))) {
+    errors.push("通道二仅允许活跃产品，不能选择归档产品");
+  }
   return { ok: errors.length === 0, errors };
 }
 

@@ -30,12 +30,14 @@ import {
   deriveTemplateUsage,
   type ImportMode,
   type ImportPlan,
+  intersectGrants,
   isFixedSceneKey,
   nextCopyName,
   precheckRuleIntersection,
   productName,
   pruneUserGrantsOnDeptShrink,
   RULE_PRECHECK_DEBOUNCE_MS,
+  saveRuleWithProductMode,
   validateAutomationTask,
   validateVectorWeights,
   vectorGroupScenes,
@@ -359,6 +361,44 @@ function DeptEditPage({ ctx, dept }: { ctx: TabCtx; dept: ConfigDepartment }) {
   const readOnly = dept.readOnly;
   const deptNode = listDepartments().find((d) => d.id === dept.id);
   const productIds = grant.productScopes[0]?.productIds ?? [];
+  const grantRef = useRef(grant);
+  grantRef.current = grant;
+  const ctxRef = useRef(ctx);
+  ctxRef.current = ctx;
+  useEffect(() => {
+    ctxRef.current.registerEditor({
+      isDirty: () => JSON.stringify(grantRef.current) !== JSON.stringify(dept.grants),
+      save: () => {
+        if (readOnly) return false;
+        const nextDept = { ...dept, grants: grantRef.current };
+        const shrink = pruneUserGrantsOnDeptShrink(nextDept, ctxRef.current.data.users);
+        ctxRef.current.setData({
+          ...ctxRef.current.data,
+          departments: ctxRef.current.data.departments.map((d) =>
+            d.id === dept.id ? nextDept : d
+          ),
+          users: shrink.users,
+        });
+        ctxRef.current.notify(
+          shrink.pruned.length > 0
+            ? `已保存部门配置；裁剪用户 ${shrink.pruned.length} 位：${shrink.pruned
+                .map(
+                  (p) =>
+                    `${p.displayName}(菜单:${p.removedMenuIds.join(",") || "-"};功能项:${
+                      p.removedFunctionItemIds.join(",") || "-"
+                    };产品:${p.removedProductIds.join(",") || "-"})`
+                )
+                .join("；")}`
+            : "已保存部门配置"
+        );
+        return true;
+      },
+      discard: () => setGrant({ ...dept.grants }),
+    });
+    return () => {
+      ctxRef.current.registerEditor(null);
+    };
+  }, [dept, readOnly]);
   const propose = (next: {
     menuIds: MenuId[];
     functionItemIds: string[];
@@ -424,13 +464,45 @@ function UserEditPage({
   const mode = ctx.subpage?.mode ?? "view";
   const superAdmin = user.isSuperAdmin;
   const deptProductIds = dept.grants.productScopes[0]?.productIds ?? [];
+  const grantRef = useRef(grant);
+  grantRef.current = grant;
+  const ctxRef = useRef(ctx);
+  ctxRef.current = ctx;
+  useEffect(() => {
+    if (superAdmin) return;
+    ctxRef.current.registerEditor({
+      isDirty: () => JSON.stringify(grantRef.current) !== JSON.stringify(user.grants),
+      save: () => {
+        const intersected = intersectGrants(grantRef.current, dept.grants).grant;
+        const nextUser = { ...user, grants: intersected };
+        ctxRef.current.setData({
+          ...ctxRef.current.data,
+          users: ctxRef.current.data.users.map((u) => (u.userId === user.userId ? nextUser : u)),
+        });
+        ctxRef.current.notify("已保存用户权限");
+        return true;
+      },
+      discard: () => setGrant({ ...user.grants }),
+    });
+    return () => {
+      ctxRef.current.registerEditor(null);
+    };
+  }, [user, dept, superAdmin]);
   const save = () => {
-    const nextUser = { ...user, grants: grant };
+    const intersected = intersectGrants(grant, dept.grants);
+    const nextUser = { ...user, grants: intersected.grant };
     ctx.setData({
       ...ctx.data,
       users: ctx.data.users.map((u) => (u.userId === user.userId ? nextUser : u)),
     });
-    ctx.notify("已保存用户权限");
+    ctx.notify(
+      intersected.removedMenuIds.length +
+        intersected.removedFunctionItemIds.length +
+        intersected.removedProductIds.length >
+        0
+        ? "已保存用户权限，超出部门上限的部分已被裁剪"
+        : "已保存用户权限"
+    );
     ctx.closeSubpage();
   };
   if (superAdmin) {
@@ -763,32 +835,49 @@ function RuleEditPage({
   const spaces = ["界面", "告警", "设置", "菜单"];
   const contentLevels = ["按钮", "提示语", "标题", "正文"];
   const languages = ["zh-CN", "en-US", "ja-JP", "de-DE"];
+  const archivedScope = archived;
+  const ctxRef = useRef(ctx);
+  ctxRef.current = ctx;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const canSaveRef = useRef(false);
+  const saveRef = useRef<() => boolean>(() => false);
+
+  saveRef.current = () => {
+    if (archivedScope) return false;
+    const result = precheckRuleIntersection(draftRef.current, ctxRef.current.data.sampleEntries);
+    if (!canSaveRule(result)) return false;
+    ctxRef.current.setData({
+      ...ctxRef.current.data,
+      rules: saveRuleWithProductMode(ctxRef.current.data.rules, draftRef.current),
+    });
+    ctxRef.current.notify("已保存规则");
+    return true;
+  };
+
+  useEffect(() => {
+    ctxRef.current.registerEditor({
+      isDirty: () => JSON.stringify(draftRef.current) !== JSON.stringify(rule),
+      save: () => saveRef.current(),
+      discard: () => setDraft(rule),
+    });
+    return () => {
+      ctxRef.current.registerEditor(null);
+    };
+  }, [rule]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const result = precheckRuleIntersection(draft, ctx.data.sampleEntries);
       setPrecheck({ count: result.count, empty: result.empty });
-      ctx.registerEditor({
-        isDirty: () => JSON.stringify(draft) !== JSON.stringify(rule),
-        save: () => {
-          if (!canSaveRule(result)) return false;
-          ctx.setData({
-            ...ctx.data,
-            rules: ctx.data.rules.map((r) => (r.id === draft.id ? draft : r)),
-          });
-          ctx.notify("已保存规则");
-          return true;
-        },
-        discard: () => setDraft(rule),
-      });
+      canSaveRef.current = canSaveRule(result);
     }, RULE_PRECHECK_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [draft, ctx, rule]);
+  }, [draft, ctx.data.sampleEntries]);
 
   const canSave = precheck !== null && !precheck.empty && !archived && mode === "edit";
   const save = () => {
-    if (!canSave) return;
-    ctx.setData({ ...ctx.data, rules: ctx.data.rules.map((r) => (r.id === draft.id ? draft : r)) });
+    if (!canSave || !saveRef.current()) return;
     ctx.notify("已保存规则");
     ctx.closeSubpage();
   };
@@ -1175,6 +1264,29 @@ function TemplatesTab({ ctx }: { ctx: TabCtx }) {
 function TemplateEditPage({ ctx, template }: { ctx: TabCtx; template: RuleTemplate }) {
   const mode = ctx.subpage?.mode ?? "view";
   const [draft, setDraft] = useState(template);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const ctxRef = useRef(ctx);
+  ctxRef.current = ctx;
+  useEffect(() => {
+    ctxRef.current.registerEditor({
+      isDirty: () => JSON.stringify(draftRef.current) !== JSON.stringify(template),
+      save: () => {
+        ctxRef.current.setData({
+          ...ctxRef.current.data,
+          templates: ctxRef.current.data.templates.map((t) =>
+            t.id === template.id ? { ...draftRef.current, selectedByProductIds: undefined } : t
+          ),
+        });
+        ctxRef.current.notify("已保存模板");
+        return true;
+      },
+      discard: () => setDraft(template),
+    });
+    return () => {
+      ctxRef.current.registerEditor(null);
+    };
+  }, [template]);
   const save = () => {
     ctx.setData({
       ...ctx.data,
@@ -1373,7 +1485,7 @@ function TaskEditPage({ ctx, task }: { ctx: TabCtx; task: AutomationTask }) {
   const products = listProductNodes();
   const [error, setError] = useState<string | null>(null);
   const save = () => {
-    const check = validateAutomationTask(draft);
+    const check = validateAutomationTask(draft, ctx.data.archivedProductIds);
     if (!check.ok) {
       setError(check.errors.join("；"));
       return false;
@@ -1392,6 +1504,9 @@ function TaskEditPage({ ctx, task }: { ctx: TabCtx; task: AutomationTask }) {
       save: () => saveRef.current(),
       discard: () => setDraft(task),
     });
+    return () => {
+      ctx.registerEditor(null);
+    };
   }, [draft, task, ctx]);
   return (
     <div>
@@ -1836,6 +1951,35 @@ function VectorBaseEditPage({ ctx, base }: { ctx: TabCtx; base: VectorBase }) {
   const mode = ctx.subpage?.mode ?? "view";
   const [draft, setDraft] = useState(base);
   const [error, setError] = useState<string | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const ctxRef = useRef(ctx);
+  ctxRef.current = ctx;
+  useEffect(() => {
+    ctxRef.current.registerEditor({
+      isDirty: () => JSON.stringify(draftRef.current) !== JSON.stringify(base),
+      save: () => {
+        const d = draftRef.current;
+        if (!validateVectorWeights(d.semanticWeight, d.keywordWeight)) return false;
+        if (!Number.isInteger(d.topK) || d.topK < 1 || d.topK > 100) return false;
+        if (base.model !== d.model) {
+          const changed = applyVectorModelChange(base, ctxRef.current.data.vectorScenes, d.model);
+          ctxRef.current.setData({
+            ...ctxRef.current.data,
+            vectorBase: { ...changed.base, ...d },
+            vectorScenes: changed.scenes,
+          });
+        } else {
+          ctxRef.current.setData({ ...ctxRef.current.data, vectorBase: d });
+        }
+        return true;
+      },
+      discard: () => setDraft(base),
+    });
+    return () => {
+      ctxRef.current.registerEditor(null);
+    };
+  }, [base]);
   const save = () => {
     if (!validateVectorWeights(draft.semanticWeight, draft.keywordWeight)) {
       setError("语义权重与关键词权重之和必须为 1");
@@ -1948,6 +2092,30 @@ function VectorSceneEditPage({
   const [draft, setDraft] = useState(scene);
   const [error, setError] = useState<string | null>(null);
   const products = listProductNodes();
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const ctxRef = useRef(ctx);
+  ctxRef.current = ctx;
+  useEffect(() => {
+    ctxRef.current.registerEditor({
+      isDirty: () => JSON.stringify(draftRef.current) !== JSON.stringify(scene),
+      save: () => {
+        const d = draftRef.current;
+        if (!validateVectorWeights(d.weights.semanticWeight, d.weights.keywordWeight)) return false;
+        if (!Number.isInteger(d.topK) || d.topK < 1 || d.topK > 100) return false;
+        if (d.threshold < 0 || d.threshold > 1) return false;
+        ctxRef.current.setData({
+          ...ctxRef.current.data,
+          vectorScenes: ctxRef.current.data.vectorScenes.map((s) => (s.key === d.key ? d : s)),
+        });
+        return true;
+      },
+      discard: () => setDraft(scene),
+    });
+    return () => {
+      ctxRef.current.registerEditor(null);
+    };
+  }, [scene]);
   const save = () => {
     if (!validateVectorWeights(draft.weights.semanticWeight, draft.weights.keywordWeight)) {
       setError("语义权重与关键词权重之和必须为 1");

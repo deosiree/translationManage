@@ -72,6 +72,18 @@ describe("shared/contracts/configCenter", () => {
         indexState: "READY",
       }).success
     ).toBe(false);
+    expect(
+      VectorBaseSchema.safeParse({
+        id: "vector-base",
+        name: "b",
+        model: "m",
+        semanticWeight: 0.6,
+        keywordWeight: 0.6,
+        topK: 10,
+        timeoutMs: 3000,
+        indexState: "READY",
+      }).success
+    ).toBe(false);
     expect(VECTOR_SCENE_KEYS).toEqual([
       "entry.search_recommend",
       "glossary.search_recommend",
