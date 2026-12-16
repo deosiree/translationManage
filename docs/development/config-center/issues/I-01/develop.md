@@ -4,7 +4,7 @@
 
 - GitHub：[#15](https://github.com/deosiree/translationManage/issues/15)，OPEN，父 Issue #14。
 - Goal：CONFIG-CENTER-CROSS-MODULE；验收锚点 G-02、G-03、G-04、G-05、G-09。
-- 状态：`in_progress`。
+- 状态：`awaiting_review`。
 - 目标分支：`main`；开工时基线 `9824ac84287b350ab697285b248bf434d7723efe`。
 - 工作分支：`feat/config-center-i01`。
 - 用户授权：实现 I-01、验证、分批提交、推送并开 PR；开 PR 后停在 HITL-2 等用户代码审查。未授权合并、编辑 #14 正文、评论 #8 或实现 I-02 至 I-04。
@@ -69,11 +69,14 @@
 | 生产态浏览器 | `http://127.0.0.1:4173/`，OpenCLI | 通过；普通登录后配置页仅有五个业务 Tab，无「环境配置」Tab；登录页无快捷 Mock 登录按钮 |
 | 恢复默认 | `tests/config/environmentConfig.test.tsx` | 通过；恢复默认只创建草稿，保存之前 Mock Store 保持原值 |
 | 模板下发 | `tests/config/configCenter.test.ts`、`tests/config/environmentConfig.test.tsx` | 通过；按目标产品分支与名单模式应用选定规则，点击保存前不写 Mock Store |
-| PR 读回 | GitHub Issue #15 的 PR | not-run；PR 尚未创建 |
+| GitHub 检查 | `gh pr checks 16 --repo deosiree/translationManage` | 无检查报告；当前分支没有托管 CI 结果 |
+| PR 读回 | GitHub PR #16、Issue #15 REST API | 已读回：PR `OPEN`，base=`main`，head=`feat/config-center-i01`；实现代码末提交 `094eea17fa069a9f17a32fa386af7042941dec18`；正文含 `Closes #15`；PR 未合并，Issue #15 仍为 `OPEN` |
 
 补充行为核验：夜间自动化冲突模拟会明确显示任务挂起、检查点已保存及解除冲突状态；规则预检防抖为 300ms，命中样本列表最多 50 条。
 
 ## 反馈与交接
 
 - 用户要求完成 PR 后停在 HITL-2，由用户先审查代码；不得合并。
-- 实际提交 SHA、命令退出码、PR URL/base/body/status 和未运行项须在交付前填写。
+- PR：[#16：feat(config): 落地共享配置契约与配置管理六 Tab 交互 Mock](https://github.com/deosiree/translationManage/pull/16)，状态 `OPEN`，base `main`，正文包含 `Closes #15`，当前为 `awaiting_review`。
+- 提交批次：`4a727cf033becc5b1695f7358352d257bea68253`（共享契约与 Mock 域）、`d5a33f675bfeb6e22a1e0a2e49c0da05d9a297ff`（五业务页面）、`094eea17fa069a9f17a32fa386af7042941dec18`（开发态工具与身份门控）。
+- Issue #15 当前仍为 `OPEN`；PR 未合并。GitHub 尚无该分支检查报告，托管 CI 状态为空。
