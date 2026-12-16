@@ -35,4 +35,16 @@
 
 ## 验证证据
 
-待实现后按实跑结果补录：`pnpm exec biome check .`、`pnpm typecheck`、`pnpm lint`、`pnpm test`、`pnpm build`、`pnpm dev`/`pnpm preview` 页面验收与 PR 读回。
+| 检查 | 命令/入口 | 结果 |
+| --- | --- | --- |
+| Biome | `pnpm exec biome check .` | exit 0；Checked 144 files，No fixes applied |
+| TypeScript | `pnpm typecheck` | exit 0 |
+| Lint | `pnpm lint` | exit 0；biome check 144 files |
+| Tests | `pnpm test` | exit 0；23 文件 / 129 测试全通过（基线 18/96 + 新增 5 文件/33 测试） |
+| Production build | `pnpm build` | exit 0；Vite built in ~327ms，产出 dist/assets |
+| 独立审查（首轮） | 子代理 i01-v2-reviewer（HEAD 594e088） | 写集/禁区/门禁 Pass；4 个 Major：INV-10 白黑名单产品互斥、INV-19 任务时间/归档校验、INV-23 VectorBase 权重 refine、INV-27 脏态 editor 覆盖与清理 |
+| 独立审查（复审） | 子代理 i01-v2-rereviewer（HEAD 49155ad） | 4/4 Major Pass；五条门禁全 exit 0；ST-01/ST-02 无越界；结论可提 PR |
+| 页面验收 | `pnpm dev` / `pnpm preview` | not-run（本会话未手工起浏览器；由测试覆盖六 Tab 渲染、深链 view/edit、面包屑返回、脏态弹窗、DEV=false 回落） |
+| PR 读回 | 待开 PR 后回填 | 待开 PR 后回填 |
+
+补充：旧分支 `feat/config-center-i01` / PR #16 已按 HITL-1 决议关闭；新分支 `feat/config-center-v2-i01` 从 origin/main `dd3dc17` 建立。独立审查报告未落盘，仅在子代理返回中留存；当前停在 HITL-2，未合并。
