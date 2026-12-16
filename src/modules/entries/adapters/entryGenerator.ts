@@ -138,7 +138,8 @@ function buildProductRecords(productId: string): readonly EntryRecord[] {
     const translateStatus: TranslateStatus = STATUS_CYCLE[i % STATUS_CYCLE.length];
     const entryStatus: EntryStatus = i % 29 === 0 ? "disabled" : "active";
     const padded = String(seq).padStart(4, "0");
-    const prefix = i === 0 ? "" : `[#${padded}] `;
+    // 仪表盘问题行按 7 的步长取词条：保留这一组唯一文本（回归稳定），其余词条保持模板原文以便聚合演示。
+    const prefix = i % 7 === 0 ? `[#${padded}] ` : "";
     const isUntranslated = translateStatus === "untranslated";
 
     const translations: Record<EntryLanguageCode, string> = {
@@ -161,7 +162,7 @@ function buildProductRecords(productId: string): readonly EntryRecord[] {
       tag: tpl.tag,
       entrySource: tpl.source,
       diFileName: tpl.diFileName,
-      comment: `${tpl.comment} #${padded}`,
+      comment: `${prefix}${tpl.comment}`,
       maxByte: 120,
       updater: UPDATERS[i % UPDATERS.length],
       updatedAt: `2026-12-${String((i % 14) + 1).padStart(2, "0")} 10:${String(i % 60).padStart(2, "0")}`,

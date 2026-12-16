@@ -207,6 +207,8 @@ export function EntriesPage() {
         <div className="shrink-0">
           <EntryToolbar
             total={ws.total}
+            aggregateGroupCount={ws.aggregateGroupCount}
+            rawTotal={ws.total}
             selectedCount={ws.selectedCount}
             selectedProductCount={ws.selectedProductCount}
             isAllSelected={ws.headerCheckState === "checked"}
@@ -244,6 +246,8 @@ export function EntriesPage() {
           savingInline={ws.savingInline}
           canEdit={ws.canEdit && !ws.snapshotMissing}
           aggregateFields={ws.aggregateFields}
+          pageGroups={ws.pageGroups}
+          displayTotal={ws.aggregateGroupCount ?? ws.total}
           onToggleSelectAll={ws.handleToggleSelectAll}
           onToggleRow={ws.handleToggleRow}
           onStartEdit={(row) => ws.setEditingEntryId(`${row.productId}::${row.id}`)}

@@ -187,7 +187,7 @@ export const BLANK_POLICY_OPTIONS = [
 export const DEFAULT_AGGREGATE_FIELD_KEYS: readonly string[] = ["entry", "tag", "comment"];
 
 export const AGGREGATE_FIELD_OPTIONS: readonly AggregateFieldOption[] = TABLE_COLUMN_DEFS.filter(
-  (def) => def.key !== "index"
+  (def) => def.key !== "index" && def.key !== "source"
 ).map((def) => ({
   key: def.key,
   label: def.label,

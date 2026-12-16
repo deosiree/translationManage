@@ -13,6 +13,10 @@ import { type EntryColumnKey, TABLE_COLUMN_DEFS } from "../domain/constants";
 
 interface EntryToolbarProps {
   total: number;
+  /** 聚合模式下的组数；null 表示未聚合。 */
+  aggregateGroupCount?: number | null;
+  /** 聚合前的筛选词条总数（用于「共 X 组（原始 Y 条）」展示）。 */
+  rawTotal?: number;
   selectedCount: number;
   selectedProductCount: number;
   isAllSelected: boolean;
@@ -39,6 +43,8 @@ interface EntryToolbarProps {
 
 export function EntryToolbar({
   total,
+  aggregateGroupCount = null,
+  rawTotal,
   selectedCount,
   selectedProductCount,
   isAllSelected,
@@ -77,7 +83,16 @@ export function EntryToolbar({
     <div className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2.5 text-xs">
         <span className="text-slate-600">
-          共 <strong className="text-slate-900">{total}</strong> 条
+          {aggregateGroupCount !== null ? (
+            <>
+              聚合视图：共 <strong className="text-slate-900">{aggregateGroupCount}</strong>{" "}
+              组（原始 <strong className="text-slate-900">{rawTotal ?? total}</strong> 条）
+            </>
+          ) : (
+            <>
+              共 <strong className="text-slate-900">{total}</strong> 条
+            </>
+          )}
         </span>
 
         {dirtyCount > 0 && (
@@ -160,27 +175,26 @@ export function EntryToolbar({
           <span>导入</span>
         </button>
 
-        <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white">
-          <button
-            type="button"
-            disabled={total === 0}
-            onClick={onOpenAggregateConfig}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-40 ${
-              aggregating ? "text-indigo-700" : "text-slate-700"
-            }`}
-          >
-            <Layers className="h-3.5 w-3.5" />
-            <span>聚合</span>
-          </button>
-          <button
-            type="button"
-            disabled={!aggregating}
-            onClick={onCancelAggregate}
-            className="border-l border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-40 cursor-pointer"
-          >
-            取消聚合
-          </button>
-        </div>
+        <button
+          type="button"
+          aria-label={aggregating ? "取消聚合" : "聚合"}
+          title={aggregating ? "取消聚合，恢复逐条行" : "按所选字段聚合（只改变视图）"}
+          disabled={aggregating ? false : total === 0}
+          onClick={aggregating ? onCancelAggregate : onOpenAggregateConfig}
+          data-face={aggregating ? "cancel" : "aggregate"}
+          className="flip-btn inline-flex h-[30px] w-[96px] shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+        >
+          <span className="flip-btn-inner block h-full w-full">
+            <span className="flip-btn-face absolute inset-0 flex items-center justify-center gap-1.5">
+              <Layers className="h-3.5 w-3.5" />
+              <span>聚合</span>
+            </span>
+            <span className="flip-btn-face flip-btn-face-back flex items-center justify-center gap-1.5 text-indigo-700">
+              <Layers className="h-3.5 w-3.5" />
+              <span>取消聚合</span>
+            </span>
+          </span>
+        </button>
 
         <button
           type="button"

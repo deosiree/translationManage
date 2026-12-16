@@ -284,6 +284,13 @@ describe("modules/entries workspace UX flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "确定" }));
 
     expect(await screen.findAllByText(/聚合数/)).not.toHaveLength(0);
+    // 聚合后总数显示为组数（原始 1001 条），不是 1001
+    const aggregateSummary = await screen.findByText(/聚合视图：共/);
+    expect(aggregateSummary.textContent).toMatch(/聚合视图：共 \d+ 组（原始 1001 条）/);
+    expect(screen.queryByText(/^共 1001 条$/)).not.toBeInTheDocument();
+    // 取消聚合按钮出现、聚合按钮不再独立存在（3D 翻转同一按钮，两态互斥）
+    expect(screen.getByRole("button", { name: "取消聚合" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "聚合" })).not.toBeInTheDocument();
     const detailButton = screen.getAllByRole("button", { name: "详情" })[0];
     if (!detailButton) return;
     fireEvent.click(detailButton);

@@ -17,3 +17,25 @@
     @apply bg-slate-50 text-slate-900 antialiased;
   }
 }
+
+/* 聚合/取消聚合 3D 翻转按钮（Y 轴，600ms ease-in-out，perspective 800px） */
+.flip-btn {
+  perspective: 800px;
+}
+.flip-btn-inner {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 600ms ease-in-out;
+}
+.flip-btn[data-face="cancel"] .flip-btn-inner {
+  transform: rotateY(180deg);
+}
+.flip-btn-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.flip-btn-face-back {
+  position: absolute;
+  inset: 0;
+  transform: rotateY(180deg);
+}

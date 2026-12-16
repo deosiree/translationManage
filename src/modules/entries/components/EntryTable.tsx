@@ -22,6 +22,10 @@ export interface EntryTableProps {
   canEdit: boolean;
   /** 聚合字段；null 表示取消聚合（默认）。 */
   aggregateFields: readonly string[] | null;
+  /** 聚合模式下的组页（由 hook 按全量过滤结果分组后切页）。 */
+  pageGroups?: readonly AggregateGroup<EntryRecord>[] | null;
+  /** 视口总行数：聚合时=组数，否则=筛选词条数。 */
+  displayTotal?: number;
   onToggleSelectAll: () => void;
   onToggleRow: (entry: EntryRecord) => void;
   onStartEdit: (entry: EntryRecord) => void;
@@ -58,6 +62,8 @@ export function EntryTable({
   savingInline,
   canEdit,
   aggregateFields,
+  pageGroups = null,
+  displayTotal,
   onToggleSelectAll,
   onToggleRow,
   onStartEdit,
@@ -81,12 +87,13 @@ export function EntryTable({
   }, [headerCheckState]);
 
   const colSet = new Set(visibleColumns);
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const aggregating =
     aggregateFields !== null &&
     isAggregateConfigValid(aggregateFields) &&
     aggregateFields.length > 0;
-  const groups = aggregating ? groupRows(items, aggregateFields ?? []) : [];
+  const groups = aggregating ? (pageGroups ?? groupRows(items, aggregateFields ?? [])) : [];
+  const shownTotal = aggregating ? (displayTotal ?? groups.length) : total;
+  const totalPages = Math.max(1, Math.ceil(shownTotal / pageSize));
 
   function beginEdit(row: EntryRecord) {
     setGroupEditDraft(null);
@@ -505,7 +512,7 @@ export function EntryTable({
 
       <div className="shrink-0 border-t border-slate-200 bg-white px-3 py-2 flex items-center justify-between gap-2 text-xs">
         <span className="text-slate-600">
-          第 {page} / {totalPages} 页，共 {total} 条
+          第 {page} / {totalPages} 页，共 {shownTotal} 条
         </span>
         <div className="flex items-center gap-2">
           <label className="inline-flex items-center gap-1 text-slate-600">

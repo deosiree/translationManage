@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hasPermission, useAuthStore } from "@/modules/auth";
 import type { AggregateGroup } from "@/shared/aggregate";
+import { groupRows } from "@/shared/aggregate";
 import { getEntriesPort } from "../adapters";
 import type { PreTranslateConflictItem } from "../components/PreTranslateModal";
 import { getEntriesConfigView, isMissingTranslationBlocking } from "../domain/configConsume";
@@ -339,7 +340,21 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     [allFilteredItems, page, pageSize]
   );
   const total = allFilteredItems.length;
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const allGroups = useMemo(
+    () =>
+      aggregateFields && aggregateFields.length > 0
+        ? groupRows(allFilteredItems, aggregateFields)
+        : null,
+    [aggregateFields, allFilteredItems]
+  );
+  const aggregateGroupCount = allGroups ? allGroups.length : null;
+  /** 聚合时视图行数 = 组数；分页按组切。 */
+  const pageGroups = useMemo(
+    () => (allGroups ? allGroups.slice((page - 1) * pageSize, page * pageSize) : null),
+    [allGroups, page, pageSize]
+  );
+  const displayTotal = allGroups ? allGroups.length : total;
+  const pageCount = Math.max(1, Math.ceil(displayTotal / pageSize));
 
   useEffect(() => {
     if (page > pageCount) setPage(pageCount);
@@ -908,6 +923,9 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     },
     items,
     total,
+    displayTotal,
+    pageGroups,
+    aggregateGroupCount,
     dirtyCount,
     loadingEntries: listQuery.isLoading,
     selection: selectionByProduct as ReadonlyMap<string, CrossPageSelection>,
