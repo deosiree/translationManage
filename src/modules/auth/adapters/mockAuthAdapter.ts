@@ -51,6 +51,22 @@ const PRESET_PROFILES: Record<
     isAdmin: false,
     permissions: ["sync:read", "sync:execute"],
   },
+  businessUser: {
+    username: "business-user",
+    displayName: "普通业务用户",
+    department: "通用平台部",
+    roleNames: ["普通业务用户"],
+    isAdmin: false,
+    permissions: [],
+  },
+  readOnlyAuditor: {
+    username: "read-only-auditor",
+    displayName: "测试科只读审计员",
+    department: "测试科",
+    roleNames: ["只读审计员"],
+    isAdmin: false,
+    permissions: [],
+  },
 };
 
 function buildMockSession(preset: MockPresetAccount, customUsername?: string): AuthSession {
@@ -60,9 +76,21 @@ function buildMockSession(preset: MockPresetAccount, customUsername?: string): A
     token: `mock-jwt-${preset}-${Date.now()}`,
     provider: "mock",
     user: {
-      id: preset === "admin" ? "u-admin" : preset === "reviewer" ? "u-reviewer" : `u-${username}`,
+      id:
+        preset === "admin"
+          ? "u-admin"
+          : preset === "reviewer"
+            ? "u-reviewer"
+            : preset === "businessUser"
+              ? "u-business-user"
+              : preset === "readOnlyAuditor"
+                ? "u-read-only-auditor"
+                : `u-${username}`,
       username,
-      displayName: customUsername && preset === "translator" ? customUsername : profile.displayName,
+      displayName:
+        customUsername && (preset === "translator" || preset === "businessUser")
+          ? customUsername
+          : profile.displayName,
       department: profile.department,
       roleNames: [...profile.roleNames],
       isAdmin: profile.isAdmin,

@@ -21,9 +21,11 @@ export function EnvironmentConfigPanel() {
   const quickLogin = useAuthStore((s) => s.quickLogin);
 
   const mockEnabled = useRuntimeConfigStore((s) => s.mockEnabled);
+  const mockAuthEnabled = useRuntimeConfigStore((s) => s.mockAuthEnabled);
   const moduleProviders = useRuntimeConfigStore((s) => s.moduleProviders);
   const goApiTarget = useRuntimeConfigStore((s) => s.goApiTarget);
   const setMockEnabled = useRuntimeConfigStore((s) => s.setMockEnabled);
+  const setMockAuthEnabled = useRuntimeConfigStore((s) => s.setMockAuthEnabled);
   const setModuleProvider = useRuntimeConfigStore((s) => s.setModuleProvider);
   const resetRuntimeConfig = useRuntimeConfigStore((s) => s.resetRuntimeConfig);
 
@@ -56,6 +58,12 @@ export function EnvironmentConfigPanel() {
       isMounted = false;
     };
   }, [showNotice]);
+
+  async function handleToggleMockAuth(nextEnabled: boolean) {
+    setMockAuthEnabled(nextEnabled);
+    await queryClient.invalidateQueries();
+    showNotice(nextEnabled ? "已开启 Mock 登录" : "已关闭 Mock 登录");
+  }
 
   async function handleToggleMock(nextEnabled: boolean) {
     setMockEnabled(nextEnabled);
@@ -97,6 +105,8 @@ export function EnvironmentConfigPanel() {
       admin: "系统管理员（全术语权限）",
       reviewer: "跨部门审核员（可切可见范围、无删除权）",
       translator: "普通译员（锁本部门、无删除权）",
+      businessUser: "普通业务用户",
+      readOnlyAuditor: "测试科只读审计员",
     };
     showNotice(`已切换体验身份为：${labelMap[preset]}`);
   }
@@ -155,6 +165,33 @@ export function EnvironmentConfigPanel() {
               }`}
             />
           </button>
+        </div>
+
+        <div className="border-t border-slate-200 pt-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="text-xs font-medium text-slate-700">Mock 登录开关</div>
+              <div className="text-[11px] text-slate-500">
+                仅开发环境生效，控制登录页快捷登录入口与 Mock 认证；不影响业务 Mock 数据开关。
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={mockAuthEnabled}
+              aria-label="启用 Mock 登录"
+              onClick={() => handleToggleMockAuth(!mockAuthEnabled)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                mockAuthEnabled ? "bg-blue-600" : "bg-slate-300"
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                  mockAuthEnabled ? "translate-x-5" : "translate-x-0"
+                }`}
+              />
+            </button>
+          </div>
         </div>
 
         <div className="border-t border-slate-200 pt-3">
@@ -245,6 +282,20 @@ export function EnvironmentConfigPanel() {
                 className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 切为普通译员
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchIdentity("businessUser")}
+                className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                切为普通业务用户
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchIdentity("readOnlyAuditor")}
+                className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                切为测试科只读
               </button>
             </div>
           </div>

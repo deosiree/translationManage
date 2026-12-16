@@ -1,15 +1,22 @@
-export type ConfigTabId = "tasks" | "users" | "roles" | "dictionaries" | "environment";
-
-export interface ConfigTabSummary {
-  id: ConfigTabId;
-  label: string;
-  count?: number;
-}
-
-export interface ConfigSummary {
-  taskCount: number;
-  userCount: number;
-  roleCount: number;
-  dictionaryCount: number;
-  tabs: readonly ConfigTabSummary[];
-}
+export type {
+  AutomationScript,
+  AutomationTask,
+  Cadence,
+  ConfigCenterData,
+  ConfigDepartment,
+  ConfigTabId,
+  ConfigUser,
+  FunctionItem,
+  MenuId,
+  MenuNode,
+  PermissionGrant,
+  ProductRepoInfo,
+  ProductRule,
+  ProductScope,
+  RuleMode,
+  RuleTemplate,
+  VectorBase,
+  VectorGroup,
+  VectorIndexState,
+  VectorScene,
+} from "@/shared/contracts/configCenter";

@@ -30,7 +30,7 @@ describe("modules/config environment tab", () => {
     const breadcrumb = screen.getByLabelText("面包屑导航");
     expect(breadcrumb).toHaveTextContent("环境配置");
 
-    const mockSwitch = screen.getByRole("switch", { name: "启用 Mock 模式" });
+    const mockSwitch = await screen.findByRole("switch", { name: "启用 Mock 模式" });
     expect(mockSwitch).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("button", { name: "重置全部 Mock 数据" })).toBeInTheDocument();
     expect(await screen.findByText("同步绑定数据")).toBeInTheDocument();

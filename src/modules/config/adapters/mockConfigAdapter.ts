@@ -1,18 +1,26 @@
-import { createConfigSeed } from "@/shared/mock/seed";
+import type { ConfigCenterData } from "@/shared/contracts/configCenter";
 import { createMockStore } from "@/shared/mock/storage";
+import { makeSeedConfigCenterData } from "../domain/configLogic";
 import type { ConfigPort } from "../domain/port";
-import type { ConfigSummary } from "../domain/types";
 
-export const configMockStore = createMockStore<ConfigSummary>({
+export const configCenterMockStore = createMockStore<ConfigCenterData>({
   key: "tm_config_v1",
-  version: 2,
-  label: "配置摘要数据",
+  version: 3,
+  label: "配置中心数据",
   module: "config",
-  createSeed: createConfigSeed,
+  createSeed: makeSeedConfigCenterData,
 });
 
 export class MockConfigAdapter implements ConfigPort {
-  async getSummary(): Promise<ConfigSummary> {
-    return configMockStore.get();
+  async getData(): Promise<ConfigCenterData> {
+    return configCenterMockStore.get();
+  }
+
+  async saveData(next: ConfigCenterData): Promise<ConfigCenterData> {
+    return configCenterMockStore.set(next);
+  }
+
+  async reset(): Promise<ConfigCenterData> {
+    return configCenterMockStore.reset();
   }
 }

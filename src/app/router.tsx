@@ -18,12 +18,31 @@ function nonEmptyString(value: unknown): string | undefined {
 }
 
 const CONFIG_TAB_IDS: readonly ConfigTabId[] = [
-  "tasks",
-  "users",
-  "roles",
-  "dictionaries",
+  "permissions",
+  "rules",
+  "templates",
+  "automation",
+  "vectors",
   "environment",
 ];
+
+export type LegacyConfigTab = "tasks" | "users" | "roles" | "dictionaries";
+
+export interface ConfigRouteSearch {
+  product?: string;
+  tab?: ConfigTabId | LegacyConfigTab;
+  id?: string;
+  mode?: "view" | "edit";
+  from?: "sync" | "dashboard";
+}
+
+function normalizeConfigTab(value: unknown): ConfigTabId | undefined {
+  if (typeof value !== "string") return undefined;
+  if (value === "roles" || value === "users") return "permissions";
+  if (value === "tasks") return "automation";
+  if (value === "dictionaries") return "templates";
+  return CONFIG_TAB_IDS.find((tab) => tab === value);
+}
 
 function NotFoundView() {
   return (
@@ -227,11 +246,11 @@ const glossaryRoute = createRoute({
 const configRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/config",
-  validateSearch: (
-    search: Record<string, unknown>
-  ): { product?: string; tab?: ConfigTabId; from?: "sync" | "dashboard" } => ({
+  validateSearch: (search: Record<string, unknown>): ConfigRouteSearch => ({
     product: nonEmptyString(search.product),
-    tab: CONFIG_TAB_IDS.find((tab) => tab === search.tab),
+    tab: normalizeConfigTab(search.tab),
+    id: nonEmptyString(search.id),
+    mode: search.mode === "view" || search.mode === "edit" ? search.mode : undefined,
     from: search.from === "sync" || search.from === "dashboard" ? search.from : undefined,
   }),
   component: lazyRouteComponent(() => import("@/modules/config/pages/ConfigPage"), "ConfigPage"),
