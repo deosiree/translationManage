@@ -224,6 +224,7 @@ export function EntriesPage() {
             onOpenImport={() => ws.setImportModalOpen(true)}
             onGoSync={navigateToSync}
             aggregateFields={ws.aggregateFields}
+            aggregateBusy={ws.aggregateBusy}
             onOpenAggregateConfig={() => ws.setAggregateConfigOpen(true)}
             onCancelAggregate={ws.cancelAggregate}
             onOpenSimilarity={() => ws.setSimilarityOpen(true)}
@@ -246,6 +247,8 @@ export function EntriesPage() {
           savingInline={ws.savingInline}
           canEdit={ws.canEdit && !ws.snapshotMissing}
           aggregateFields={ws.aggregateFields}
+          aggregateBusy={ws.aggregateBusy}
+          impactKey={ws.aggregateImpactKey}
           pageGroups={ws.pageGroups}
           displayTotal={ws.aggregateGroupCount ?? ws.total}
           onToggleSelectAll={ws.handleToggleSelectAll}

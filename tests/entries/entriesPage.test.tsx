@@ -283,9 +283,11 @@ describe("modules/entries workspace UX flow", () => {
     }
     fireEvent.click(screen.getByRole("button", { name: "确定" }));
 
+    // 聚合切换有感知延迟窗口（骨架屏 + Impact Frame），用 waitFor 等落地
+    expect(await screen.findByText(/聚合视图：共/)).toBeInTheDocument();
     expect(await screen.findAllByText(/聚合数/)).not.toHaveLength(0);
     // 聚合后总数显示为组数（原始 1001 条），不是 1001
-    const aggregateSummary = await screen.findByText(/聚合视图：共/);
+    const aggregateSummary = screen.getByText(/聚合视图：共/);
     expect(aggregateSummary.textContent).toMatch(/聚合视图：共 \d+ 组（原始 1001 条）/);
     expect(screen.queryByText(/^共 1001 条$/)).not.toBeInTheDocument();
     // 取消聚合按钮出现、聚合按钮不再独立存在（3D 翻转同一按钮，两态互斥）
@@ -299,8 +301,10 @@ describe("modules/entries workspace UX flow", () => {
 
     // 再次打开配置仍从默认开始（不记忆上次；上次是默认三项）
     fireEvent.click(screen.getByRole("button", { name: "取消聚合" }));
-    expect(screen.queryByRole("button", { name: "详情" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "聚合" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "详情" })).not.toBeInTheDocument();
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "聚合" }));
     expect(await screen.findByRole("dialog", { name: "聚合配置" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "关闭聚合配置" }));
   });

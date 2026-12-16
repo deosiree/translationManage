@@ -39,3 +39,35 @@
   inset: 0;
   transform: rotateY(180deg);
 }
+
+/* 聚合切换 Impact Frame + Perceived Latency */
+@keyframes impact-frame-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+.impact-frame {
+  animation: impact-frame-in 360ms ease-out forwards;
+  pointer-events: none;
+}
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+.skeleton-line {
+  background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 37%, #e2e8f0 63%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 900ms linear infinite;
+}

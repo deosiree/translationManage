@@ -22,6 +22,10 @@ export interface EntryTableProps {
   canEdit: boolean;
   /** 聚合字段；null 表示取消聚合（默认）。 */
   aggregateFields: readonly string[] | null;
+  /** 聚合切换中的感知延迟（骨架屏）。 */
+  aggregateBusy?: boolean;
+  /** 每次聚合/取消聚合完成时自增，重放 Impact Frame 动画。 */
+  impactKey?: number;
   /** 聚合模式下的组页（由 hook 按全量过滤结果分组后切页）。 */
   pageGroups?: readonly AggregateGroup<EntryRecord>[] | null;
   /** 视口总行数：聚合时=组数，否则=筛选词条数。 */
@@ -62,6 +66,8 @@ export function EntryTable({
   savingInline,
   canEdit,
   aggregateFields,
+  aggregateBusy = false,
+  impactKey = 0,
   pageGroups = null,
   displayTotal,
   onToggleSelectAll,
@@ -301,8 +307,35 @@ export function EntryTable({
     2; // checkbox + 操作列
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-slate-200 bg-white overflow-hidden">
-      <div className="min-h-0 flex-1 overflow-auto">
+    <div
+      className="relative flex min-h-0 flex-1 flex-col rounded-xl border border-slate-200 bg-white overflow-hidden"
+      data-impact-key={impactKey}
+    >
+      {aggregateBusy && (
+        <>
+          <div
+            role="status"
+            aria-label="聚合切换中"
+            className="absolute inset-0 z-30 flex items-center justify-center bg-white/55 backdrop-blur-[1px]"
+          >
+            <div className="skeleton-line h-4 w-40 rounded" />
+            <span className="ml-2 text-xs font-medium text-indigo-700">正在切换聚合视图…</span>
+          </div>
+          <div className="skeleton-line absolute inset-x-0 top-0 z-20 h-0.5" />
+        </>
+      )}
+      {!aggregateBusy && impactKey > 0 && (
+        <div
+          key={`impact-${impactKey}`}
+          aria-hidden="true"
+          className="impact-frame absolute inset-0 z-20 rounded-xl border-2 border-indigo-400/70 bg-indigo-50/40"
+        />
+      )}
+      <div
+        className={
+          aggregateBusy ? "min-h-0 flex-1 overflow-auto opacity-40" : "min-h-0 flex-1 overflow-auto"
+        }
+      >
         <table className="w-full text-left border-collapse text-xs">
           <thead className="sticky top-0 z-10">
             <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">

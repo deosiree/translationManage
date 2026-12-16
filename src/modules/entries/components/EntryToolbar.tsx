@@ -33,6 +33,7 @@ interface EntryToolbarProps {
   onGoSync: () => void;
   /** 聚合状态：null = 取消聚合（默认）。 */
   aggregateFields: readonly string[] | null;
+  aggregateBusy?: boolean;
   onOpenAggregateConfig: () => void;
   onCancelAggregate: () => void;
   onOpenSimilarity: () => void;
@@ -60,6 +61,7 @@ export function EntryToolbar({
   onOpenImport,
   onGoSync,
   aggregateFields,
+  aggregateBusy = false,
   onOpenAggregateConfig,
   onCancelAggregate,
   onOpenSimilarity,
@@ -178,11 +180,12 @@ export function EntryToolbar({
         <button
           type="button"
           aria-label={aggregating ? "取消聚合" : "聚合"}
+          aria-busy={aggregateBusy}
           title={aggregating ? "取消聚合，恢复逐条行" : "按所选字段聚合（只改变视图）"}
-          disabled={aggregating ? false : total === 0}
+          disabled={aggregateBusy || (aggregating ? false : total === 0)}
           onClick={aggregating ? onCancelAggregate : onOpenAggregateConfig}
           data-face={aggregating ? "cancel" : "aggregate"}
-          className="flip-btn inline-flex h-[30px] w-[96px] shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+          className={`flip-btn inline-flex h-[30px] w-[96px] shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer ${aggregateBusy ? "ring-2 ring-indigo-300" : ""}`}
         >
           <span className="flip-btn-inner block h-full w-full">
             <span className="flip-btn-face absolute inset-0 flex items-center justify-center gap-1.5">

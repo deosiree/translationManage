@@ -214,6 +214,16 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   const [similarityOutcome, setSimilarityOutcome] = useState<SimilarityQueryOutcome | null>(null);
   const [aggregateFields, setAggregateFields] = useState<string[] | null>(null);
   const [aggregateConfigOpen, setAggregateConfigOpen] = useState(false);
+  /** 聚合切换的感知延迟窗口（骨架屏 + Impact Frame）。 */
+  const [aggregateBusy, setAggregateBusy] = useState(false);
+  /** 每次切换自增，用于重放 Impact Frame 动画。 */
+  const [aggregateImpactKey, setAggregateImpactKey] = useState(0);
+  const aggregateTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (aggregateTimerRef.current !== null) window.clearTimeout(aggregateTimerRef.current);
+    };
+  }, []);
   const [groupDetail, setGroupDetail] = useState<GroupDetailState | null>(null);
   const [banner, setBanner] = useState<EntriesBanner | null>(null);
   const [snapshotMissing, setSnapshotMissing] = useState(false);
@@ -972,11 +982,31 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     aggregateFields,
     aggregateConfigOpen,
     setAggregateConfigOpen,
+    aggregateBusy,
+    aggregateImpactKey,
     confirmAggregate: (fields: string[]) => {
-      setAggregateFields(fields);
+      // 感知延迟：先关闭配置框，短暂骨架屏后落字段并触发 Impact Frame（约 180ms）。
       setAggregateConfigOpen(false);
+      setAggregateBusy(true);
+      if (aggregateTimerRef.current !== null) window.clearTimeout(aggregateTimerRef.current);
+      aggregateTimerRef.current = window.setTimeout(() => {
+        setAggregateFields(fields);
+        setAggregateBusy(false);
+        setAggregateImpactKey((key) => key + 1);
+        aggregateTimerRef.current = null;
+      }, 180);
     },
-    cancelAggregate: () => setAggregateFields(null),
+    cancelAggregate: () => {
+      if (aggregateFields === null || aggregateBusy) return;
+      setAggregateBusy(true);
+      if (aggregateTimerRef.current !== null) window.clearTimeout(aggregateTimerRef.current);
+      aggregateTimerRef.current = window.setTimeout(() => {
+        setAggregateFields(null);
+        setAggregateBusy(false);
+        setAggregateImpactKey((key) => key + 1);
+        aggregateTimerRef.current = null;
+      }, 140);
+    },
     groupDetail,
     setGroupDetail,
     similarityOpen,
