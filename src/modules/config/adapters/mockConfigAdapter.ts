@@ -10,7 +10,7 @@ import type { ConfigSummary } from "../domain/types";
 
 export const configCenterMockStore = createMockStore<ConfigCenterData>({
   key: "tm_config_v1",
-  version: 4,
+  version: 5,
   label: "配置中心数据",
   module: "config",
   createSeed: makeSeedConfigCenterData,

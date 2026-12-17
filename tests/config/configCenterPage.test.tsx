@@ -1,17 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  RouterProvider,
-} from "@tanstack/react-router";
+import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { queryClient } from "@/app/queryClient";
 import { createAppRouter } from "@/app/router";
 import { useAuthStore } from "@/modules/auth";
-import { ConfigWorkspace } from "@/modules/config/pages/ConfigPage";
 
 function renderApp(initialEntry: string) {
   const router = createAppRouter(createMemoryHistory({ initialEntries: [initialEntry] }));
@@ -29,7 +22,7 @@ describe("config center v2 six tabs", () => {
     queryClient.clear();
   });
 
-  it("renders five business tabs plus environment in DEV", async () => {
+  it("renders five business tabs plus environment for super admin under 超管 group", async () => {
     await useAuthStore.getState().quickLogin("admin");
     renderApp("/config");
     const tabs = await screen.findAllByRole("tab");
@@ -41,6 +34,8 @@ describe("config center v2 six tabs", () => {
       "向量化",
       "环境配置",
     ]);
+    expect(screen.getByText("超管")).toBeInTheDocument();
+    expect(screen.queryByText("开发")).not.toBeInTheDocument();
     expect(screen.getByText("部门树")).toBeInTheDocument();
   });
 
@@ -215,25 +210,36 @@ describe("config center v2 six tabs", () => {
     expect(router.state.location.search).toMatchObject({ tab: "permissions" });
   });
 
-  it("forces environment tab off without DEV and still renders business tabs", async () => {
+  it("shows environment tab for super admin via direct URL", async () => {
     await useAuthStore.getState().quickLogin("admin");
-    const rootRoute = createRootRoute();
-    const configRoute = createRoute({
-      getParentRoute: () => rootRoute,
-      path: "/config",
-      component: () => <ConfigWorkspace isDevelopment={false} />,
-    });
-    const router = createRouter({
-      routeTree: rootRoute.addChildren([configRoute]),
-      history: createMemoryHistory({ initialEntries: ["/config?tab=environment"] }),
-    });
-    render(
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>
-    );
-    expect(await screen.findByRole("tab", { name: "权限配置" })).toBeInTheDocument();
+    renderApp("/config?tab=environment");
+    const environmentTab = await screen.findByRole("tab", { name: "环境配置" });
+    expect(environmentTab).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("switch", { name: "启用 Mock 模式" })).toBeInTheDocument();
+    expect(screen.getByText("超管 · 环境与数据源")).toBeInTheDocument();
+  });
+
+  it("hides environment tab for non-admin and falls back to permissions on direct URL", async () => {
+    await useAuthStore.getState().quickLogin("reviewer");
+    renderApp("/config?tab=environment");
+    const permissionsTab = await screen.findByRole("tab", { name: "权限配置" });
+    expect(permissionsTab).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("tab")).toHaveLength(5);
     expect(screen.queryByRole("tab", { name: "环境配置" })).not.toBeInTheDocument();
     expect(screen.queryByRole("switch", { name: "启用 Mock 模式" })).not.toBeInTheDocument();
+    expect(screen.queryByText("超管")).not.toBeInTheDocument();
+  });
+
+  it("removes hardcoded read-only markers from testing department and allows editing its configured grants", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    renderApp("/config?tab=permissions");
+    const testingNode = await screen.findByRole("treeitem", { name: /测试科/ });
+    expect(testingNode).not.toHaveTextContent("只读");
+    fireEvent.click(testingNode);
+    expect(screen.queryByText("全局只读")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "部门配置" }));
+    expect(await screen.findByText(/部门配置 · 测试科/)).toBeInTheDocument();
+    expect(screen.queryByText(/测试科为全局只读部门/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "保存" })).toBeInTheDocument();
   });
 });

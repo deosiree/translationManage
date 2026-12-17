@@ -100,10 +100,6 @@ export function pruneUserGrantsOnDeptShrink(
   return { users: nextUsers, pruned };
 }
 
-export function isDepartmentReadOnly(dept: ConfigDepartment): boolean {
-  return dept.readOnly;
-}
-
 export function isSuperAdminReadOnly(user: ConfigUser): boolean {
   return user.isSuperAdmin;
 }
@@ -124,6 +120,19 @@ export function grantForDepartment(departmentId: string, productIds: string[]): 
   return {
     menuIds: [...MENU_TREE.map((m) => m.id)],
     functionItemIds: MENU_TREE.flatMap((m) => m.functionItems.map((f) => f.id)),
+    productScopes: [{ departmentId, productIds }],
+  };
+}
+
+export function readOnlyGrantForDepartment(
+  departmentId: string,
+  productIds: string[]
+): PermissionGrant {
+  return {
+    menuIds: [...MENU_TREE.map((m) => m.id)],
+    functionItemIds: MENU_TREE.flatMap((m) =>
+      m.functionItems.filter((f) => f.action === "读").map((f) => f.id)
+    ),
     productScopes: [{ departmentId, productIds }],
   };
 }
@@ -471,16 +480,13 @@ export function normalizeLegacyConfigTab(tab: unknown): ConfigTabId | undefined 
   return undefined;
 }
 
-export function getVisibleConfigTabs(isDevelopment: boolean): ConfigTabId[] {
+export function getVisibleConfigTabs(isAdmin: boolean): ConfigTabId[] {
   const base: ConfigTabId[] = ["permissions", "rules", "templates", "automation", "vectors"];
-  return isDevelopment ? [...base, "environment"] : base;
+  return isAdmin ? [...base, "environment"] : base;
 }
 
-export function resolveVisibleTab(
-  tab: ConfigTabId | undefined,
-  isDevelopment: boolean
-): ConfigTabId {
-  const visible = getVisibleConfigTabs(isDevelopment);
+export function resolveVisibleTab(tab: ConfigTabId | undefined, isAdmin: boolean): ConfigTabId {
+  const visible = getVisibleConfigTabs(isAdmin);
   if (tab && visible.includes(tab)) return tab;
   return visible[0];
 }
@@ -492,8 +498,10 @@ export function makeSeedDepartments(): ConfigDepartment[] {
     id: d.id,
     name: d.name,
     companyName: d.companyName,
-    readOnly: d.readOnly,
-    grants: d.readOnly ? emptyGrant() : grantForDepartment(d.id, products),
+    grants:
+      d.id === "dept-testing"
+        ? readOnlyGrantForDepartment(d.id, products)
+        : grantForDepartment(d.id, products),
   }));
 }
 
@@ -529,7 +537,7 @@ export function makeSeedUsers(departments: readonly ConfigDepartment[]): ConfigU
       departmentId: testing.id,
       gitlabAccount: "test.auditor",
       isSuperAdmin: false,
-      grants: emptyGrant(),
+      grants: readOnlyGrantForDepartment(testing.id, productIds),
     },
     {
       userId: "u-business",

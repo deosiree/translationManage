@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PRODUCT_TREE_SEED as ENTRIES_SEED } from "@/modules/entries/adapters/productTreeSeed";
 import {
-  DEPARTMENT_READ_ONLY_IDS,
   findFirstProductNode,
   findProductById,
   listDepartments,
@@ -51,9 +50,8 @@ describe("shared/product-tree characterization", () => {
       "dept-flex-trans",
       "dept-frontier",
     ]);
-    expect(DEPARTMENT_READ_ONLY_IDS).toEqual(["dept-testing"]);
-    expect(depts.find((d) => d.id === "dept-testing")?.readOnly).toBe(true);
-    expect(depts.find((d) => d.id === "dept-translation")?.readOnly).toBe(false);
+    expect(depts.find((d) => d.id === "dept-testing")).toBeDefined();
+    expect(depts.every((d) => !("readOnly" in d))).toBe(true);
   });
 
   it("locks product ids and entry counts", () => {

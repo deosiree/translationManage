@@ -267,11 +267,8 @@ export interface DepartmentTreeNode {
   id: string;
   name: string;
   path: string;
-  readOnly: boolean;
   companyName: string;
 }
-
-export const DEPARTMENT_READ_ONLY_IDS: readonly string[] = ["dept-testing"];
 
 export function listDepartments(
   nodes: readonly ProductTreeNode[] = PRODUCT_TREE_SEED
@@ -284,7 +281,6 @@ export function listDepartments(
         id: child.id,
         name: child.name,
         path: child.path,
-        readOnly: DEPARTMENT_READ_ONLY_IDS.includes(child.id),
         companyName: company.name,
       });
     }
