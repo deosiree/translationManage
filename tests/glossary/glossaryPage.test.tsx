@@ -134,7 +134,8 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/entries");
     });
-    expect(await screen.findByRole("button", { name: /提交（1）/ })).toBeInTheDocument();
+    expect(await screen.findByText(/未提交改动 1 条/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^(提交|冻结)/ })).not.toBeInTheDocument();
   });
 
   it("updates the only-selected QA filter when a preselected row is unchecked", async () => {

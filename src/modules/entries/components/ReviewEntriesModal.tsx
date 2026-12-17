@@ -1,23 +1,25 @@
 import { X } from "lucide-react";
 import { useState } from "react";
-import { ENTRY_LANGUAGES } from "../domain/constants";
-import type { EntryLanguageCode, TranslateStatus } from "../domain/types";
+import { ENTRY_LANGUAGES, REVIEW_STATUS_OPTIONS } from "../domain/constants";
+import type { EntryLanguageCode, ReviewStatus } from "../domain/types";
 
 interface ReviewEntriesModalProps {
   count: number;
+  productCount: number;
   submitting: boolean;
   onClose: () => void;
-  onSubmit: (language: EntryLanguageCode, status: TranslateStatus) => Promise<unknown>;
+  onSubmit: (language: EntryLanguageCode, status: ReviewStatus) => Promise<unknown>;
 }
 
 export function ReviewEntriesModal({
   count,
+  productCount,
   submitting,
   onClose,
   onSubmit,
 }: ReviewEntriesModalProps) {
   const [language, setLanguage] = useState<EntryLanguageCode>("english");
-  const [status, setStatus] = useState<TranslateStatus>("approved");
+  const [status, setStatus] = useState<ReviewStatus>("approved");
 
   return (
     <div
@@ -38,44 +40,50 @@ export function ReviewEntriesModal({
             <X className="h-4 w-4" />
           </button>
         </div>
+
         <div className="p-5 space-y-4 text-xs">
-          <p className="text-slate-600">
-            将审核当前跨产品已选的 {count} 条词条，只更新所选语种的翻译状态。
-          </p>
-          <label className="flex flex-col gap-1.5">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700 space-y-1">
+            <div>
+              已选 <strong>{count}</strong> 条，涉及 <strong>{productCount}</strong> 个产品
+            </div>
+            <div className="text-slate-500">
+              动作只改审核状态，不改翻译内容；审核状态不计未提交改动数。
+            </div>
+          </div>
+
+          <label className="flex flex-col gap-1">
             <span className="font-medium text-slate-700">目标语种</span>
             <select
               aria-label="审核目标语种"
               value={language}
-              onChange={(event) => setLanguage(event.target.value as EntryLanguageCode)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              onChange={(e) => setLanguage(e.target.value as EntryLanguageCode)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
             >
-              {ENTRY_LANGUAGES.map((item) => (
-                <option key={item.code} value={item.code}>
-                  {item.label}
+              {ENTRY_LANGUAGES.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.label}
                 </option>
               ))}
             </select>
           </label>
-          <label className="flex flex-col gap-1.5">
+
+          <label className="flex flex-col gap-1">
             <span className="font-medium text-slate-700">审核状态</span>
             <select
               aria-label="审核状态"
               value={status}
-              onChange={(event) => setStatus(event.target.value as TranslateStatus)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              onChange={(e) => setStatus(e.target.value as ReviewStatus)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
             >
-              <option value="pending_review">待审核</option>
-              <option value="rejected">审核不通过</option>
-              <option value="approved">审核通过</option>
+              {REVIEW_STATUS_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
             </select>
           </label>
-          {status === "approved" && (
-            <p className="rounded-lg bg-amber-50 px-3 py-2 text-amber-800">
-              若译文与标准术语冲突，该词条会保持「待审核」，并进入术语质检。
-            </p>
-          )}
         </div>
+
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 bg-slate-50">
           <button
             type="button"
@@ -86,7 +94,7 @@ export function ReviewEntriesModal({
           </button>
           <button
             type="button"
-            disabled={submitting}
+            disabled={submitting || count === 0}
             onClick={() => void onSubmit(language, status)}
             className="rounded-lg bg-violet-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-violet-700 disabled:opacity-50 cursor-pointer"
           >

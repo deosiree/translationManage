@@ -1,13 +1,17 @@
-export type { ProductTreeNode, ProductTreeNodeKind } from "@/shared/product-tree";
-
 import type { EntryReviewLanguage } from "@/shared/contracts/entryReview";
+
+export type { ProductTreeNode, ProductTreeNodeKind } from "@/shared/product-tree";
 
 export type EntryLanguageCode = EntryReviewLanguage;
 
 export type EntryStatus = "active" | "disabled";
 
+/** 内容完整度 + 历史单状态视图（兼容 glossary/dashboard 读取）。 */
 export type TranslateStatus =
   "translated" | "untranslated" | "pending_review" | "approved" | "rejected";
+
+/** 每语种审核状态（三态，独立于翻译内容，不计 dirtyCount）。 */
+export type ReviewStatus = "pending_review" | "approved" | "rejected";
 
 export interface EntryRecord {
   id: string;
@@ -15,7 +19,10 @@ export interface EntryRecord {
   key: string;
   entry: string;
   entryStatus: EntryStatus;
+  /** 历史兼容字段：等价于 reviewByLanguage.english（内容未翻译时为 untranslated）。 */
   translateStatus: TranslateStatus;
+  /** 每语种审核状态：唯一事实源。 */
+  reviewByLanguage: Record<EntryLanguageCode, ReviewStatus>;
   tag: string;
   entrySource: string;
   diFileName: string;
@@ -25,13 +32,20 @@ export interface EntryRecord {
   updatedAt: string;
   translations: Record<EntryLanguageCode, string>;
   isDirty?: boolean;
+  /** 合并表格来源节点 id（产品树多选时用于行来源与分组）。 */
+  sourceProductPath?: string;
 }
 
+/** 内容补丁：只允许 translations（INV-04 写白名单）。 */
 export interface EntryEditablePatch {
+  translations?: Partial<Record<EntryLanguageCode, string>>;
+  /** 审核状态只能经独立接口写入；此处保留用于兼容外部调用，转换为语种审核态。 */
+  reviewByLanguage?: Partial<Record<EntryLanguageCode, ReviewStatus>>;
+  /** 兼容旧调用（等价于 english 语种审核态）。 */
+  translateStatus?: TranslateStatus;
+  /** 兼容旧调用（不改变任何字段）。 */
   comment?: string;
   tag?: string;
-  translateStatus?: TranslateStatus;
-  translations?: Partial<Record<EntryLanguageCode, string>>;
 }
 
 export interface EntryQueryFilter {
@@ -39,7 +53,9 @@ export interface EntryQueryFilter {
   entry?: string;
   language?: EntryLanguageCode | "";
   translateStatus?: TranslateStatus | "";
+  reviewStatus?: ReviewStatus | "";
   translate?: string;
+  completeness?: "complete" | "missing" | "";
   entryStatus?: EntryStatus | "";
   tag?: string;
   entrySource?: string;
@@ -66,9 +82,109 @@ export interface EntryPageResult {
   dirtyCount: number;
 }
 
-export type PreTranslateTabId = "glossary" | "file_update" | "aggregate_backfill";
+/** 预翻译五来源一级入口。 */
+export type PreTranslateSourceId = "glossary" | "file" | "product" | "machine" | "combo";
+
+/** 基于文件的二级 Tab。 */
+export type PreTranslateFileTabId = "plain" | "aggregate";
+
+export type PreTranslateTabId = PreTranslateSourceId;
+
+export type PreTranslateConflictPolicy = "source" | "self";
+
+export type PreTranslateBlankPolicy = "keep_blank" | "fill_non_blank";
+
+export type MachineTranslateEngine =
+  "deepl" | "youdao" | "baidu" | "google" | "local" | "aggregate_priority";
+
+export interface PreTranslateComboCondition {
+  id: string;
+  source: PreTranslateSourceId;
+  config: Record<string, string>;
+}
+
+export interface PreTranslateStrategy {
+  conflictPolicy: PreTranslateConflictPolicy;
+  blankPolicy: PreTranslateBlankPolicy;
+}
+
+export interface PreTranslateConfig {
+  source: PreTranslateSourceId;
+  fileTab?: PreTranslateFileTabId;
+  languages: readonly EntryLanguageCode[];
+  productSourceIds?: readonly string[];
+  machineEngine?: MachineTranslateEngine;
+  comboScheme?: string;
+  comboConditions?: readonly PreTranslateComboCondition[];
+  strategy: PreTranslateStrategy;
+  status: ReviewStatus;
+}
 
 export type ActionScope =
   | { kind: "single"; entryId: string; entryText: string }
   | { kind: "selection"; count: number; mode: "include" | "exclude" }
   | { kind: "filtered_all"; count: number };
+
+/** 聚合配置：可选任意表格列，默认「词条 + Tag + Comment」，每次从默认开始。 */
+export interface AggregateFieldOption {
+  key: string;
+  label: string;
+}
+
+export interface AggregateConfig {
+  fields: readonly string[];
+}
+
+/** 内容快照：内容投影哈希 + 抓取时间 + 行级投影（重拉全量 hash 比对用）。 */
+export interface EntryContentSnapshot {
+  snapshotId: string;
+  productId: string;
+  createdAt: string;
+  entryCount: number;
+  /** 行级内容投影哈希：entryId → sha256(productId:id:lang:trim(text) 排序拼接)。 */
+  rowHashes?: Record<string, string>;
+}
+
+/** 缺快照重拉后的基线对比结果。 */
+export interface SnapshotRebaselineResult {
+  snapshot: EntryContentSnapshot;
+  dirtyEntryIds: readonly string[];
+  dirtyCount: number;
+}
+
+/** 质量规则 0..7 摘要（只读消费配置）。 */
+export interface QualityRuleSummary {
+  id: number;
+  name: string;
+  severity: "block" | "report";
+}
+
+export interface QualityRuleHit {
+  ruleId: number;
+  ruleName: string;
+  severity: "block" | "report";
+  language: EntryLanguageCode;
+  entryId: string;
+  productId: string;
+  message: string;
+}
+
+/** 相似度推荐索引状态。 */
+export type SimilarityIndexState = "UNINDEXED" | "BUILDING" | "READY" | "STALE" | "DEGRADED";
+
+export interface SimilarityCandidate {
+  term: string;
+  translation: string;
+  similarity: number;
+  matchedFragment: string;
+  entryId?: string;
+  glossaryTermId?: string;
+}
+
+export interface SimilarityResult {
+  state: SimilarityIndexState;
+  degraded: boolean;
+  candidates: SimilarityCandidate[];
+  threshold: number;
+  topK: number;
+}

@@ -10,6 +10,8 @@ describe("auth mock presets characterization", () => {
     expect(admin.roleNames).toEqual(["系统管理员"]);
     expect(admin.isAdmin).toBe(true);
     expect(admin.permissions).toEqual([
+      "entries:read",
+      "entries:edit",
       "entries:review",
       "glossary:switchScope",
       "glossary:delete",
@@ -24,6 +26,7 @@ describe("auth mock presets characterization", () => {
     expect(reviewer.roleNames).toEqual(["术语审核员"]);
     expect(reviewer.isAdmin).toBe(false);
     expect(reviewer.permissions).toEqual([
+      "entries:read",
       "entries:review",
       "glossary:switchScope",
       "sync:read",
@@ -34,7 +37,12 @@ describe("auth mock presets characterization", () => {
     expect(translator.department).toBe("通用平台部");
     expect(translator.roleNames).toEqual(["翻译员"]);
     expect(translator.isAdmin).toBe(false);
-    expect(translator.permissions).toEqual(["sync:read", "sync:execute"]);
+    expect(translator.permissions).toEqual([
+      "entries:read",
+      "entries:edit",
+      "sync:read",
+      "sync:execute",
+    ]);
     expect((await adapter.quickLogin("translator")).menus.length).toBe(5);
   });
 

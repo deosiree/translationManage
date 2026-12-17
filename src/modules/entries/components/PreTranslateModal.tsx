@@ -1,32 +1,52 @@
-import { FileSpreadsheet, Layers, Sparkles, X } from "lucide-react";
-import { useState } from "react";
-import { ENTRY_LANGUAGES } from "../domain/constants";
+import { X } from "lucide-react";
+import { useMemo, useState } from "react";
+import type { EntriesConfigView } from "../domain/configConsume";
+import {
+  AGGREGATE_FIELD_OPTIONS,
+  MACHINE_ENGINES,
+  PRETRANSLATE_FILE_TABS,
+  PRETRANSLATE_SOURCES,
+  REVIEW_STATUS_OPTIONS,
+} from "../domain/constants";
+import { type ConflictResolution, conflictKeyOf } from "../domain/pretranslate";
 import type {
   ActionScope,
   EntryLanguageCode,
-  PreTranslateTabId,
-  TranslateStatus,
+  PreTranslateConfig,
+  PreTranslateFileTabId,
+  PreTranslateSourceId,
+  ReviewStatus,
 } from "../domain/types";
+
+export interface PreTranslateConflictItem {
+  productId: string;
+  entryId: string;
+  language: EntryLanguageCode;
+  entryText: string;
+  tag: string;
+  comment: string;
+  sourceTranslation: string;
+  selfTranslation: string;
+}
 
 interface PreTranslateModalProps {
   open: boolean;
   scope: ActionScope;
   submitting: boolean;
   canReview: boolean;
-  onClose: () => void;
-  onSubmit: (
-    tab: PreTranslateTabId,
-    summary: string,
-    languages: readonly EntryLanguageCode[],
-    status: TranslateStatus
+  configView: EntriesConfigView;
+  /** 规则 1「缺译」block → 空白策略灰禁（AT-42）。 */
+  blankPolicyDisabled: boolean;
+  stage: "form" | "preview";
+  onPreview: (config: PreTranslateConfig) => Promise<unknown>;
+  onApply: (
+    config: PreTranslateConfig,
+    resolutions: readonly ConflictResolution[]
   ) => Promise<unknown>;
+  conflicts: readonly PreTranslateConflictItem[];
+  keptBlankCount: number;
+  onClose: () => void;
 }
-
-const TABS: readonly { id: PreTranslateTabId; label: string; icon: typeof Sparkles }[] = [
-  { id: "glossary", label: "基于术语库", icon: Sparkles },
-  { id: "file_update", label: "基于文件（更新翻译）", icon: FileSpreadsheet },
-  { id: "aggregate_backfill", label: "基于聚合文件（聚合回填）", icon: Layers },
-];
 
 function formatScopeLabel(scope: ActionScope): string {
   if (scope.kind === "single") {
@@ -43,38 +63,79 @@ export function PreTranslateModal({
   scope,
   submitting,
   canReview,
+  configView,
+  blankPolicyDisabled,
+  stage,
+  onPreview,
+  onApply,
+  conflicts,
+  keptBlankCount,
   onClose,
-  onSubmit,
 }: PreTranslateModalProps) {
-  const [activeTab, setActiveTab] = useState<PreTranslateTabId>("glossary");
-  const [targetLangs, setTargetLangs] = useState<EntryLanguageCode[]>(["english", "russian"]);
-  const [priority, setPriority] = useState("glossary_first");
-  const [overwriteStrategy, setOverwriteStrategy] = useState("empty_only");
-  const [updateFileName, setUpdateFileName] = useState("translation_update.csv");
-  const [originFileName, setOriginFileName] = useState("aggregate_origin.csv");
-  const [backfillFileName, setBackfillFileName] = useState("aggregate_translated.csv");
-  const [mappingFileName, setMappingFileName] = useState("aggregate_id_mapping.json");
-  const [reviewStatus, setReviewStatus] = useState<TranslateStatus>("pending_review");
+  const [source, setSource] = useState<PreTranslateSourceId>("glossary");
+  const [fileTab, setFileTab] = useState<PreTranslateFileTabId>("plain");
+  const [languages, setLanguages] = useState<EntryLanguageCode[]>(["english", "russian"]);
+  const [conflictPolicy, setConflictPolicy] = useState<"source" | "self">("source");
+  const [blankPolicy, setBlankPolicy] = useState<"keep_blank" | "fill_non_blank">("fill_non_blank");
+  const [productSourceIds, setProductSourceIds] = useState<string[]>([]);
+  const [machineEngine, setMachineEngine] = useState("deepl");
+  const [comboScheme, setComboScheme] = useState("自定义");
+  const [comboConditions, setComboConditions] = useState<
+    { id: string; sourceId: PreTranslateSourceId }[]
+  >([
+    { id: "combo-1", sourceId: "glossary" },
+    { id: "combo-2", sourceId: "product" },
+  ]);
+  const [reviewStatus, setReviewStatus] = useState<ReviewStatus>("pending_review");
+  const [resolutions, setResolutions] = useState<Record<string, "source" | "self">>({});
 
-  if (!open) {
-    return null;
-  }
+  const targetLanguages = configView.targetLanguages;
+  const languagesConfigured = targetLanguages.length > 0;
+
+  const groupedConflicts = useMemo(() => {
+    // 冲突区聚合（默认 词条 + Tag + Comment）：按三字段分组展示聚合数
+    const map = new Map<string, PreTranslateConflictItem[]>();
+    for (const conflict of conflicts) {
+      const key = JSON.stringify([conflict.entryText, conflict.tag, conflict.comment]);
+      map.set(key, [...(map.get(key) ?? []), conflict]);
+    }
+    return [...map.entries()].map(([key, items]) => ({ key, items }));
+  }, [conflicts]);
+
+  if (!open) return null;
 
   function toggleLang(code: EntryLanguageCode) {
-    setTargetLangs((prev) =>
+    setLanguages((prev) =>
       prev.includes(code) ? prev.filter((item) => item !== code) : [...prev, code]
     );
   }
 
-  async function handleConfirm() {
-    const activeTabLabel = TABS.find((t) => t.id === activeTab)?.label ?? "预翻译";
-    await onSubmit(
-      activeTab,
-      activeTabLabel,
-      targetLangs,
-      canReview ? reviewStatus : "pending_review"
-    );
+  function buildConfig(): PreTranslateConfig {
+    return {
+      source,
+      fileTab: source === "file" ? fileTab : undefined,
+      languages,
+      productSourceIds: source === "product" ? productSourceIds : undefined,
+      machineEngine: source === "machine" ? (machineEngine as never) : undefined,
+      comboScheme: source === "combo" ? comboScheme : undefined,
+      comboConditions:
+        source === "combo"
+          ? (comboConditions.map((c, index) => ({
+              id: c.id,
+              source: c.sourceId,
+              config: {},
+              order: index,
+            })) as never)
+          : undefined,
+      strategy: { conflictPolicy, blankPolicy },
+      status: canReview ? reviewStatus : "pending_review",
+    };
   }
+
+  const resolvedList: ConflictResolution[] = conflicts.map((conflict) => {
+    const key = conflictKeyOf(conflict);
+    return { ...conflict, choice: resolutions[key] ?? "source" };
+  });
 
   return (
     <div
@@ -83,8 +144,8 @@ export function PreTranslateModal({
       aria-label="预翻译"
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
     >
-      <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+      <div className="w-full max-w-3xl max-h-[85vh] rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden flex flex-col">
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 shrink-0">
           <div className="flex items-center gap-2.5">
             <h3 className="text-sm font-semibold text-slate-900">预翻译</h3>
             <span className="rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] text-blue-700 max-w-xs truncate">
@@ -101,180 +162,404 @@ export function PreTranslateModal({
           </button>
         </div>
 
-        <div className="px-5 pt-3 border-b border-slate-200 flex gap-2" role="tablist">
-          {TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium cursor-pointer transition-colors ${
-                  active
-                    ? "border-blue-600 text-blue-600"
-                    : "border-transparent text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        {!languagesConfigured && (
+          <div
+            role="alert"
+            className="mx-5 mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+          >
+            配置管理未配置目标语种，预翻译已禁用。
+          </div>
+        )}
 
-        <div className="p-5 space-y-4 text-xs">
-          {activeTab === "glossary" && (
-            <div className="space-y-3">
+        {stage === "form" ? (
+          <>
+            <div
+              className="px-5 pt-3 border-b border-slate-200 flex flex-wrap gap-2 shrink-0"
+              role="tablist"
+            >
+              {PRETRANSLATE_SOURCES.map((item) => {
+                const active = source === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setSource(item.id)}
+                    className={`border-b-2 px-3 py-2 text-xs font-medium cursor-pointer transition-colors ${
+                      active
+                        ? "border-blue-600 text-blue-600"
+                        : "border-transparent text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="p-5 space-y-4 text-xs overflow-y-auto">
+              <p className="text-slate-500">
+                {PRETRANSLATE_SOURCES.find((item) => item.id === source)?.hint}
+              </p>
+
               <div className="space-y-1.5">
                 <div className="font-medium text-slate-700">目标语种</div>
                 <div className="flex flex-wrap gap-3">
-                  {ENTRY_LANGUAGES.map((lang) => (
-                    <label
-                      key={lang.code}
-                      className="inline-flex items-center gap-1.5 cursor-pointer"
-                    >
+                  {targetLanguages.map((code) => (
+                    <label key={code} className="inline-flex items-center gap-1.5 cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={targetLangs.includes(lang.code)}
-                        onChange={() => toggleLang(lang.code)}
+                        checked={languages.includes(code)}
+                        onChange={() => toggleLang(code)}
                       />
-                      <span>{lang.label}</span>
+                      <span>{code}</span>
                     </label>
                   ))}
                 </div>
-                {targetLangs.length === 0 && (
+                {languages.length === 0 && (
                   <span role="alert" className="text-[11px] text-red-600">
                     请至少选择一个目标语种
                   </span>
                 )}
               </div>
 
+              {source === "file" && (
+                <div className="flex gap-2" role="tablist" aria-label="文件来源">
+                  {PRETRANSLATE_FILE_TABS.map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={fileTab === tab.id}
+                      onClick={() => setFileTab(tab.id)}
+                      className={`rounded-lg border px-3 py-1.5 cursor-pointer ${
+                        fileTab === tab.id
+                          ? "border-blue-500 bg-blue-50 text-blue-700"
+                          : "border-slate-300 bg-white text-slate-700"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {source === "product" && (
+                <label className="flex flex-col gap-1">
+                  <span className="font-medium text-slate-700">源产品（多选）</span>
+                  <select
+                    aria-label="源产品多选"
+                    multiple
+                    value={productSourceIds}
+                    onChange={(e) =>
+                      setProductSourceIds(
+                        [...e.target.selectedOptions].map((option) => option.value)
+                      )
+                    }
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs min-h-24"
+                  >
+                    {["prod-develop", "prod-mon-cn-1120", "prod-mon-620"].map((pid) => (
+                      <option key={pid} value={pid}>
+                        {pid}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {source === "machine" && (
+                <div className="space-y-1.5">
+                  <div className="font-medium text-slate-700">机翻方式（单选）</div>
+                  <div className="flex flex-wrap gap-3">
+                    {MACHINE_ENGINES.map((engine) => (
+                      <label
+                        key={engine.id}
+                        className="inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <input
+                          type="radio"
+                          name="machineEngine"
+                          checked={machineEngine === engine.id}
+                          onChange={() => setMachineEngine(engine.id)}
+                        />
+                        <span>{engine.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {source === "combo" && (
+                <div className="space-y-3">
+                  <label className="flex flex-col gap-1">
+                    <span className="font-medium text-slate-700">组合方案</span>
+                    <select
+                      aria-label="组合方案"
+                      value={comboScheme}
+                      onChange={(e) => setComboScheme(e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      {["自定义", ...configView.comboSchemes].map((scheme) => (
+                        <option key={scheme} value={scheme}>
+                          {scheme}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="space-y-1.5">
+                    <div className="font-medium text-slate-700">筛选条件（优先级自上而下）</div>
+                    {comboConditions.map((condition, index) => (
+                      <div
+                        key={condition.id}
+                        className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5"
+                      >
+                        <span>基于</span>
+                        <select
+                          aria-label={`条件 ${index + 1} 来源`}
+                          value={condition.sourceId}
+                          onChange={(e) =>
+                            setComboConditions((prev) =>
+                              prev.map((item) =>
+                                item.id === condition.id
+                                  ? {
+                                      ...item,
+                                      sourceId: e.target.value as PreTranslateSourceId,
+                                    }
+                                  : item
+                              )
+                            )
+                          }
+                          className="rounded border border-slate-300 bg-white px-1.5 py-1 text-xs"
+                        >
+                          {PRETRANSLATE_SOURCES.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setComboConditions((prev) =>
+                              prev.filter((item) => item.id !== condition.id)
+                            )
+                          }
+                          className="ml-auto text-slate-400 hover:text-red-600 cursor-pointer"
+                        >
+                          删除
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setComboConditions((prev) => [
+                          ...prev,
+                          { id: `combo-${Date.now()}`, sourceId: "glossary" },
+                        ])
+                      }
+                      className="rounded-lg border border-dashed border-slate-300 px-2.5 py-1.5 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      + 新增筛选条件
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="flex flex-col gap-1">
-                  <span className="font-medium text-slate-700">匹配优先级</span>
-                  <select
-                    value={priority}
-                    onChange={(e) => setPriority(e.target.value)}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                  >
-                    <option value="glossary_first">术语库优先</option>
-                    <option value="entry_history">历史词条优先</option>
-                    <option value="combined">综合匹配</option>
-                  </select>
-                </label>
+                <div className="space-y-1.5">
+                  <div className="font-medium text-slate-700">冲突方案（来源与自身都有翻译时）</div>
+                  <div className="flex gap-3">
+                    {(["source", "self"] as const).map((policy) => (
+                      <label
+                        key={policy}
+                        className="inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <input
+                          type="radio"
+                          name="conflictPolicy"
+                          checked={conflictPolicy === policy}
+                          onChange={() => setConflictPolicy(policy)}
+                        />
+                        <span>{policy === "source" ? "来源" : "自身"}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
 
-                <label className="flex flex-col gap-1">
-                  <span className="font-medium text-slate-700">覆盖策略</span>
-                  <select
-                    value={overwriteStrategy}
-                    onChange={(e) => setOverwriteStrategy(e.target.value)}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                  >
-                    <option value="empty_only">仅填充未翻译项</option>
-                    <option value="overwrite_all">覆盖已有译文</option>
-                  </select>
-                </label>
+                <div className="space-y-1.5">
+                  <div className="font-medium text-slate-700">空白</div>
+                  <div className="flex gap-3">
+                    {(["keep_blank", "fill_non_blank"] as const).map((policy) => (
+                      <label
+                        key={policy}
+                        className="inline-flex items-center gap-1.5 cursor-pointer"
+                        title={
+                          blankPolicyDisabled && policy === "keep_blank"
+                            ? "只有规则缺译不是阻断项时，才可以修改翻译为空白"
+                            : undefined
+                        }
+                      >
+                        <input
+                          type="radio"
+                          name="blankPolicy"
+                          disabled={blankPolicyDisabled && policy === "keep_blank"}
+                          checked={blankPolicy === policy}
+                          onChange={() => setBlankPolicy(policy)}
+                        />
+                        <span>{policy === "keep_blank" ? "保留空白" : "用非空白填充"}</span>
+                      </label>
+                    ))}
+                  </div>
+                  {blankPolicyDisabled && (
+                    <div className="text-[11px] text-slate-500">
+                      只有规则缺译不是阻断项时，才可以修改翻译为空白
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
 
-          {activeTab === "file_update" && (
-            <div className="space-y-3">
-              <label className="flex flex-col gap-1">
-                <span className="font-medium text-slate-700">更新文件（CSV / Excel）</span>
-                <input
-                  type="text"
-                  value={updateFileName}
-                  onChange={(e) => setUpdateFileName(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="font-medium text-slate-700">译文覆盖策略</span>
-                <select
-                  value={overwriteStrategy}
-                  onChange={(e) => setOverwriteStrategy(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                >
-                  <option value="empty_only">仅补全空白译文</option>
-                  <option value="overwrite_all">按文件强制更新</option>
-                </select>
-              </label>
+              {canReview ? (
+                <label className="flex flex-col gap-1">
+                  <span className="font-medium text-slate-700">翻译后审核状态</span>
+                  <select
+                    aria-label="翻译后审核状态"
+                    value={reviewStatus}
+                    onChange={(e) => setReviewStatus(e.target.value as ReviewStatus)}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs max-w-xs"
+                  >
+                    {REVIEW_STATUS_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <div className="text-slate-500">无审核权限，新翻译默认「待审核」。</div>
+              )}
             </div>
-          )}
 
-          {activeTab === "aggregate_backfill" && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <label className="flex flex-col gap-1">
-                <span className="font-medium text-slate-700">聚合原始文件（送翻前）</span>
-                <input
-                  type="text"
-                  value={originFileName}
-                  onChange={(e) => setOriginFileName(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="font-medium text-slate-700">回填文件（送翻后）</span>
-                <input
-                  type="text"
-                  value={backfillFileName}
-                  onChange={(e) => setBackfillFileName(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="font-medium text-slate-700">ID 映射文件</span>
-                <input
-                  type="text"
-                  value={mappingFileName}
-                  onChange={(e) => setMappingFileName(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
-                />
-              </label>
-            </div>
-          )}
-
-          <div className="flex flex-col gap-1.5 border-t border-slate-100 pt-3">
-            <span className="font-medium text-slate-700">翻译后审核状态</span>
-            {canReview ? (
-              <select
-                aria-label="翻译后审核状态"
-                value={reviewStatus}
-                onChange={(event) => setReviewStatus(event.target.value as TranslateStatus)}
-                className="max-w-xs rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 bg-slate-50 shrink-0">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
-                <option value="pending_review">待审核</option>
-                <option value="rejected">审核不通过</option>
-                <option value="approved">审核通过</option>
-              </select>
-            ) : (
-              <span>待审核</span>
-            )}
-          </div>
-        </div>
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={submitting || !languagesConfigured || languages.length === 0}
+                onClick={() => void onPreview(buildConfig())}
+                className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+              >
+                {submitting ? "预览中..." : "预览"}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="p-5 space-y-4 text-xs overflow-y-auto">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700">
+                冲突 <strong>{conflicts.length}</strong> 条；将保持空白{" "}
+                <strong>{keptBlankCount}</strong> 条
+              </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 bg-slate-50">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-          >
-            取消
-          </button>
-          <button
-            type="button"
-            disabled={submitting || targetLangs.length === 0}
-            onClick={handleConfirm}
-            className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
-          >
-            {submitting ? "执行中..." : "执行预翻译"}
-          </button>
-        </div>
+              {conflicts.length === 0 ? (
+                <div className="text-slate-500">无冲突项，可直接应用一致结果。</div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-slate-700">冲突列表（聚合显示）</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setResolutions(
+                          Object.fromEntries(
+                            conflicts.map((c) => [conflictKeyOf(c), "source" as const])
+                          )
+                        )
+                      }
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      全部以首个为准
+                    </button>
+                  </div>
+                  {groupedConflicts.map((group) => {
+                    const head = group.items[0];
+                    if (!head) return null;
+                    const choice = resolutions[conflictKeyOf(head)] ?? "source";
+                    return (
+                      <div
+                        key={group.key}
+                        className="rounded-lg border border-slate-200 px-3 py-2 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="font-medium text-slate-900">
+                            {head.entryText}
+                            <span className="ml-2 rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] text-indigo-700">
+                              聚合数 {group.items.length}
+                            </span>
+                          </div>
+                          <div className="inline-flex overflow-hidden rounded border border-slate-300">
+                            {(["source", "self"] as const).map((side) => (
+                              <button
+                                key={side}
+                                type="button"
+                                onClick={() =>
+                                  setResolutions((prev) => {
+                                    const next = { ...prev };
+                                    for (const item of group.items) {
+                                      next[conflictKeyOf(item)] = side;
+                                    }
+                                    return next;
+                                  })
+                                }
+                                className={`px-2 py-0.5 text-[11px] cursor-pointer ${
+                                  choice === side
+                                    ? "bg-blue-600 text-white"
+                                    : "bg-white text-slate-700"
+                                }`}
+                              >
+                                {side === "source" ? "来源" : "自身"}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="text-slate-600">
+                          来源：{head.sourceTranslation} ／ 自身：{head.selfTranslation}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 bg-slate-50 shrink-0">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void onApply(buildConfig(), resolvedList)}
+                className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+              >
+                应用 {conflicts.length} 条
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
 }
+
+export { AGGREGATE_FIELD_OPTIONS };

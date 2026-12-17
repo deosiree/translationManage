@@ -25,6 +25,8 @@ export interface ProductTreeProps {
   checkedProductIds?: readonly string[];
   onToggleProducts?: (productIds: string[], next: boolean) => void;
   isProductCheckDisabled?: (productId: string) => boolean;
+  onToggleProductCheck?: (productId: string) => void;
+  onClearProductChecks?: () => void;
 }
 
 function collectProductIds(nodes: readonly ProductTreeNode[]): string[] {
@@ -113,6 +115,8 @@ export function ProductTree({
   checkedProductIds = [],
   onToggleProducts,
   isProductCheckDisabled,
+  onToggleProductCheck,
+  onClearProductChecks,
 }: ProductTreeProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [keyword, setKeyword] = useState("");
@@ -207,6 +211,16 @@ export function ProductTree({
                 disabled={nodeCheckDisabled}
                 label={checkboxLabel}
                 onChange={(next) => onToggleProducts?.(toggleIds, next)}
+              />
+            )}
+            {!checkable && isProduct && onToggleProductCheck && (
+              <input
+                type="checkbox"
+                aria-label={`多选产品 ${node.name}`}
+                checked={selectedProductIds.includes(node.id)}
+                onChange={() => onToggleProductCheck(node.id)}
+                onClick={(event) => event.stopPropagation()}
+                className="ml-1 shrink-0 cursor-pointer"
               />
             )}
             <button
@@ -321,6 +335,21 @@ export function ProductTree({
           </button>
         )}
       </div>
+
+      {!checkable && (onToggleProductCheck || onClearProductChecks) && (
+        <div className="flex items-center justify-between gap-1.5 px-1 text-[11px] text-slate-500">
+          <span>产品树多选</span>
+          {selectedProductIds.length > 0 && onClearProductChecks && (
+            <button
+              type="button"
+              onClick={onClearProductChecks}
+              className="text-blue-600 hover:underline cursor-pointer"
+            >
+              清空多选（{selectedProductIds.length}）
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="relative">
         <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
