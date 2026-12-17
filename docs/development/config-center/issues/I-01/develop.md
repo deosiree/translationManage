@@ -1,0 +1,50 @@
+# I-01 v2 开发记录：配置中心六 Tab Mock（SaaS 重构）
+
+## 元数据
+
+- GitHub：[#15](https://github.com/deosiree/translationManage/issues/15)，OPEN，父 Issue #14。
+- Goal：CONFIG-CENTER-CROSS-MODULE；验收锚点 G-02、G-03、G-04、G-05、G-09。
+- 规格基线：`F:/Documents/Default-Obsidian/思源/词库翻译工具/new新流程方案设计/配置管理/配置管理与跨模块联动_Agent实现Spec（Mock版）.md`（2026-12-16 15:13 v2）。
+- Plan：`.gemini/plan/config-center-v2-i01-plan.md`（HITL-1 已批准，2026-12-16）。
+- 工作分支：`feat/config-center-v2-i01`，基线 `origin/main = dd3dc17`。
+- 旧分支 `feat/config-center-i01` / PR #16 已按 HITL-1 决议关闭（v1 方案被 v2 取代）。
+- 授权：实现、验证、分批提交、推送、创建 PR 关联 #15；停在 HITL-2 等用户代码审查，不合并。
+
+## 范围
+
+- `src/shared/contracts/configCenter.ts` v2 Zod 契约：三维权限（菜单→功能项→产品范围）、共享部门/产品树、规则 0–7、模板自持、自动化任务列表、VectorBase 单行 + 4 固定 scene、ProductRepoInfo 只读。
+- `src/shared/product-tree/**` 抽取（种子、类型、ProductTree 组件、查找辅助）；entries/glossary 兼容垫片，既有行为不变。
+- `/config` 六 Tab：权限配置、可信度规则配置、规则模板配置、自动化配置、向量化配置（4 二级标签）、环境配置（仅 DEV）。
+- 只读列表 + 整块替换二级子页（`?tab=&id=&mode=view|edit`）、面包屑返回、脏态离开三选弹窗。
+- 环境面板保留并扩展：业务 Mock / Mock 登录开关独立、分模块数据源、全量/单表重置、恢复默认、四类快捷身份；环境 Tab 仅 `import.meta.env.DEV`。
+
+## 非目标
+
+- I-02 全站 RBAC/守卫/403/路径拦截；I-03 词条与同步；I-04 术语库与首页。
+- 真实 Go/DB/GitLab/向量/CI 集成。
+- 改 sync/glossary/dashboard/entries 业务（entries 仅产品树引用替换与 re-export）。
+- 合并 PR、改 #14 正文、评论 #8。
+
+## 不变量与爆炸半径
+
+见 Plan §3（INV-01..30、ST-01..05）与 §5（允许写集/禁区/单写者入口）。
+
+## 任务 DAG
+
+见 Plan §6（T-00..T-12）：T-00 基线 → T-01 共享产品树 / T-02 契约 → T-03 领域与 Store → T-04 骨架 → T-05..T-10 五 Tab + 环境门控/auth → T-11 Fan-in 集成 → T-12 新开只读子代理独立审查 → 开 PR → HITL-2。
+
+## 验证证据
+
+| 检查 | 命令/入口 | 结果 |
+| --- | --- | --- |
+| Biome | `pnpm exec biome check .` | exit 0；Checked 144 files，No fixes applied |
+| TypeScript | `pnpm typecheck` | exit 0 |
+| Lint | `pnpm lint` | exit 0；biome check 144 files |
+| Tests | `pnpm test` | exit 0；23 文件 / 129 测试全通过（基线 18/96 + 新增 5 文件/33 测试） |
+| Production build | `pnpm build` | exit 0；Vite built in ~327ms，产出 dist/assets |
+| 独立审查（首轮） | 子代理 i01-v2-reviewer（HEAD 594e088） | 写集/禁区/门禁 Pass；4 个 Major：INV-10 白黑名单产品互斥、INV-19 任务时间/归档校验、INV-23 VectorBase 权重 refine、INV-27 脏态 editor 覆盖与清理 |
+| 独立审查（复审） | 子代理 i01-v2-rereviewer（HEAD 49155ad） | 4/4 Major Pass；五条门禁全 exit 0；ST-01/ST-02 无越界；结论可提 PR |
+| 页面验收 | `pnpm dev` / `pnpm preview` | not-run（本会话未手工起浏览器；由测试覆盖六 Tab 渲染、深链 view/edit、面包屑返回、脏态弹窗、DEV=false 回落） |
+| PR 读回 | GitHub PR #20 | 已读回：PR `OPEN`，base=`main`，head=`feat/config-center-v2-i01`，mergeable=`MERGEABLE`，mergeStateStatus=`CLEAN`，正文含 `Closes #15`；无托管 CI 检查报告（`no checks reported`）；未合并，Issue #15 仍 `OPEN` |
+
+补充：旧分支 `feat/config-center-i01` / PR #16 已按 HITL-1 决议关闭；新分支 `feat/config-center-v2-i01` 从 origin/main `dd3dc17` 建立。独立审查报告未落盘，仅在子代理返回中留存；当前停在 HITL-2，未合并。

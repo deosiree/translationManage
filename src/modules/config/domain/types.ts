@@ -1,9 +1,30 @@
 import type { EntryLanguageCode } from "@/modules/entries/domain/types";
 
-export type ConfigTabId = "tasks" | "users" | "roles" | "dictionaries" | "environment";
+export type {
+  AutomationScript,
+  AutomationTask,
+  Cadence,
+  ConfigCenterData,
+  ConfigDepartment,
+  ConfigTabId,
+  ConfigUser,
+  FunctionItem,
+  MenuId,
+  MenuNode,
+  PermissionGrant,
+  ProductRepoInfo,
+  ProductRule,
+  ProductScope,
+  RuleMode,
+  RuleTemplate,
+  VectorBase,
+  VectorGroup,
+  VectorIndexState,
+  VectorScene,
+} from "@/shared/contracts/configCenter";
 
 export interface ConfigTabSummary {
-  id: ConfigTabId;
+  id: "tasks" | "users" | "roles" | "dictionaries" | "environment";
   label: string;
   count?: number;
 }
