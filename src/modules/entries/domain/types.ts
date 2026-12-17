@@ -83,7 +83,7 @@ export interface EntryPageResult {
 }
 
 /** 预翻译五来源一级入口。 */
-export type PreTranslateSourceId = "glossary" | "file" | "product" | "machine" | "combo";
+export type PreTranslateSourceId = "glossary" | "file" | "product" | "machine" | "combo" | "ai_rag";
 
 /** 基于文件的二级 Tab。 */
 export type PreTranslateFileTabId = "plain" | "aggregate";

@@ -3,7 +3,7 @@ import { Copy, Search } from "lucide-react";
 import { useState } from "react";
 import { getGlossaryPort } from "../adapters";
 import { GLOSSARY_LANGUAGES } from "../domain/constants";
-import type { GlossaryLanguage } from "../domain/types";
+import type { GlossaryLanguage, SimilarityField } from "../domain/types";
 import { GlossaryRelationModal } from "./GlossaryRelationModal";
 
 interface TermRecommendPanelProps {
@@ -27,11 +27,12 @@ export function TermRecommendPanel({
 }: TermRecommendPanelProps) {
   const [draftKeyword, setDraftKeyword] = useState("");
   const [keyword, setKeyword] = useState("");
-  const [language, setLanguage] = useState<GlossaryLanguage>("english");
+  const [field, setField] = useState<SimilarityField>("term");
   const [threshold, setThreshold] = useState(60);
   const [relationTarget, setRelationTarget] = useState<{ id: string; label: string } | null>(null);
   const [notice, setNotice] = useState("");
-  const params = { keyword, language, threshold };
+  const language: GlossaryLanguage = field === "term" ? "english" : field;
+  const params = { keyword, language, threshold, field };
   const scope = { userDepartment, canSwitchScope };
   const entryQuery = useQuery({
     queryKey: [
@@ -40,6 +41,7 @@ export function TermRecommendPanel({
       keyword,
       language,
       threshold,
+      field,
       userDepartment,
       canSwitchScope,
     ],
@@ -53,6 +55,7 @@ export function TermRecommendPanel({
       keyword,
       language,
       threshold,
+      field,
       userDepartment,
       canSwitchScope,
     ],
@@ -81,10 +84,15 @@ export function TermRecommendPanel({
     setNotice("已复制标准译文");
   }
 
+  async function copyTerm(label: string) {
+    await navigator.clipboard.writeText(label);
+    setNotice("已复制标准词条");
+  }
+
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
       <p className="text-xs text-slate-500">
-        输入词条或词元后，查找当前可见范围内相似度达到阈值的标准术语。
+        开发员新增词条前先查相似术语：有可复用的就不再新造词条；翻译人员修改译文前先查相似术语，可复用或借鉴其中部分译文。
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <input
@@ -99,14 +107,18 @@ export function TermRecommendPanel({
           className="w-64 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
         />
         <select
-          aria-label="推荐语种"
-          value={language}
-          onChange={(event) => setLanguage(event.target.value as GlossaryLanguage)}
+          aria-label="推荐对比字段"
+          value={field}
+          onChange={(event) => {
+            setField(event.target.value as SimilarityField);
+            setKeyword("");
+          }}
           className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
         >
-          {GLOSSARY_LANGUAGES.filter((option) => option.value !== "chinese").map((option) => (
+          <option value="term">词条原文</option>
+          {GLOSSARY_LANGUAGES.map((option) => (
             <option key={option.value} value={option.value}>
-              {option.label}
+              {option.label}译文
             </option>
           ))}
         </select>
@@ -162,6 +174,14 @@ export function TermRecommendPanel({
                     <td className="px-3 py-2.5 font-mono text-slate-700">{term.translation}</td>
                     <td className="px-3 py-2.5 font-semibold text-blue-700">{term.similarity}%</td>
                     <td className="space-x-3 px-3 py-2.5 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => void copyTerm(term.label)}
+                        className="inline-flex items-center gap-1 text-slate-700 hover:underline cursor-pointer"
+                      >
+                        <Copy className="h-3 w-3" />
+                        复制词条
+                      </button>
                       <button
                         type="button"
                         onClick={() => void copyTranslation(term.translation)}

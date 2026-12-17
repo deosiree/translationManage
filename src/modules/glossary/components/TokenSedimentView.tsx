@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Play, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { Play, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   type CrossPageSelection,
@@ -19,12 +19,7 @@ import {
   normalizeGlossaryScope,
   TOKEN_DOMAINS,
 } from "../domain/constants";
-import type {
-  GlossaryLanguage,
-  GlossaryQaLanguage,
-  GlossaryScope,
-  TokenTermFilter,
-} from "../domain/types";
+import type { GlossaryQaLanguage, SedimentQueryMode, TokenTermFilter } from "../domain/types";
 import { GlossaryRelationModal } from "./GlossaryRelationModal";
 import { TermRecommendPanel } from "./TermRecommendPanel";
 
@@ -35,7 +30,7 @@ interface TokenSedimentViewProps {
   onMutated: () => Promise<void>;
 }
 
-type TokenTab = "tokens" | "recommend" | "discovery";
+type TokenTab = "tokens" | "discovery";
 
 export function TokenSedimentView({
   userDepartment,
@@ -44,7 +39,9 @@ export function TokenSedimentView({
   onMutated,
 }: TokenSedimentViewProps) {
   const [activeTab, setActiveTab] = useState<TokenTab>("tokens");
+  const [queryMode, setQueryMode] = useState<SedimentQueryMode>("exact");
   const [notice, setNotice] = useState<string | null>(null);
+  const [discoveryProductId, setDiscoveryProductId] = useState("prod-develop");
 
   // Tab 1: 词元术语
   const [draftFilter, setDraftFilter] = useState<TokenTermFilter>({});
@@ -55,15 +52,6 @@ export function TokenSedimentView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editStdDraft, setEditStdDraft] = useState("");
   const [editForbiddenDraft, setEditForbiddenDraft] = useState("");
-  const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [newToken, setNewToken] = useState("");
-  const [newStdTranslate, setNewStdTranslate] = useState("");
-  const [newForbidden, setNewForbidden] = useState("");
-  const [newLang, setNewLang] = useState<GlossaryLanguage>("english");
-  const [newDomain, setNewDomain] = useState<string>(TOKEN_DOMAINS[0]);
-  const [newScope, setNewScope] = useState<GlossaryScope>(() =>
-    normalizeGlossaryScope(userDepartment)
-  );
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [relationTarget, setRelationTarget] = useState<{ id: string; label: string } | null>(null);
 
@@ -142,26 +130,6 @@ export function TokenSedimentView({
     setAddRejectedToForbidden(true);
   }, [activeCandidate]);
 
-  const createTokenMutation = useMutation({
-    mutationFn: () =>
-      getGlossaryPort().createTokenTerm({
-        token: newToken,
-        standardTranslate: newStdTranslate,
-        forbiddenTranslates: newForbidden.split(/[,，/]/),
-        language: newLang,
-        domain: newDomain,
-        visibleScope: canSwitchScope ? newScope : normalizeGlossaryScope(userDepartment),
-      }),
-    onSuccess: async (created) => {
-      setCreateModalOpen(false);
-      setNewToken("");
-      setNewStdTranslate("");
-      setNewForbidden("");
-      await onMutated();
-      setNotice(`已新增词元「${created.token} → ${created.standardTranslate}」`);
-    },
-  });
-
   const saveEditMutation = useMutation({
     mutationFn: ({ id }: { id: string }) =>
       getGlossaryPort().updateTokenTerm(id, {
@@ -196,10 +164,36 @@ export function TokenSedimentView({
     },
   });
 
+  const productsQuery = useQuery({
+    queryKey: ["glossary", "product-options"],
+    queryFn: () => getGlossaryPort().listProductOptions(),
+  });
+  const discoveryProducts = productsQuery.data ?? [];
+
   const acceptCandidateMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       if (!activeCandidate) {
         throw new Error("未选择候选词元");
+      }
+      const chosenTranslate = selectedTranslates.english.trim();
+      if (!chosenTranslate) {
+        throw new Error("请先填写标准译文");
+      }
+      // 候选挖掘是原子词元唯一新增入口：收编前按所选产品做异译拦截。
+      const existing = await getGlossaryPort().queryTokenTerms({
+        filter: { keyword: activeCandidate.token, language: "english" },
+        page: 1,
+        pageSize: 50,
+        userDepartment,
+        canSwitchScope,
+      });
+      const conflict = existing.items.find(
+        (item) => item.token === activeCandidate.token && item.standardTranslate !== chosenTranslate
+      );
+      if (conflict) {
+        throw new Error(
+          `异译拦截：所选产品 ${discoveryProductId} 已存在词元「${conflict.token} → ${conflict.standardTranslate}」，与当前译文「${chosenTranslate}」冲突，请先到「原子词元 · 术语质检 → 异译冲突」处理。`
+        );
       }
       return getGlossaryPort().acceptClusterCandidate({
         candidateId: activeCandidate.id,
@@ -214,8 +208,11 @@ export function TokenSedimentView({
       setSelectedCandidateId(null);
       await onMutated();
       setNotice(
-        `已完成消歧并新增词元「${created.token} → ${created.standardTranslate}」，可前往「词元 · 术语质检」批量校准产品译文。`
+        `已完成消歧并新增词元「${created.token} → ${created.standardTranslate}」，可前往「原子词元 · 术语质检」批量校准产品译文。`
       );
+    },
+    onError: (error) => {
+      setNotice(error instanceof Error ? error.message : "收编候选词元失败");
     },
   });
 
@@ -253,22 +250,9 @@ export function TokenSedimentView({
       <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div
           role="tablist"
-          aria-label="词元沉淀视图"
+          aria-label="词元术语沉淀"
           className="flex shrink-0 border-b border-slate-200 px-4"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "recommend"}
-            onClick={() => setActiveTab("recommend")}
-            className={`px-4 py-3 text-xs font-semibold border-b-2 cursor-pointer transition-colors ${
-              activeTab === "recommend"
-                ? "border-blue-600 text-blue-600"
-                : "border-transparent text-slate-500 hover:text-slate-900"
-            }`}
-          >
-            词元推荐
-          </button>
           <button
             type="button"
             role="tab"
@@ -280,7 +264,7 @@ export function TokenSedimentView({
                 : "border-transparent text-slate-500 hover:text-slate-900"
             }`}
           >
-            词元术语（{total}）
+            术语查询（{total}）
           </button>
           <button
             type="button"
@@ -293,11 +277,44 @@ export function TokenSedimentView({
                 : "border-transparent text-slate-500 hover:text-slate-900"
             }`}
           >
-            推荐新增词元（待评估 {pendingCandidates.length}）
+            候选挖掘（待评估 {pendingCandidates.length}）
           </button>
         </div>
 
-        {activeTab === "recommend" ? (
+        <div className="flex shrink-0 items-center gap-2 border-b border-slate-100 px-4 py-2">
+          <span className="text-xs text-slate-500">查询方式：</span>
+          <fieldset className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+            <legend className="sr-only">查询方式</legend>
+            <button
+              type="button"
+              aria-pressed={queryMode === "exact"}
+              onClick={() => {
+                setQueryMode("exact");
+                setActiveTab("tokens");
+              }}
+              className={`rounded-md px-3 py-1 font-medium cursor-pointer ${
+                queryMode === "exact" ? "bg-blue-600 text-white" : "text-slate-600"
+              }`}
+            >
+              查询
+            </button>
+            <button
+              type="button"
+              aria-pressed={queryMode === "similar"}
+              onClick={() => {
+                setQueryMode("similar");
+                setActiveTab("tokens");
+              }}
+              className={`rounded-md px-3 py-1 font-medium cursor-pointer ${
+                queryMode === "similar" ? "bg-blue-600 text-white" : "text-slate-600"
+              }`}
+            >
+              相似查询
+            </button>
+          </fieldset>
+        </div>
+
+        {queryMode === "similar" ? (
           <TermRecommendPanel
             kind="token"
             userDepartment={userDepartment}
@@ -396,17 +413,6 @@ export function TokenSedimentView({
 
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNewScope(normalizeGlossaryScope(userDepartment));
-                    setCreateModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>新增词元</span>
-                </button>
                 {canDelete && (
                   <button
                     type="button"
@@ -629,7 +635,19 @@ export function TokenSedimentView({
                 {snapshot?.scannedEntryCount ?? 3003} 条词条 · 待评估{" "}
                 <strong>{pendingCandidates.length}</strong> 项）
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="候选挖掘产品"
+                  value={discoveryProductId}
+                  onChange={(e) => setDiscoveryProductId(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800"
+                >
+                  {discoveryProducts.map((product) => (
+                    <option key={product.id} value={product.id}>
+                      {product.path}（{product.entryCount} 条）
+                    </option>
+                  ))}
+                </select>
                 <select
                   aria-label="聚类频次阈值"
                   value={minFrequency}
@@ -905,128 +923,6 @@ export function TokenSedimentView({
           </div>
         )}
       </div>
-
-      {createModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="新增词元术语"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
-        >
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 space-y-3 shadow-xl text-xs">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
-              <h3 className="text-sm font-semibold text-slate-900">新增词元术语</h3>
-              <button
-                type="button"
-                aria-label="关闭新增词元弹窗"
-                onClick={() => setCreateModalOpen(false)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <label className="block space-y-1">
-              <span className="font-medium text-slate-700">中文词元 *</span>
-              <input
-                type="text"
-                placeholder="例如：光字牌"
-                value={newToken}
-                onChange={(e) => setNewToken(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-1.5"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="font-medium text-slate-700">标准译文 *</span>
-              <input
-                type="text"
-                placeholder="例如：Annunciator"
-                value={newStdTranslate}
-                onChange={(e) => setNewStdTranslate(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="font-medium text-slate-700">禁译词（多个用逗号分隔）</span>
-              <input
-                type="text"
-                placeholder="例如：Light Signal Board, Lamp Sign"
-                value={newForbidden}
-                onChange={(e) => setNewForbidden(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono"
-              />
-            </label>
-
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block space-y-1">
-                <span className="font-medium text-slate-700">语种</span>
-                <select
-                  value={newLang}
-                  onChange={(e) => setNewLang(e.target.value as GlossaryLanguage)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-                >
-                  {GLOSSARY_LANGUAGES.map((l) => (
-                    <option key={l.value} value={l.value}>
-                      {l.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block space-y-1">
-                <span className="font-medium text-slate-700">领域</span>
-                <select
-                  value={newDomain}
-                  onChange={(e) => setNewDomain(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-                >
-                  {TOKEN_DOMAINS.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            {canSwitchScope && (
-              <label className="block space-y-1">
-                <span className="font-medium text-slate-700">可见范围</span>
-                <select
-                  value={newScope}
-                  onChange={(e) => setNewScope(e.target.value as GlossaryScope)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-                >
-                  {GLOSSARY_SCOPES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
-              <button
-                type="button"
-                onClick={() => setCreateModalOpen(false)}
-                className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                disabled={
-                  createTokenMutation.isPending || !newToken.trim() || !newStdTranslate.trim()
-                }
-                onClick={() => createTokenMutation.mutate()}
-                className="rounded-lg bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-45 cursor-pointer"
-              >
-                保存新增
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {confirmDeleteOpen && (
         <div

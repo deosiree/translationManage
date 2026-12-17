@@ -1,9 +1,69 @@
 import type {
+  AlertActionPolicy,
   ConflictGroupMeta,
   GlossaryLanguage,
   GlossaryQaLanguage,
   GlossaryScope,
+  OrphanThresholds,
+  SimilarityScene,
 } from "./types";
+
+/** v0.3 fixed scene keys — glossary consumes 2 existing keys, never adds one. */
+export const GLOSSARY_SIMILARITY_SCENE_KEYS: Readonly<Record<SimilarityScene, SimilarityScene>> = {
+  "glossary.search_recommend": "glossary.search_recommend",
+  "glossary.cluster_qc": "glossary.cluster_qc",
+};
+
+export const SIMILARITY_HIGH_THRESHOLD = 70;
+export const SIMILARITY_DEFAULT_TOP_K = 10;
+export const SIMILARITY_DEFAULT_THRESHOLD = 60;
+
+export const ORPHAN_DEFAULT_RATIO = 0.5;
+export const ORPHAN_DEFAULT_THRESHOLDS: OrphanThresholds = { ratio: ORPHAN_DEFAULT_RATIO };
+
+/** Archived products are glossary-local only; they stay visible/selectable but read-only. */
+export const ARCHIVED_PRODUCT_IDS: ReadonlySet<string> = new Set(["prod-mon-cn-195"]);
+
+export const GLOSSARY_ARCHIVED_TOOLTIP = "销警仅修改术语库侧，词条侧请到词条管理处理";
+
+export function resolveSimilarityScene(mode: "entry" | "translation"): SimilarityScene {
+  return mode === "translation" ? "glossary.cluster_qc" : "glossary.search_recommend";
+}
+
+export function suggestOrphanByRatio(
+  orphanCount: number,
+  totalCount: number,
+  ratio: number = ORPHAN_DEFAULT_RATIO
+): "delete_suggested" | "keep_suggested" {
+  if (totalCount <= 0 || orphanCount <= 0) return "keep_suggested";
+  return orphanCount / totalCount < ratio ? "delete_suggested" : "keep_suggested";
+}
+
+export function buildAlertActionPolicy(archived: boolean): AlertActionPolicy[] {
+  return [
+    { key: "product_to_glossary", label: "以产品为准（更新术语库）", enabled: true },
+    { key: "view_history", label: "查看历史告警", enabled: true },
+    { key: "resolve_glossary_side", label: "销警（术语库侧）", enabled: true },
+    {
+      key: "standard_to_entries",
+      label: "以术语翻译为准（回写词条）",
+      enabled: false,
+      tooltip: GLOSSARY_ARCHIVED_TOOLTIP,
+    },
+    {
+      key: "edit_entry",
+      label: "编辑词条",
+      enabled: false,
+      tooltip: GLOSSARY_ARCHIVED_TOOLTIP,
+    },
+    {
+      key: "trigger_sync",
+      label: "触发同步/推送",
+      enabled: false,
+      tooltip: archived ? "归档产品不可编辑词条、不可触发同步" : GLOSSARY_ARCHIVED_TOOLTIP,
+    },
+  ];
+}
 
 export const GLOSSARY_LANGUAGES: readonly { value: GlossaryLanguage; label: string }[] = [
   { value: "english", label: "英文" },

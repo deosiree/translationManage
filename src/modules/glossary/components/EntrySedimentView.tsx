@@ -12,7 +12,7 @@ import {
 } from "@/shared/selection/crossPageSelection";
 import { getGlossaryPort } from "../adapters";
 import { GLOSSARY_LANGUAGES, GLOSSARY_SCOPES, LANGUAGE_LABELS } from "../domain/constants";
-import type { EntryTermFilter } from "../domain/types";
+import type { EntryTermFilter, SedimentQueryMode } from "../domain/types";
 import { GlossaryRelationModal } from "./GlossaryRelationModal";
 import { TermRecommendPanel } from "./TermRecommendPanel";
 
@@ -23,7 +23,7 @@ interface EntrySedimentViewProps {
   onMutated: () => Promise<void>;
 }
 
-type SedimentTab = "terms" | "recommend";
+type SedimentTab = "terms";
 
 export function EntrySedimentView({
   userDepartment,
@@ -32,6 +32,7 @@ export function EntrySedimentView({
   onMutated,
 }: EntrySedimentViewProps) {
   const [activeTab, setActiveTab] = useState<SedimentTab>("terms");
+  const [queryMode, setQueryMode] = useState<SedimentQueryMode>("exact");
   const [notice, setNotice] = useState<string | null>(null);
 
   // Tab 1: 词条术语 state
@@ -125,7 +126,7 @@ export function EntrySedimentView({
       <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div
           role="tablist"
-          aria-label="词条沉淀视图"
+          aria-label="词条术语沉淀"
           className="flex shrink-0 border-b border-slate-200 px-4"
         >
           <button
@@ -139,24 +140,38 @@ export function EntrySedimentView({
                 : "border-transparent text-slate-500 hover:text-slate-900"
             }`}
           >
-            词条术语（{termsTotal}）
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "recommend"}
-            onClick={() => setActiveTab("recommend")}
-            className={`px-4 py-3 text-xs font-semibold border-b-2 cursor-pointer transition-colors ${
-              activeTab === "recommend"
-                ? "border-blue-600 text-blue-600"
-                : "border-transparent text-slate-500 hover:text-slate-900"
-            }`}
-          >
-            词条推荐
+            术语查询（{termsTotal}）
           </button>
         </div>
 
-        {activeTab === "recommend" ? (
+        <div className="flex shrink-0 items-center gap-2 border-b border-slate-100 px-4 py-2">
+          <span className="text-xs text-slate-500">查询方式：</span>
+          <fieldset className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+            <legend className="sr-only">查询方式</legend>
+            <button
+              type="button"
+              aria-pressed={queryMode === "exact"}
+              onClick={() => setQueryMode("exact")}
+              className={`rounded-md px-3 py-1 font-medium cursor-pointer ${
+                queryMode === "exact" ? "bg-blue-600 text-white" : "text-slate-600"
+              }`}
+            >
+              查询
+            </button>
+            <button
+              type="button"
+              aria-pressed={queryMode === "similar"}
+              onClick={() => setQueryMode("similar")}
+              className={`rounded-md px-3 py-1 font-medium cursor-pointer ${
+                queryMode === "similar" ? "bg-blue-600 text-white" : "text-slate-600"
+              }`}
+            >
+              相似查询
+            </button>
+          </fieldset>
+        </div>
+
+        {queryMode === "similar" ? (
           <TermRecommendPanel
             kind="entry"
             userDepartment={userDepartment}

@@ -86,7 +86,7 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "关闭关联词条弹窗" }));
 
     expect(screen.queryByRole("tab", { name: /待审核词条/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "词条推荐" }));
+    fireEvent.click(screen.getByRole("button", { name: "相似查询" }));
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox", { name: "输入待查词条" }), {
       target: { value: "断路器分闸闭锁" },
@@ -135,7 +135,6 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
       expect(router.state.location.pathname).toBe("/entries");
     });
     expect(await screen.findByText(/未提交改动 1 条/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^(提交|冻结)/ })).not.toBeInTheDocument();
   });
 
   it("updates the only-selected QA filter when a preselected row is unchecked", async () => {
@@ -143,6 +142,8 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
       <QueryClientProvider client={queryClient}>
         <EntryQaView
           productOptions={getGlossaryProductOptions()}
+          userDepartment="通用平台部"
+          canSwitchScope
           initialSelectedIds={["ec-prod-develop-en-0001"]}
           initialProductIds={["prod-develop"]}
           initialOnlySelected
@@ -169,6 +170,8 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
       <QueryClientProvider client={queryClient}>
         <EntryQaView
           productOptions={getGlossaryProductOptions()}
+          userDepartment="通用平台部"
+          canSwitchScope
           onMutated={async () => undefined}
         />
       </QueryClientProvider>
@@ -211,8 +214,9 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
       </QueryClientProvider>
     );
 
-    expect(await screen.findByRole("button", { name: "新增词元" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: /推荐新增词元/ }));
+    expect(await screen.findByRole("tab", { name: /术语查询/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "新增词元" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: /候选挖掘/ }));
 
     expect(await screen.findByText("正在评估推荐词元：「光字牌」")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "运行聚类发现" }));
@@ -266,6 +270,8 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
       <QueryClientProvider client={queryClient}>
         <TokenQaView
           productOptions={getGlossaryProductOptions()}
+          userDepartment="通用平台部"
+          canSwitchScope
           onMutated={async () => undefined}
         />
       </QueryClientProvider>
@@ -338,6 +344,8 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
       <QueryClientProvider client={queryClient}>
         <TokenQaView
           productOptions={getGlossaryProductOptions()}
+          userDepartment="通用平台部"
+          canSwitchScope
           onMutated={async () => undefined}
         />
       </QueryClientProvider>

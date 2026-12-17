@@ -8,6 +8,7 @@ import type {
   GlossaryLanguage,
   GlossaryProductOption,
   GlossaryQaLanguage,
+  OrphanTermRecord,
   TermRelationRecord,
   TokenConflictItem,
   TokenTermRecord,
@@ -194,6 +195,7 @@ export function getGeneratedEntryTerms(): readonly EntryTermRecord[] {
       visibleScope: "通用平台部",
       reviewer: REVIEWERS[i % REVIEWERS.length],
       referenceCount: refCount,
+      deptReferenceCount: refCount,
       comment: tpl.comment,
       updatedAt: `2026-12-${String((i % 14) + 1).padStart(2, "0")} 14:${String(i % 60).padStart(2, "0")}`,
     });
@@ -215,6 +217,7 @@ export function getGeneratedEntryTerms(): readonly EntryTermRecord[] {
         visibleScope: scope,
         reviewer: REVIEWERS[(sIdx + j) % REVIEWERS.length],
         referenceCount: 3 + ((j * 3) % 24),
+        deptReferenceCount: 3 + ((j * 3) % 24),
         comment: `${tpl.comment} · ${scope}`,
         updatedAt: `2026-12-${String((j % 12) + 1).padStart(2, "0")} 11:20`,
       });
@@ -517,6 +520,7 @@ export function getGeneratedTokenTerms(): readonly TokenTermRecord[] {
       domain: spec.domain,
       visibleScope: "通用平台部",
       referenceCount: spec.refCount,
+      deptReferenceCount: spec.refCount,
       updatedAt: "2026-12-14 09:30",
     });
   }
@@ -548,6 +552,7 @@ export function getGeneratedTokenTerms(): readonly TokenTermRecord[] {
       domain: TOKEN_DOMAINS[i % TOKEN_DOMAINS.length],
       visibleScope: "通用平台部",
       referenceCount: 6 + (i % 20),
+      deptReferenceCount: 6 + (i % 20),
       updatedAt: `2026-12-${String((i % 14) + 1).padStart(2, "0")} 10:15`,
     });
   }
@@ -568,6 +573,7 @@ export function getGeneratedTokenTerms(): readonly TokenTermRecord[] {
         domain: TOKEN_DOMAINS[(sIdx + j) % TOKEN_DOMAINS.length],
         visibleScope: scope,
         referenceCount: 4 + j,
+        deptReferenceCount: 4 + j,
         updatedAt: "2026-12-12 15:00",
       });
     }
@@ -893,4 +899,125 @@ export function buildMockRelations(
     });
   }
   return list;
+}
+
+interface OrphanSeedSpec {
+  id: string;
+  term: string;
+  translate: string;
+  language: GlossaryLanguage;
+  comment: string;
+}
+
+const ORPHAN_SEED_SPECS: readonly OrphanSeedSpec[] = [
+  {
+    id: "orphan-01",
+    term: "断路器分闸闭锁（旧）",
+    translate: "Breaker Open Interlock",
+    language: "english",
+    comment: "旧译法，已无产品引用",
+  },
+  {
+    id: "orphan-02",
+    term: "母线差动保护出口（旧）",
+    translate: "Busbar Diff Trip",
+    language: "english",
+    comment: "旧译法，已无产品引用",
+  },
+  {
+    id: "orphan-03",
+    term: "定值区切换失败（旧）",
+    translate: "Value Group Switch Failed",
+    language: "english",
+    comment: "旧译法，已无产品引用",
+  },
+  {
+    id: "orphan-04",
+    term: "备自投充电未完成（旧）",
+    translate: "BZT Charge Not Ready",
+    language: "english",
+    comment: "旧译法，已无产品引用",
+  },
+  {
+    id: "orphan-05",
+    term: "保护软压板投入（旧）",
+    translate: "Protection Soft Plate On",
+    language: "english",
+    comment: "旧译法，已无产品引用",
+  },
+  {
+    id: "orphan-06",
+    term: "重合闸复归成功（旧）",
+    translate: "Reclosing Reset Succeeded",
+    language: "english",
+    comment: "旧译法，已无产品引用",
+  },
+  {
+    id: "orphan-07",
+    term: "间隔联闭锁解除（旧）",
+    translate: "Bay Interlock Released",
+    language: "english",
+    comment: "旧译法，已无产品引用",
+  },
+  {
+    id: "orphan-08",
+    term: "开关遥信变位记录（旧）",
+    translate: "Switch Tele-signaling Change Record",
+    language: "english",
+    comment: "旧译法，已无产品引用",
+  },
+  {
+    id: "orphan-09",
+    term: "孤词条（无相似）",
+    translate: "Isolated Legacy Term",
+    language: "english",
+    comment: "无相似术语的孤立旧词条",
+  },
+  {
+    id: "orphan-10",
+    term: "孤词条（无相似·俄文）",
+    translate: "Изолированный термин",
+    language: "russian",
+    comment: "无相似术语的孤立旧词条",
+  },
+  {
+    id: "orphan-11",
+    term: "断路器分闸闭锁 0011",
+    translate: "Breaker Opening Interlock 0011",
+    language: "english",
+    comment: "与多条活跃术语同簇，空挂占比低于 50%",
+  },
+  {
+    id: "orphan-12",
+    term: "母线差动保护出口 0012",
+    translate: "Busbar Differential Protection Trip 0012",
+    language: "english",
+    comment: "同簇 2 条空挂 + 1 条活跃，空挂占比 67%",
+  },
+  {
+    id: "orphan-13",
+    term: "母线差动保护出口 0012（旧）",
+    translate: "Busbar Differential Protection Trip 0012 Old",
+    language: "english",
+    comment: "同簇 2 条空挂 + 1 条活跃，空挂占比 67%",
+  },
+];
+
+/** Orphan seed: referenceCount === 0 for every entry; ids are stable across runs. */
+export function getGeneratedOrphanTerms(): readonly OrphanTermRecord[] {
+  return ORPHAN_SEED_SPECS.map((spec) => ({
+    id: spec.id,
+    term: spec.term,
+    translate: spec.translate,
+    language: spec.language,
+    visibleScope: "通用平台部" as const,
+    referenceCount: 0,
+    clusterId: `orphan-seed:${spec.id}`,
+    clusterTotal: 1,
+    orphanCount: 1,
+    orphanRatio: 1,
+    suggestion: "keep_suggested" as const,
+    status: "pending" as const,
+    similarTerms: [],
+  }));
 }

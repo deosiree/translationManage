@@ -117,7 +117,7 @@ export function GlossaryOverview({
               </span>
               <div>
                 <h2 className="text-sm font-semibold text-slate-900">词元 · 术语沉淀</h2>
-                <p className="text-[11px] text-slate-500">原子词元 · 手动维护与聚类发现</p>
+                <p className="text-[11px] text-slate-500">原子词元 · 查询与候选挖掘</p>
               </div>
             </div>
             <div className="flex items-center gap-1.5">
@@ -132,7 +132,7 @@ export function GlossaryOverview({
             </div>
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
-            手动新增、编辑与删除行业原子词元及禁译词；支持按需点击「运行聚类发现」挖掘高频候选词元并做实体重复与多语种消歧。
+            在「术语查询」中检索已有原子词元；在「候选挖掘」中按产品抽取高频候选词元，收编前做异译拦截，是新增词元的唯一入口。
           </p>
           <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-mono text-slate-700">
             例：分闸 → Opening ｜ 禁译：Open / Trip

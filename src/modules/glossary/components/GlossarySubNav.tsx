@@ -6,8 +6,9 @@ interface GlossarySubNavProps {
   onChangeView: (view: GlossaryViewMode) => void;
 }
 
+/** 顶栏固定 2×2：完整词条 / 原子词元 × 术语沉淀 / 术语质检；相似检查与空挂清理在术语质检内。 */
 export function GlossarySubNav({ activeView, onChangeView }: GlossarySubNavProps) {
-  const objectKind = activeView.startsWith("entry") ? "entry" : "token";
+  const objectKind = activeView.startsWith("token") ? "token" : "entry";
   const actionKind = activeView.endsWith("sediment") ? "sediment" : "qa";
 
   function switchPair(nextObject: "entry" | "token", nextAction: "sediment" | "qa") {

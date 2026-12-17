@@ -1,6 +1,6 @@
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { X } from "lucide-react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AggregateConfigModal } from "@/shared/aggregate/AggregateConfigModal";
 import { GroupDetailDialog } from "@/shared/aggregate/GroupDetailDialog";
 import type { EntriesJumpSearch } from "@/shared/contracts/dashboardJump";
@@ -14,6 +14,7 @@ import { ExportEntriesModal } from "../components/ExportEntriesModal";
 import { ImportEntriesModal } from "../components/ImportEntriesModal";
 import { PreTranslateModal } from "../components/PreTranslateModal";
 import { ReviewEntriesModal } from "../components/ReviewEntriesModal";
+import { SimilarQueryModal } from "../components/SimilarQueryModal";
 import {
   AGGREGATE_FIELD_OPTIONS,
   ENTRY_LANGUAGES,
@@ -66,6 +67,16 @@ export function EntriesPage() {
     fromSync: resolvedJump.fromSync,
     filterSummary: resolvedJump.filterSummary,
   });
+  const [similarQueryOpen, setSimilarQueryOpen] = useState(false);
+  const [similarQueryEntries, setSimilarQueryEntries] = useState<
+    readonly { entryId: string; entry: string }[]
+  >([]);
+
+  async function openSimilarQuery() {
+    const selected = await ws.getSelectedEntries();
+    setSimilarQueryEntries(selected.map((item) => ({ entryId: item.id, entry: item.entry })));
+    setSimilarQueryOpen(true);
+  }
 
   useEffect(() => {
     setSubLabel(ws.selectedProduct?.name ?? null);
@@ -227,7 +238,7 @@ export function EntriesPage() {
             aggregateBusy={ws.aggregateBusy}
             onOpenAggregateConfig={() => ws.setAggregateConfigOpen(true)}
             onCancelAggregate={ws.cancelAggregate}
-            onOpenSimilarity={() => ws.setSimilarityOpen(true)}
+            onOpenSimilarity={() => void openSimilarQuery()}
             onRefresh={() => void ws.refreshSnapshot()}
             refreshing={ws.refreshing}
             disabled={!ws.canEdit || ws.snapshotMissing}
@@ -355,75 +366,13 @@ export function EntriesPage() {
         onClose={() => ws.setGroupDetail(null)}
       />
 
-      {ws.similarityOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="相似推荐"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
-        >
-          <div className="w-full max-w-xl rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-              <h3 className="text-sm font-semibold text-slate-900">相似推荐</h3>
-              <button
-                type="button"
-                aria-label="关闭相似推荐"
-                onClick={() => ws.setSimilarityOpen(false)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="p-5 space-y-3 text-xs">
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  aria-label="待查词条"
-                  placeholder="输入待查词条后查询"
-                  value={ws.similarityQuery}
-                  onChange={(e) => ws.setSimilarityQuery(e.target.value)}
-                  className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                />
-                <button
-                  type="button"
-                  disabled={ws.similarityQuery.trim().length === 0}
-                  onClick={() => ws.runSimilarity()}
-                  className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-40 cursor-pointer"
-                >
-                  查询
-                </button>
-              </div>
-              {ws.similarityOutcome && (
-                <div className="space-y-2">
-                  <div className="text-slate-600">
-                    索引状态：{ws.similarityOutcome.result.state}
-                    {ws.similarityOutcome.result.degraded ? "（已降级为本地编辑距离）" : ""} · 阈值{" "}
-                    {ws.similarityOutcome.result.threshold} · TopK{" "}
-                    {ws.similarityOutcome.result.topK}
-                  </div>
-                  {ws.similarityOutcome.result.candidates.length === 0 ? (
-                    <div className="text-slate-500">无达到阈值的候选。</div>
-                  ) : (
-                    <ul className="space-y-1.5">
-                      {ws.similarityOutcome.result.candidates.map((candidate) => (
-                        <li
-                          key={`${candidate.term}-${candidate.translation}`}
-                          className="rounded-lg border border-slate-200 px-3 py-2"
-                        >
-                          <div className="font-medium text-slate-900">{candidate.term}</div>
-                          <div className="text-slate-600">{candidate.translation}</div>
-                          <div className="text-slate-400">
-                            相似度 {candidate.similarity.toFixed(3)}
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+      {similarQueryOpen && (
+        <SimilarQueryModal
+          selectedEntries={similarQueryEntries}
+          userDepartment="通用平台部"
+          canSwitchScope
+          onClose={() => setSimilarQueryOpen(false)}
+        />
       )}
 
       {ws.snapshotMissing && (

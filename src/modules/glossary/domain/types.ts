@@ -1,6 +1,9 @@
 export type GlossaryViewMode =
   "overview" | "entry-sediment" | "entry-qa" | "token-sediment" | "token-qa";
 
+export type GlossaryQaTab = "conflicts" | "similarity" | "orphan";
+export type SedimentQueryMode = "exact" | "similar";
+
 export type GlossaryLanguage = "english" | "russian" | "spanish" | "french" | "chinese";
 export type GlossaryQaLanguage = "english" | "russian" | "spanish" | "french";
 
@@ -38,6 +41,8 @@ export interface EntryTermRecord {
   visibleScope: GlossaryScope;
   reviewer: string;
   referenceCount: number;
+  /** 部门内所有产品（含归档）引用数合计；0 表示部门空挂。 */
+  deptReferenceCount?: number;
   comment: string;
   updatedAt: string;
 }
@@ -60,6 +65,8 @@ export interface SimilarTermQueryParams {
   keyword: string;
   language: GlossaryLanguage;
   threshold: number;
+  /** 对比字段：缺省按词条原文，或按指定语种的译文文本。 */
+  field?: SimilarityField;
 }
 
 export interface SimilarTermResult<T> {
@@ -151,6 +158,7 @@ export interface TokenTermRecord {
   domain: string;
   visibleScope: GlossaryScope;
   referenceCount: number;
+  deptReferenceCount?: number;
   updatedAt: string;
 }
 
@@ -302,4 +310,128 @@ export interface QaActionResult {
   affectedCount: number;
   syncedToEntriesCount?: number;
   productId?: string;
+}
+
+// ── v0.3: 相似检查 / 空挂清理 / 销警多产品树与归档 ─────────────────────────
+
+export type SimilarityScene = "glossary.search_recommend" | "glossary.cluster_qc";
+export type SimilarityObjectKind = "entry" | "token";
+/** 词条文本，或某一目标语种的译文文本。 */
+export type SimilarityField = "term" | GlossaryLanguage;
+export type SimilaritySignalType = "same_entity" | "ambiguous" | "unrelated";
+export type SimilarityDisposition = "merge" | "distinguish" | "ignore";
+
+export interface SimilarityCandidate {
+  id: string;
+  sourceId: string;
+  sourceText: string;
+  sourceTranslate: string;
+  candidateId: string;
+  candidateText: string;
+  candidateTranslate: string;
+  language: GlossaryLanguage;
+  termSimilarity: number;
+  translateSimilarity: number;
+  signalType: SimilaritySignalType;
+  status: "pending" | SimilarityDisposition;
+}
+
+export interface SimilarityQueryParams {
+  scene: SimilarityScene;
+  /** 对象：词条 or 词元。 */
+  objectKind: SimilarityObjectKind;
+  /** 对比字段：词条原文，或某个目标语种的译文。 */
+  field: SimilarityField;
+  keyword?: string;
+  threshold?: number;
+  topK?: number;
+}
+
+export type OrphanSuggestion = "delete_suggested" | "keep_suggested";
+export type OrphanDisposition = "keep" | "release" | "delete";
+
+export interface OrphanThresholds {
+  ratio: number;
+}
+
+export interface OrphanTermRecord {
+  id: string;
+  term: string;
+  translate: string;
+  language: GlossaryLanguage;
+  visibleScope: GlossaryScope;
+  referenceCount: number;
+  clusterId: string;
+  clusterTotal: number;
+  orphanCount: number;
+  orphanRatio: number;
+  suggestion: OrphanSuggestion;
+  status: "pending" | OrphanDisposition;
+  similarTerms: Array<{ id: string; term: string; translate: string; similarity: number }>;
+}
+
+export interface OrphanCleanupState {
+  items: OrphanTermRecord[];
+  thresholds: OrphanThresholds;
+}
+
+// ── v0.5 全库聚类（相似检查 / 空挂清理共用的单一事实源）────────────────────
+
+export interface SimilarityClusterMember {
+  id: string;
+  text: string;
+  translate: string;
+  language: GlossaryLanguage;
+  referenceCount: number;
+}
+
+export interface SimilarityCluster {
+  id: string;
+  language: GlossaryLanguage;
+  members: SimilarityClusterMember[];
+  signalType: SimilaritySignalType;
+  orphanCount: number;
+  totalCount: number;
+  orphanRatio: number;
+  suggestion: OrphanSuggestion | null;
+  status: "pending" | SimilarityDisposition;
+}
+
+export interface TermClusterQueryParams {
+  objectKind: SimilarityObjectKind;
+  /** 聚类相似度阈值，默认 70。 */
+  threshold?: number;
+  /** 空挂占簇比例阈值，默认 0.5。 */
+  orphanRatioThreshold?: number;
+}
+
+export type AlertActionKey =
+  | "product_to_glossary"
+  | "view_history"
+  | "resolve_glossary_side"
+  | "standard_to_entries"
+  | "edit_entry"
+  | "trigger_sync";
+
+export interface AlertActionPolicy {
+  key: AlertActionKey;
+  label: string;
+  enabled: boolean;
+  tooltip?: string;
+}
+
+export interface AlertHistoryRecord {
+  id: string;
+  productId: string;
+  productName: string;
+  archived: boolean;
+  resolvedCount: number;
+  resolvedAt: string;
+  actor: string;
+}
+
+export interface ArchivedProductInfo {
+  id: string;
+  name: string;
+  path: string;
 }

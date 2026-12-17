@@ -156,6 +156,11 @@ export const PRETRANSLATE_SOURCES: readonly {
   { id: "product", label: "基于产品", hint: "优先 DB ID，其次词条身份证" },
   { id: "machine", label: "基于机翻", hint: "单选机翻方式" },
   { id: "combo", label: "基于组合", hint: "自定义或配置管理的组合方案" },
+  {
+    id: "ai_rag",
+    label: "基于 AI（RAG）",
+    hint: "检索未归档术语/词元/禁译词/comment 与配置中心样式规则，拼上下文交 LLM 生成，仅写本地草稿",
+  },
 ];
 
 export const PRETRANSLATE_FILE_TABS: readonly { id: PreTranslateFileTabId; label: string }[] = [
