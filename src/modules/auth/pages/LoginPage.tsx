@@ -72,7 +72,7 @@ export function LoginPage({ enableMockAuth = env.enableMockAuth }: LoginPageProp
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold text-slate-900">词条翻译工具</h1>
-            <p className="text-xs text-slate-500 mt-1">欢迎登录 · Translation Manage 工作台</p>
+            <p className="text-xs text-slate-500 mt-1">欢迎登录 · 词条翻译工具工作台</p>
           </div>
           <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-blue-700 border border-blue-200">
             <ShieldCheck className="h-3.5 w-3.5" />
