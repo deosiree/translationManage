@@ -164,7 +164,7 @@ export function SimilarQueryModal({
                 <option value="term">词条原文</option>
                 {GLOSSARY_LANGUAGES.map((option) => (
                   <option key={option.value} value={option.value}>
-                    {option.label}译文
+                    {option.label}翻译
                   </option>
                 ))}
               </select>
@@ -219,7 +219,7 @@ export function SimilarQueryModal({
                 <thead className="sticky top-0 bg-slate-50 text-slate-600">
                   <tr>
                     <th className="px-3 py-2.5">标准词条</th>
-                    <th className="px-3 py-2.5">标准译文</th>
+                    <th className="px-3 py-2.5">标准翻译</th>
                     <th className="w-24 px-3 py-2.5">相似度</th>
                     <th className="px-3 py-2.5 text-right">操作</th>
                   </tr>
@@ -256,11 +256,11 @@ export function SimilarQueryModal({
                           </button>
                           <button
                             type="button"
-                            onClick={() => void copyText(row.translate, "已复制标准译文")}
+                            onClick={() => void copyText(row.translate, "已复制标准翻译")}
                             className="inline-flex items-center gap-1 text-blue-600 hover:underline cursor-pointer"
                           >
                             <Copy className="h-3 w-3" />
-                            复制译文
+                            复制翻译
                           </button>
                         </td>
                       </tr>

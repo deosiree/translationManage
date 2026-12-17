@@ -10,11 +10,13 @@ interface AlertResolutionPanelProps {
 
 export function AlertResolutionPanel({ productOptions }: AlertResolutionPanelProps) {
   const queryClient = useQueryClient();
-  const [selectedIds, setSelectedIds] = useState<string[]>(["prod-develop"]);
+  const [selectedId, setSelectedId] = useState("prod-develop");
   const [notice, setNotice] = useState<string | null>(null);
 
+  const selectedIds = selectedId ? [selectedId] : [];
   const historyQuery = useQuery({
     queryKey: ["glossary", "alert-history", selectedIds],
+    enabled: selectedIds.length > 0,
     queryFn: () => getGlossaryPort().queryAlertHistory(selectedIds),
   });
 
@@ -26,20 +28,31 @@ export function AlertResolutionPanel({ productOptions }: AlertResolutionPanelPro
     },
   });
 
-  function toggleProduct(id: string) {
-    setSelectedIds((current) =>
-      current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
-    );
-  }
-
   const archivedSelected = selectedIds.some((id) => ARCHIVED_PRODUCT_IDS.has(id));
   const policy: AlertActionPolicy[] = buildAlertActionPolicy(archivedSelected);
 
   return (
     <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-slate-900">销警多产品树（术语库侧）</h3>
-        <span className="text-slate-500">已选 {selectedIds.length} 个产品</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-semibold text-slate-900">销警（术语库侧）</h3>
+        <select
+          aria-label="销警产品"
+          value={selectedId}
+          onChange={(e) => setSelectedId(e.target.value)}
+          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
+        >
+          {productOptions.map((product) => (
+            <option key={product.id} value={product.id}>
+              {product.name}
+              {ARCHIVED_PRODUCT_IDS.has(product.id) ? "（归档·只读）" : ""}
+            </option>
+          ))}
+        </select>
+        {archivedSelected && (
+          <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+            归档·只读
+          </span>
+        )}
       </div>
 
       {notice && (
@@ -50,31 +63,6 @@ export function AlertResolutionPanel({ productOptions }: AlertResolutionPanelPro
           {notice}
         </div>
       )}
-
-      <div className="flex flex-wrap gap-1.5">
-        {productOptions.map((product) => {
-          const archived = ARCHIVED_PRODUCT_IDS.has(product.id);
-          const checked = selectedIds.includes(product.id);
-          return (
-            <label
-              key={product.id}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 cursor-pointer ${
-                checked
-                  ? "border-blue-300 bg-blue-50 text-blue-800"
-                  : "border-slate-200 bg-white text-slate-700"
-              }`}
-            >
-              <input type="checkbox" checked={checked} onChange={() => toggleProduct(product.id)} />
-              <span>{product.name}</span>
-              {archived && (
-                <span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
-                  归档·只读
-                </span>
-              )}
-            </label>
-          );
-        })}
-      </div>
 
       <div className="flex flex-wrap items-center gap-2">
         {policy.map((action) => (

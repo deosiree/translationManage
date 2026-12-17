@@ -19,7 +19,12 @@ import {
   normalizeGlossaryScope,
   TOKEN_DOMAINS,
 } from "../domain/constants";
-import type { GlossaryQaLanguage, SedimentQueryMode, TokenTermFilter } from "../domain/types";
+import type {
+  ClusterCandidateItem,
+  GlossaryLanguage,
+  GlossaryQaLanguage,
+  TokenTermFilter,
+} from "../domain/types";
 import { GlossaryRelationModal } from "./GlossaryRelationModal";
 import { TermRecommendPanel } from "./TermRecommendPanel";
 
@@ -39,13 +44,15 @@ export function TokenSedimentView({
   onMutated,
 }: TokenSedimentViewProps) {
   const [activeTab, setActiveTab] = useState<TokenTab>("tokens");
-  const [queryMode, setQueryMode] = useState<SedimentQueryMode>("exact");
   const [notice, setNotice] = useState<string | null>(null);
   const [discoveryProductId, setDiscoveryProductId] = useState("prod-develop");
 
-  // Tab 1: 词元术语
   const [draftFilter, setDraftFilter] = useState<TokenTermFilter>({});
   const [appliedFilter, setAppliedFilter] = useState<TokenTermFilter>({});
+  const [similarKeyword, setSimilarKeyword] = useState("");
+  const [similarLanguage, setSimilarLanguage] = useState<GlossaryLanguage>("english");
+  const [similarThreshold, setSimilarThreshold] = useState(60);
+  const [similarOpen, setSimilarOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [selection, setSelection] = useState<CrossPageSelection>(() => createEmptySelection());
@@ -55,9 +62,9 @@ export function TokenSedimentView({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [relationTarget, setRelationTarget] = useState<{ id: string; label: string } | null>(null);
 
-  // Tab 2: 推荐新增词元
   const [minFrequency, setMinFrequency] = useState(10);
-  const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
+  const [frequencyDraft, setFrequencyDraft] = useState("10");
+  const [evaluatingCandidate, setEvaluatingCandidate] = useState<ClusterCandidateItem | null>(null);
   const [entityResolution, setEntityResolution] = useState<"new_token" | "merge_synonym">(
     "new_token"
   );
@@ -77,6 +84,7 @@ export function TokenSedimentView({
 
   const tokensQuery = useQuery({
     queryKey: ["glossary", "token-terms", appliedFilter, page, pageSize, scopeCtx],
+    enabled: activeTab === "tokens" && !similarOpen,
     queryFn: () =>
       getGlossaryPort().queryTokenTerms({
         filter: appliedFilter,
@@ -110,25 +118,17 @@ export function TokenSedimentView({
     [candidates]
   );
 
-  const activeCandidate = useMemo(() => {
-    if (selectedCandidateId) {
-      const exact = pendingCandidates.find((c) => c.id === selectedCandidateId);
-      if (exact) return exact;
-    }
-    return pendingCandidates[0] ?? null;
-  }, [pendingCandidates, selectedCandidateId]);
-
   useEffect(() => {
-    if (!activeCandidate) return;
+    if (!evaluatingCandidate) return;
     setEntityResolution("new_token");
     setSelectedTranslates({
-      english: activeCandidate.languageOptions.english[0]?.translate ?? "",
-      russian: activeCandidate.languageOptions.russian[0]?.translate ?? "",
-      spanish: activeCandidate.languageOptions.spanish[0]?.translate ?? "",
-      french: activeCandidate.languageOptions.french[0]?.translate ?? "",
+      english: evaluatingCandidate.languageOptions.english[0]?.translate ?? "",
+      russian: evaluatingCandidate.languageOptions.russian[0]?.translate ?? "",
+      spanish: evaluatingCandidate.languageOptions.spanish[0]?.translate ?? "",
+      french: evaluatingCandidate.languageOptions.french[0]?.translate ?? "",
     });
     setAddRejectedToForbidden(true);
-  }, [activeCandidate]);
+  }, [evaluatingCandidate]);
 
   const saveEditMutation = useMutation({
     mutationFn: ({ id }: { id: string }) =>
@@ -172,31 +172,31 @@ export function TokenSedimentView({
 
   const acceptCandidateMutation = useMutation({
     mutationFn: async () => {
-      if (!activeCandidate) {
+      if (!evaluatingCandidate) {
         throw new Error("未选择候选词元");
       }
       const chosenTranslate = selectedTranslates.english.trim();
       if (!chosenTranslate) {
-        throw new Error("请先填写标准译文");
+        throw new Error("请先填写标准翻译");
       }
-      // 候选挖掘是原子词元唯一新增入口：收编前按所选产品做异译拦截。
       const existing = await getGlossaryPort().queryTokenTerms({
-        filter: { keyword: activeCandidate.token, language: "english" },
+        filter: { keyword: evaluatingCandidate.token, language: "english" },
         page: 1,
         pageSize: 50,
         userDepartment,
         canSwitchScope,
       });
       const conflict = existing.items.find(
-        (item) => item.token === activeCandidate.token && item.standardTranslate !== chosenTranslate
+        (item) =>
+          item.token === evaluatingCandidate.token && item.standardTranslate !== chosenTranslate
       );
       if (conflict) {
         throw new Error(
-          `异译拦截：所选产品 ${discoveryProductId} 已存在词元「${conflict.token} → ${conflict.standardTranslate}」，与当前译文「${chosenTranslate}」冲突，请先到「原子词元 · 术语质检 → 异译冲突」处理。`
+          `异译拦截：所选产品 ${discoveryProductId} 已存在词元「${conflict.token} → ${conflict.standardTranslate}」，与当前翻译「${chosenTranslate}」冲突，请先到「原子词元 · 术语质检 → 异译冲突」处理。`
         );
       }
       return getGlossaryPort().acceptClusterCandidate({
-        candidateId: activeCandidate.id,
+        candidateId: evaluatingCandidate.id,
         entityResolution,
         selectedTranslates,
         addRejectedToForbidden,
@@ -205,10 +205,10 @@ export function TokenSedimentView({
       });
     },
     onSuccess: async (created) => {
-      setSelectedCandidateId(null);
+      setEvaluatingCandidate(null);
       await onMutated();
       setNotice(
-        `已完成消歧并新增词元「${created.token} → ${created.standardTranslate}」，可前往「原子词元 · 术语质检」批量校准产品译文。`
+        `已完成消歧并新增词元「${created.token} → ${created.standardTranslate}」，可前往「原子词元 · 术语质检」批量校准产品翻译。`
       );
     },
     onError: (error) => {
@@ -219,11 +219,39 @@ export function TokenSedimentView({
   const ignoreCandidateMutation = useMutation({
     mutationFn: (id: string) => getGlossaryPort().ignoreClusterCandidate(id),
     onSuccess: async () => {
-      setSelectedCandidateId(null);
       await onMutated();
       setNotice("已忽略该推荐词元");
     },
   });
+
+  function runExactQuery() {
+    setActiveTab("tokens");
+    setSimilarOpen(false);
+    setAppliedFilter({ ...draftFilter });
+    setPage(1);
+    setSelection(createEmptySelection());
+  }
+
+  function runSimilarQuery() {
+    const keyword = (draftFilter.keyword ?? "").trim();
+    if (!keyword) return;
+    setActiveTab("tokens");
+    setSimilarKeyword(keyword);
+    setSimilarLanguage(
+      draftFilter.language ? (draftFilter.language as GlossaryLanguage) : "english"
+    );
+    setSimilarOpen(true);
+    setSelection(createEmptySelection());
+  }
+
+  function resetQuery() {
+    setActiveTab("tokens");
+    setSimilarOpen(false);
+    setDraftFilter({});
+    setAppliedFilter({});
+    setPage(1);
+    setSelection(createEmptySelection());
+  }
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const snapshot = clusterQuery.data?.snapshot;
@@ -281,136 +309,237 @@ export function TokenSedimentView({
           </button>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 border-b border-slate-100 px-4 py-2">
-          <span className="text-xs text-slate-500">查询方式：</span>
-          <fieldset className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
-            <legend className="sr-only">查询方式</legend>
-            <button
-              type="button"
-              aria-pressed={queryMode === "exact"}
-              onClick={() => {
-                setQueryMode("exact");
-                setActiveTab("tokens");
-              }}
-              className={`rounded-md px-3 py-1 font-medium cursor-pointer ${
-                queryMode === "exact" ? "bg-blue-600 text-white" : "text-slate-600"
-              }`}
+        {activeTab === "tokens" && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3">
+            <input
+              type="search"
+              aria-label="关键字"
+              placeholder="关键字："
+              value={draftFilter.keyword ?? ""}
+              onChange={(e) => setDraftFilter((f) => ({ ...f, keyword: e.target.value }))}
+              className="w-48 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+            />
+            <input
+              type="search"
+              aria-label="Comment"
+              placeholder="Comment："
+              value={draftFilter.comment ?? ""}
+              onChange={(e) => setDraftFilter((f) => ({ ...f, comment: e.target.value }))}
+              className="w-48 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+            />
+            <select
+              aria-label="语种"
+              value={draftFilter.language ?? ""}
+              onChange={(e) =>
+                setDraftFilter((f) => ({
+                  ...f,
+                  language: e.target.value as TokenTermFilter["language"],
+                }))
+              }
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
             >
-              查询
-            </button>
-            <button
-              type="button"
-              aria-pressed={queryMode === "similar"}
-              onClick={() => {
-                setQueryMode("similar");
-                setActiveTab("tokens");
-              }}
-              className={`rounded-md px-3 py-1 font-medium cursor-pointer ${
-                queryMode === "similar" ? "bg-blue-600 text-white" : "text-slate-600"
-              }`}
+              <option value="">语种：全部</option>
+              {GLOSSARY_LANGUAGES.map((l) => (
+                <option key={l.value} value={l.value}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="词元领域"
+              value={draftFilter.domain ?? ""}
+              onChange={(e) => setDraftFilter((f) => ({ ...f, domain: e.target.value }))}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
             >
-              相似查询
-            </button>
-          </fieldset>
-        </div>
+              <option value="">领域：全部</option>
+              {TOKEN_DOMAINS.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
 
-        {queryMode === "similar" ? (
+            {canSwitchScope && (
+              <select
+                aria-label="可见范围"
+                value={draftFilter.visibleScope ?? ""}
+                onChange={(e) =>
+                  setDraftFilter((f) => ({
+                    ...f,
+                    visibleScope: e.target.value as TokenTermFilter["visibleScope"],
+                  }))
+                }
+                className="rounded-lg border border-blue-300 bg-blue-50/40 px-2.5 py-1.5 text-xs"
+              >
+                <option value="">可见范围：全部门</option>
+                {GLOSSARY_SCOPES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <label className="flex items-center gap-2 text-xs text-slate-600">
+              相似度阈值 {similarThreshold}%
+              <input
+                aria-label="相似度阈值"
+                type="range"
+                min={50}
+                max={90}
+                step={5}
+                value={similarThreshold}
+                onChange={(e) => setSimilarThreshold(Number(e.target.value))}
+              />
+            </label>
+
+            <button
+              type="button"
+              onClick={runExactQuery}
+              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>查询</span>
+            </button>
+            <button
+              type="button"
+              disabled={!(draftFilter.keyword ?? "").trim()}
+              onClick={runSimilarQuery}
+              className="inline-flex items-center gap-1 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-45 cursor-pointer"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>相似查询</span>
+            </button>
+            <button
+              type="button"
+              onClick={resetQuery}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>重置</span>
+            </button>
+          </div>
+        )}
+
+        {activeTab === "discovery" ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <select
+                aria-label="候选挖掘产品"
+                value={discoveryProductId}
+                onChange={(e) => setDiscoveryProductId(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
+              >
+                {discoveryProducts.map((product) => (
+                  <option key={product.id} value={product.id}>
+                    {product.path}（{product.entryCount} 条）
+                  </option>
+                ))}
+              </select>
+              <label className="flex items-center gap-2 text-slate-600">
+                频次：
+                <input
+                  type="number"
+                  aria-label="频次"
+                  min={2}
+                  max={999999}
+                  value={frequencyDraft}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setFrequencyDraft(value);
+                    const parsed = Number(value);
+                    if (Number.isInteger(parsed) && parsed >= 2 && parsed <= 999999) {
+                      setMinFrequency(parsed);
+                    }
+                  }}
+                  className="w-28 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={runClusterMutation.isPending}
+                onClick={() => runClusterMutation.mutate()}
+                className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+              >
+                <Play className="h-3.5 w-3.5" />
+                <span>{runClusterMutation.isPending ? "计算中..." : "运行聚类发现"}</span>
+              </button>
+              <span className="text-slate-500">
+                上次聚类：{snapshot?.lastRunAt ?? "—"} · 待评估 {pendingCandidates.length} 项
+              </span>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-slate-200">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="sticky top-0 bg-slate-50 text-slate-600">
+                  <tr className="border-b border-slate-200">
+                    <th className="px-3 py-2.5">词元</th>
+                    <th className="px-3 py-2.5">出现产品数</th>
+                    <th className="px-3 py-2.5">出现次数</th>
+                    <th className="px-3 py-2.5">状态</th>
+                    <th className="px-3 py-2.5">例句</th>
+                    <th className="px-3 py-2.5 text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pendingCandidates.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-slate-400">
+                        暂无待评估候选词元
+                      </td>
+                    </tr>
+                  ) : (
+                    pendingCandidates.map((cand) => (
+                      <tr
+                        key={cand.id}
+                        className="border-b border-slate-100 last:border-none hover:bg-slate-50/70"
+                      >
+                        <td className="px-3 py-2.5 font-semibold text-slate-900">{cand.token}</td>
+                        <td className="px-3 py-2.5">{cand.productCount}</td>
+                        <td className="px-3 py-2.5">{cand.occurrenceCount}</td>
+                        <td className="px-3 py-2.5">
+                          <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                            待评估
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-600">
+                          {cand.examples.slice(0, 2).join("、")}
+                        </td>
+                        <td className="space-x-2 px-3 py-2.5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => setEvaluatingCandidate(cand)}
+                            className="text-blue-600 font-medium hover:underline cursor-pointer"
+                          >
+                            评估
+                          </button>
+                          <button
+                            type="button"
+                            disabled={ignoreCandidateMutation.isPending}
+                            onClick={() => ignoreCandidateMutation.mutate(cand.id)}
+                            className="text-slate-500 hover:text-slate-800 cursor-pointer"
+                          >
+                            忽略
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : similarOpen ? (
           <TermRecommendPanel
             kind="token"
             userDepartment={userDepartment}
             canSwitchScope={canSwitchScope}
+            keyword={similarKeyword}
+            language={similarLanguage}
+            threshold={similarThreshold}
           />
-        ) : activeTab === "tokens" ? (
+        ) : (
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="search"
-                aria-label="搜索词元或译文"
-                placeholder="搜索词元、标准译文或禁译词..."
-                value={draftFilter.keyword ?? ""}
-                onChange={(e) => setDraftFilter((f) => ({ ...f, keyword: e.target.value }))}
-                className="w-56 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-              />
-              <select
-                aria-label="词元语种"
-                value={draftFilter.language ?? ""}
-                onChange={(e) =>
-                  setDraftFilter((f) => ({
-                    ...f,
-                    language: e.target.value as TokenTermFilter["language"],
-                  }))
-                }
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-              >
-                <option value="">语种：全部</option>
-                {GLOSSARY_LANGUAGES.map((l) => (
-                  <option key={l.value} value={l.value}>
-                    {l.label}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="词元领域"
-                value={draftFilter.domain ?? ""}
-                onChange={(e) => setDraftFilter((f) => ({ ...f, domain: e.target.value }))}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-              >
-                <option value="">领域：全部</option>
-                {TOKEN_DOMAINS.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-
-              {canSwitchScope && (
-                <select
-                  aria-label="可见范围"
-                  value={draftFilter.visibleScope ?? ""}
-                  onChange={(e) =>
-                    setDraftFilter((f) => ({
-                      ...f,
-                      visibleScope: e.target.value as TokenTermFilter["visibleScope"],
-                    }))
-                  }
-                  className="rounded-lg border border-blue-300 bg-blue-50/40 px-2.5 py-1.5 text-xs"
-                >
-                  <option value="">可见范围：全部门</option>
-                  {GLOSSARY_SCOPES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setAppliedFilter({ ...draftFilter });
-                  setPage(1);
-                  setSelection(createEmptySelection());
-                }}
-                className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
-              >
-                <Search className="h-3.5 w-3.5" />
-                <span>查询</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDraftFilter({});
-                  setAppliedFilter({});
-                  setPage(1);
-                  setSelection(createEmptySelection());
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>重置</span>
-              </button>
-            </div>
-
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
               <div className="flex items-center gap-2">
                 {canDelete && (
@@ -444,7 +573,7 @@ export function TokenSedimentView({
                     </th>
                     <th className="py-2.5 px-3 w-14">序号</th>
                     <th className="py-2.5 px-3">词元</th>
-                    <th className="py-2.5 px-3">标准译文</th>
+                    <th className="py-2.5 px-3">标准翻译</th>
                     <th className="py-2.5 px-3">禁译词</th>
                     <th className="py-2.5 px-3 w-20">语种</th>
                     <th className="py-2.5 px-3 w-24">领域</th>
@@ -495,7 +624,7 @@ export function TokenSedimentView({
                             {isEditing ? (
                               <input
                                 type="text"
-                                aria-label="编辑词元标准译文"
+                                aria-label="编辑词元标准翻译"
                                 value={editStdDraft}
                                 onChange={(e) => setEditStdDraft(e.target.value)}
                                 className="w-full rounded border border-blue-400 px-2 py-1 text-xs"
@@ -626,303 +755,165 @@ export function TokenSedimentView({
               </div>
             </div>
           </div>
-        ) : (
-          <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-              <div className="text-slate-600">
-                <strong>上次聚类快照：</strong>
-                {snapshot?.lastRunAt ?? "—"}（覆盖 {snapshot?.scannedProductCount ?? 3} 个产品 /{" "}
-                {snapshot?.scannedEntryCount ?? 3003} 条词条 · 待评估{" "}
-                <strong>{pendingCandidates.length}</strong> 项）
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="候选挖掘产品"
-                  value={discoveryProductId}
-                  onChange={(e) => setDiscoveryProductId(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800"
-                >
-                  {discoveryProducts.map((product) => (
-                    <option key={product.id} value={product.id}>
-                      {product.path}（{product.entryCount} 条）
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="聚类频次阈值"
-                  value={minFrequency}
-                  onChange={(e) => setMinFrequency(Number(e.target.value))}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
-                >
-                  <option value={10}>全部产品 · 频次 ≥ 10</option>
-                  <option value={20}>全部产品 · 频次 ≥ 20</option>
-                </select>
-                <button
-                  type="button"
-                  disabled={runClusterMutation.isPending}
-                  onClick={() => runClusterMutation.mutate()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
-                >
-                  <Play className="h-3.5 w-3.5" />
-                  <span>{runClusterMutation.isPending ? "聚类计算中..." : "运行聚类发现"}</span>
-                </button>
-              </div>
-            </div>
-
-            {pendingCandidates.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 py-12 text-center text-xs text-slate-500">
-                当前所有推荐词元均已完成评估处理，可随时点击右上角「运行聚类发现」触发新一轮挖掘。
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-                <div className="lg:col-span-4 space-y-2.5">
-                  {pendingCandidates.map((cand) => {
-                    const isSelected = activeCandidate?.id === cand.id;
-                    const hasLangConflict =
-                      cand.languageOptions.english.length > 1 ||
-                      cand.languageOptions.russian.length > 1;
-                    return (
-                      <div
-                        key={cand.id}
-                        className={`rounded-xl border p-3.5 space-y-2 transition-all ${
-                          isSelected
-                            ? "border-blue-500 bg-blue-50/40 ring-1 ring-blue-500"
-                            : "border-slate-200 bg-white hover:border-slate-300"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedCandidateId(cand.id)}
-                            className="text-left font-bold text-sm text-slate-900 hover:text-blue-700 cursor-pointer"
-                          >
-                            {cand.token}
-                          </button>
-                          <span className="text-[11px] text-slate-500">
-                            {cand.productCount} 产品 · {cand.occurrenceCount} 次
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {hasLangConflict ? (
-                            <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
-                              译法分歧
-                            </span>
-                          ) : (
-                            <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                              四语种统一
-                            </span>
-                          )}
-                          {cand.similarExistingToken && (
-                            <span className="rounded-full bg-red-50 border border-red-200 px-2 py-0.5 text-[10px] font-semibold text-red-700">
-                              疑似重复实体
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-500 truncate">
-                          例句：{cand.examples.join("、")}
-                        </div>
-                        <div className="flex items-center justify-end gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => ignoreCandidateMutation.mutate(cand.id)}
-                            className="text-[11px] text-slate-500 hover:text-slate-800 cursor-pointer"
-                          >
-                            忽略
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedCandidateId(cand.id)}
-                            className="rounded border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 cursor-pointer"
-                          >
-                            评估并消歧
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {activeCandidate && (
-                  <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white p-4 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-                      <div>
-                        <h4 className="text-sm font-semibold text-slate-900">
-                          正在评估推荐词元：「{activeCandidate.token}」
-                        </h4>
-                        <p className="text-[11px] text-slate-500">
-                          跨 {activeCandidate.productCount} 个产品出现{" "}
-                          {activeCandidate.occurrenceCount} 次 · 请完成实体重复检查与多语种消歧
-                        </p>
-                      </div>
-                      <select
-                        aria-label="归属领域"
-                        value={discoveryDomain}
-                        onChange={(e) => setDiscoveryDomain(e.target.value)}
-                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
-                      >
-                        {TOKEN_DOMAINS.map((d) => (
-                          <option key={d} value={d}>
-                            领域：{d}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="text-xs font-semibold text-slate-800">
-                        第 1 步 · 中文实体重复检查（防同义词元重复建库）
-                      </div>
-                      {activeCandidate.similarExistingToken ? (
-                        <>
-                          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                            检测到词元库已有相似词元{" "}
-                            <strong>「{activeCandidate.similarExistingToken.token}」</strong>
-                            （标准 EN：{activeCandidate.similarExistingToken.standardTranslate}
-                            ），请确认两者实体关系：
-                          </div>
-                          <fieldset className="flex flex-wrap gap-3 text-xs">
-                            <legend className="sr-only">实体重复判定</legend>
-                            <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 cursor-pointer">
-                              <input
-                                type="radio"
-                                name="entity-resolution"
-                                checked={entityResolution === "new_token"}
-                                onChange={() => setEntityResolution("new_token")}
-                              />
-                              <span>作为独立新词元「{activeCandidate.token}」新增</span>
-                            </label>
-                            <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 cursor-pointer">
-                              <input
-                                type="radio"
-                                name="entity-resolution"
-                                checked={entityResolution === "merge_synonym"}
-                                onChange={() => setEntityResolution("merge_synonym")}
-                              />
-                              <span>
-                                合并为「{activeCandidate.similarExistingToken.token}」同义词
-                              </span>
-                            </label>
-                          </fieldset>
-                        </>
-                      ) : (
-                        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
-                          库内未检测到重复或相近中文实体词元，可直接作为独立词元新增。
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-slate-800">
-                          第 2 步 · 多语种译法消歧（选定唯一标准译文）
-                        </span>
-                        <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={addRejectedToForbidden}
-                            onChange={(e) => setAddRejectedToForbidden(e.target.checked)}
-                          />
-                          <span>落选译法自动记入禁译词</span>
-                        </label>
-                      </div>
-
-                      <div className="overflow-x-auto rounded-lg border border-slate-200">
-                        <table className="w-full text-left border-collapse text-xs">
-                          <thead>
-                            <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                              <th className="py-2 px-3 w-24">语种</th>
-                              <th className="py-2 px-3 w-20">状态</th>
-                              <th className="py-2 px-3">候选译法选择</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {GLOSSARY_QA_LANGUAGES.map((langMeta) => {
-                              const opts = activeCandidate.languageOptions[langMeta.value];
-                              const hasConflict = opts.length > 1;
-                              return (
-                                <tr
-                                  key={langMeta.value}
-                                  className="border-b border-slate-100 last:border-none"
-                                >
-                                  <td className="py-2 px-3 font-medium text-slate-800">
-                                    {langMeta.label}
-                                  </td>
-                                  <td className="py-2 px-3">
-                                    <span
-                                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold border ${
-                                        hasConflict
-                                          ? "bg-amber-50 text-amber-700 border-amber-200"
-                                          : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                      }`}
-                                    >
-                                      {hasConflict ? "冲突" : "统一"}
-                                    </span>
-                                  </td>
-                                  <td className="py-2 px-3">
-                                    <div className="flex flex-wrap gap-2">
-                                      {opts.map((opt) => (
-                                        <label
-                                          key={opt.translate}
-                                          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 cursor-pointer ${
-                                            selectedTranslates[langMeta.value] === opt.translate
-                                              ? "border-blue-500 bg-blue-50 text-blue-800 font-semibold"
-                                              : "border-slate-200 bg-white text-slate-700"
-                                          }`}
-                                        >
-                                          <input
-                                            type="radio"
-                                            name={`lang-choice-${activeCandidate.id}-${langMeta.value}`}
-                                            checked={
-                                              selectedTranslates[langMeta.value] === opt.translate
-                                            }
-                                            onChange={() =>
-                                              setSelectedTranslates((prev) => ({
-                                                ...prev,
-                                                [langMeta.value]: opt.translate,
-                                              }))
-                                            }
-                                          />
-                                          <span className="font-mono">{opt.translate}</span>
-                                          <span className="text-[10px] text-slate-500">
-                                            ({opt.count}次)
-                                          </span>
-                                        </label>
-                                      ))}
-                                    </div>
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200">
-                      <button
-                        type="button"
-                        disabled={ignoreCandidateMutation.isPending}
-                        onClick={() => ignoreCandidateMutation.mutate(activeCandidate.id)}
-                        className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        忽略此推荐
-                      </button>
-                      <button
-                        type="button"
-                        disabled={acceptCandidateMutation.isPending}
-                        onClick={() => acceptCandidateMutation.mutate()}
-                        className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
-                      >
-                        确认新增
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
         )}
       </div>
+
+      {evaluatingCandidate && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="评估候选词元"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+        >
+          <div className="max-h-[85vh] w-full max-w-2xl space-y-4 overflow-auto rounded-xl border border-slate-200 bg-white p-5 text-xs shadow-xl">
+            <div className="flex items-start justify-between gap-2 border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  评估候选词元：{evaluatingCandidate.token}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  跨 {evaluatingCandidate.productCount} 个产品出现{" "}
+                  {evaluatingCandidate.occurrenceCount} 次
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭评估弹窗"
+                onClick={() => setEvaluatingCandidate(null)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <label className="flex flex-col gap-1">
+              <span className="font-medium text-slate-700">归属领域</span>
+              <select
+                aria-label="归属领域"
+                value={discoveryDomain}
+                onChange={(e) => setDiscoveryDomain(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              >
+                {TOKEN_DOMAINS.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-slate-800">实体重复检查</div>
+              {evaluatingCandidate.similarExistingToken ? (
+                <fieldset className="flex flex-wrap gap-3 text-xs">
+                  <legend className="sr-only">实体重复判定</legend>
+                  <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="entity-resolution"
+                      checked={entityResolution === "new_token"}
+                      onChange={() => setEntityResolution("new_token")}
+                    />
+                    <span>作为独立新词元新增</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="entity-resolution"
+                      checked={entityResolution === "merge_synonym"}
+                      onChange={() => setEntityResolution("merge_synonym")}
+                    />
+                    <span>合并为「{evaluatingCandidate.similarExistingToken.token}」同义词</span>
+                  </label>
+                </fieldset>
+              ) : (
+                <div className="text-xs text-slate-500">库内未检测到重复或相近中文实体词元</div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-800">多语种译法消歧</span>
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={addRejectedToForbidden}
+                    onChange={(e) => setAddRejectedToForbidden(e.target.checked)}
+                  />
+                  <span>落选译法记入禁译词</span>
+                </label>
+              </div>
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <th className="py-2 px-3 w-24">语种</th>
+                    <th className="py-2 px-3">候选翻译选择</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {GLOSSARY_QA_LANGUAGES.map((langMeta) => {
+                    const opts = evaluatingCandidate.languageOptions[langMeta.value];
+                    return (
+                      <tr
+                        key={langMeta.value}
+                        className="border-b border-slate-100 last:border-none"
+                      >
+                        <td className="py-2 px-3 font-medium text-slate-800">{langMeta.label}</td>
+                        <td className="py-2 px-3">
+                          <div className="flex flex-wrap gap-2">
+                            {opts.map((opt) => (
+                              <label
+                                key={opt.translate}
+                                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 cursor-pointer ${
+                                  selectedTranslates[langMeta.value] === opt.translate
+                                    ? "border-blue-500 bg-blue-50 text-blue-800 font-semibold"
+                                    : "border-slate-200 bg-white text-slate-700"
+                                }`}
+                              >
+                                <input
+                                  type="radio"
+                                  name={`lang-choice-${evaluatingCandidate.id}-${langMeta.value}`}
+                                  checked={selectedTranslates[langMeta.value] === opt.translate}
+                                  onChange={() =>
+                                    setSelectedTranslates((prev) => ({
+                                      ...prev,
+                                      [langMeta.value]: opt.translate,
+                                    }))
+                                  }
+                                />
+                                <span className="font-mono">{opt.translate}</span>
+                                <span className="text-[10px] text-slate-500">({opt.count}次)</span>
+                              </label>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3">
+              <button
+                type="button"
+                onClick={() => setEvaluatingCandidate(null)}
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={acceptCandidateMutation.isPending}
+                onClick={() => acceptCandidateMutation.mutate()}
+                className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+              >
+                确认新增
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {confirmDeleteOpen && (
         <div

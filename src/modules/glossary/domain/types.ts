@@ -49,6 +49,7 @@ export interface EntryTermRecord {
 
 export interface EntryTermFilter {
   keyword?: string;
+  comment?: string;
   language?: GlossaryLanguage | "";
   visibleScope?: GlossaryScopeFilter;
 }
@@ -65,7 +66,7 @@ export interface SimilarTermQueryParams {
   keyword: string;
   language: GlossaryLanguage;
   threshold: number;
-  /** 对比字段：缺省按词条原文，或按指定语种的译文文本。 */
+  /** 对比字段：缺省按词条原文，或按指定语种的翻译文本。 */
   field?: SimilarityField;
 }
 
@@ -164,6 +165,7 @@ export interface TokenTermRecord {
 
 export interface TokenTermFilter {
   keyword?: string;
+  comment?: string;
   language?: GlossaryLanguage | "";
   domain?: string;
   visibleScope?: GlossaryScopeFilter;
@@ -316,7 +318,7 @@ export interface QaActionResult {
 
 export type SimilarityScene = "glossary.search_recommend" | "glossary.cluster_qc";
 export type SimilarityObjectKind = "entry" | "token";
-/** 词条文本，或某一目标语种的译文文本。 */
+/** 词条文本，或某一目标语种的翻译文本。 */
 export type SimilarityField = "term" | GlossaryLanguage;
 export type SimilaritySignalType = "same_entity" | "ambiguous" | "unrelated";
 export type SimilarityDisposition = "merge" | "distinguish" | "ignore";
@@ -340,7 +342,7 @@ export interface SimilarityQueryParams {
   scene: SimilarityScene;
   /** 对象：词条 or 词元。 */
   objectKind: SimilarityObjectKind;
-  /** 对比字段：词条原文，或某个目标语种的译文。 */
+  /** 对比字段：词条原文，或某个目标语种的翻译。 */
   field: SimilarityField;
   keyword?: string;
   threshold?: number;

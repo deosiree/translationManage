@@ -90,7 +90,7 @@ describe("glossary v0.5 相似检查 / 空挂清理 / 销警边界", () => {
     expect(baseline[0]?.members.map((m) => m.id)).toEqual(["a", "b"]);
     expect(baseline[0]?.signalType).toBe("same_entity");
 
-    // 阈值 100：只有完全一致才算簇；b 的词条与译文均差一字符 -> 不再成簇
+    // 阈值 100：只有完全一致才算簇；b 的词条与翻译均差一字符 -> 不再成簇
     const strictPool = [pool[0], { ...pool[1], translate: "分闸闭锁X" }, pool[2], pool[3]];
     expect(buildTermClusters(strictPool, 100)).toHaveLength(0);
   });

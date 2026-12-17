@@ -364,12 +364,16 @@ function filterEntryTerms(
     ? filter.visibleScope || ""
     : normalizeGlossaryScope(scopeCtx.userDepartment);
   const q = filter.keyword?.trim().toLowerCase() ?? "";
+  const commentQuery = filter.comment?.trim().toLowerCase() ?? "";
 
   return terms.filter((item) => {
     if (lockedScope && item.visibleScope !== lockedScope) {
       return false;
     }
     if (filter.language && item.language !== filter.language) {
+      return false;
+    }
+    if (commentQuery && !item.comment.toLowerCase().includes(commentQuery)) {
       return false;
     }
     if (
@@ -1093,7 +1097,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
   async tweakEntryConflict(conflictId: string, unifiedTranslate: string): Promise<QaActionResult> {
     const trimmed = unifiedTranslate.trim();
     if (!trimmed) {
-      throw new Error("统一译文不能为空");
+      throw new Error("统一翻译不能为空");
     }
 
     const state = glossaryMockStore.get();
@@ -1161,7 +1165,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
     const token = payload.token.trim();
     const standardTranslate = payload.standardTranslate.trim();
     if (!token || !standardTranslate) {
-      throw new Error("词元原文和标准译文均不能为空");
+      throw new Error("词元原文和标准翻译均不能为空");
     }
 
     const record: TokenTermRecord = {

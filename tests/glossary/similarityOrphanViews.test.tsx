@@ -9,7 +9,7 @@ import { SimilarityCheckView } from "@/modules/glossary/components/SimilarityChe
 import { GLOSSARY_ARCHIVED_TOOLTIP } from "@/modules/glossary/domain/constants";
 import { resetAllMockStores } from "@/shared/mock/storage";
 
-describe("glossary v0.5 views", () => {
+describe("glossary v0.6 views", () => {
   afterEach(() => {
     queryClient.clear();
     resetAllMockStores();
@@ -31,7 +31,7 @@ describe("glossary v0.5 views", () => {
     expect(await screen.findByText("已处置候选簇：合并")).toBeInTheDocument();
   });
 
-  it("orphan cleanup has no product picker, shows ratio and requires confirmation before delete", async () => {
+  it("orphan cleanup has query area, ratio column, detail dialog and delete confirmation", async () => {
     render(
       <QueryClientProvider client={queryClient}>
         <OrphanCleanupView userDepartment="通用平台部" canSwitchScope />
@@ -39,16 +39,24 @@ describe("glossary v0.5 views", () => {
     );
 
     expect(await screen.findByText("断路器分闸闭锁（旧）")).toBeInTheDocument();
-    expect(screen.queryByRole("combobox")).toBeNull();
-    expect(screen.getByText(/当前用户可见部门下所有产品（含已归档）/)).toBeInTheDocument();
+    expect(screen.queryByText(/空挂判据/)).toBeNull();
+    expect(screen.getByLabelText("词条")).toBeInTheDocument();
+    expect(screen.getByLabelText("翻译")).toBeInTheDocument();
+    expect(screen.getByLabelText("占簇比例")).toBeInTheDocument();
+    expect(screen.getByLabelText("建议")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "保留" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "解除引用" })).toBeNull();
+    expect(screen.getByRole("columnheader", { name: "操作" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "同簇证据" })).toBeNull();
+
+    const detailButtons = screen.getAllByRole("button", { name: "详情" });
+    fireEvent.click(detailButtons[0] as HTMLElement);
+    expect(await screen.findByRole("dialog", { name: "空挂簇详情" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "聚合" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "关闭空挂簇详情" }));
 
     const deleteButtons = screen.getAllByRole("button", { name: "删除" });
-    expect(deleteButtons.length).toBeGreaterThanOrEqual(8);
-
-    const firstDelete = deleteButtons[0];
-    if (!firstDelete) throw new Error("expected orphan delete button");
-    fireEvent.click(firstDelete);
-
+    fireEvent.click(deleteButtons[0] as HTMLElement);
     expect(await screen.findByRole("dialog", { name: "确认删除空挂术语" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
     expect(
@@ -56,24 +64,23 @@ describe("glossary v0.5 views", () => {
     ).toBeInTheDocument();
   });
 
-  it("alert resolution merges multi-product selection and disables entry-side actions", async () => {
+  it("alert resolution uses a product select and disables entry-side actions", async () => {
     render(
       <QueryClientProvider client={queryClient}>
         <AlertResolutionPanel productOptions={getGlossaryProductOptions()} />
       </QueryClientProvider>
     );
 
-    const secondProduct = screen.getByRole("checkbox", { name: /mon-cn-1\.12\.0/ });
-    fireEvent.click(secondProduct);
-    expect(screen.getByText("已选 2 个产品")).toBeInTheDocument();
+    const select = screen.getByRole("combobox", { name: "销警产品" });
+    fireEvent.change(select, { target: { value: "prod-mon-cn-1120" } });
 
     fireEvent.click(screen.getByRole("button", { name: "销警（术语库侧）" }));
     expect(
       await screen.findByText(/已在术语库侧销警 \d+ 条（不写回词条管理）/)
     ).toBeInTheDocument();
 
-    const archivedCheckbox = screen.getByRole("checkbox", { name: /mon-cn-1\.9\.5/ });
-    fireEvent.click(archivedCheckbox);
+    const archivedSelect = screen.getByRole("combobox", { name: "销警产品" });
+    fireEvent.change(archivedSelect, { target: { value: "prod-mon-cn-195" } });
     expect(screen.getByText("归档·只读")).toBeInTheDocument();
 
     const blocked = screen.getByRole("button", { name: "编辑词条" });

@@ -1,8 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { Undo2, X } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 import { getGlossaryPort } from "../adapters";
-import { ORPHAN_DEFAULT_RATIO } from "../domain/constants";
-import type { OrphanDisposition, OrphanSuggestion, SimilarityObjectKind } from "../domain/types";
+import { GLOSSARY_LANGUAGES, LANGUAGE_LABELS } from "../domain/constants";
+import type {
+  GlossaryLanguage,
+  OrphanDisposition,
+  OrphanSuggestion,
+  SimilarityCluster,
+  SimilarityObjectKind,
+} from "../domain/types";
 
 const SUGGESTION_LABELS: Record<OrphanSuggestion, string> = {
   delete_suggested: "建议删除",
@@ -28,6 +35,16 @@ export function OrphanCleanupView({
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [detailClusterId, setDetailClusterId] = useState<string | null>(null);
+  const [detailGrouped, setDetailGrouped] = useState(false);
+
+  const [termKeyword, setTermKeyword] = useState("");
+  const [translateKeyword, setTranslateKeyword] = useState("");
+  const [languages, setLanguages] = useState<GlossaryLanguage[]>([]);
+  const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
+  const [ratioInput, setRatioInput] = useState("");
+  const [suggestionFilter, setSuggestionFilter] = useState<"" | OrphanSuggestion>("");
+  const languageMenuRef = useRef<HTMLDivElement>(null);
 
   const scopeCtx = useMemo(
     () => ({ userDepartment, canSwitchScope }),
@@ -37,6 +54,15 @@ export function OrphanCleanupView({
   const cleanupQuery = useQuery({
     queryKey: ["glossary", "orphan-cleanup", objectKind, scopeCtx],
     queryFn: () => getGlossaryPort().queryOrphanCleanup(scopeCtx, objectKind),
+  });
+
+  const clustersQuery = useQuery({
+    queryKey: ["glossary", "clusters-for-orphan", objectKind, scopeCtx],
+    queryFn: () =>
+      getGlossaryPort().queryTermClusters(
+        { objectKind, threshold: 70, orphanRatioThreshold: 0.5 },
+        scopeCtx
+      ),
   });
 
   const disposeMutation = useMutation({
@@ -57,6 +83,40 @@ export function OrphanCleanupView({
 
   const items = cleanupQuery.data?.items ?? [];
 
+  const filtered = useMemo(() => {
+    const termQ = termKeyword.trim().toLowerCase();
+    const translateQ = translateKeyword.trim().toLowerCase();
+    const ratio = ratioInput.trim() === "" ? null : Number(ratioInput);
+    return items.filter((item) => {
+      if (termQ && !item.term.toLowerCase().includes(termQ)) return false;
+      if (translateQ && !item.translate.toLowerCase().includes(translateQ)) return false;
+      if (languages.length > 0 && !languages.includes(item.language)) return false;
+      if (ratio !== null && Number.isFinite(ratio)) {
+        if (item.orphanRatio * 100 < ratio) return false;
+      }
+      if (suggestionFilter && item.suggestion !== suggestionFilter) return false;
+      return true;
+    });
+  }, [items, termKeyword, translateKeyword, languages, ratioInput, suggestionFilter]);
+
+  const detailCluster = detailClusterId
+    ? ((clustersQuery.data ?? []).find((cluster) => cluster.id === detailClusterId) ?? null)
+    : null;
+
+  function toggleLanguage(value: GlossaryLanguage) {
+    setLanguages((current) =>
+      current.includes(value) ? current.filter((item) => item !== value) : [...current, value]
+    );
+  }
+
+  function resetQuery() {
+    setTermKeyword("");
+    setTranslateKeyword("");
+    setLanguages([]);
+    setRatioInput("");
+    setSuggestionFilter("");
+  }
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
       {notice && (
@@ -69,45 +129,114 @@ export function OrphanCleanupView({
       )}
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-          <span>
-            范围：当前用户可见部门下所有产品（含已归档）· 空挂判据：部门引用数 === 0 ·
-            建议规则：空挂占簇比例 &lt; {Math.round(ORPHAN_DEFAULT_RATIO * 100)}% 建议删除 / ≥{" "}
-            {Math.round(ORPHAN_DEFAULT_RATIO * 100)}% 建议保留
-          </span>
-          <span>共 {items.length} 条空挂术语（人工处置，不自动删除）</span>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <input
+            type="search"
+            aria-label="词条"
+            placeholder="词条"
+            value={termKeyword}
+            onChange={(e) => setTermKeyword(e.target.value)}
+            className="w-40 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+          />
+          <div className="relative" ref={languageMenuRef}>
+            <button
+              type="button"
+              aria-label="语种"
+              aria-expanded={languageMenuOpen}
+              onClick={() => setLanguageMenuOpen((v) => !v)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            >
+              {languages.length === 0
+                ? "语种：全部"
+                : `语种：${languages.map((lang) => LANGUAGE_LABELS[lang]).join("、")}`}
+            </button>
+            {languageMenuOpen && (
+              <div className="absolute left-0 top-full z-20 mt-1 w-40 rounded-lg border border-slate-200 bg-white p-1.5 shadow-lg">
+                {GLOSSARY_LANGUAGES.map((lang) => (
+                  <label
+                    key={lang.value}
+                    className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs hover:bg-slate-50"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={languages.includes(lang.value)}
+                      onChange={() => toggleLanguage(lang.value)}
+                    />
+                    <span>{lang.label}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+          <input
+            type="search"
+            aria-label="翻译"
+            placeholder="翻译"
+            value={translateKeyword}
+            onChange={(e) => setTranslateKeyword(e.target.value)}
+            className="w-40 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+          />
+          <label className="flex items-center gap-2 text-slate-600">
+            占簇比例：
+            <input
+              type="number"
+              aria-label="占簇比例"
+              min={0}
+              max={100}
+              value={ratioInput}
+              onChange={(e) => setRatioInput(e.target.value)}
+              placeholder="0"
+              className="w-16 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+            />
+            %
+          </label>
+          <select
+            aria-label="建议"
+            value={suggestionFilter}
+            onChange={(e) => setSuggestionFilter(e.target.value as "" | OrphanSuggestion)}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+          >
+            <option value="">建议：全部</option>
+            <option value="delete_suggested">建议删除</option>
+            <option value="keep_suggested">建议保留</option>
+          </select>
+          <button
+            type="button"
+            onClick={resetQuery}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+            <span>重置</span>
+          </button>
+          <span className="ml-auto text-slate-500">共 {filtered.length} 条</span>
         </div>
 
         <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-slate-200">
           <table className="w-full border-collapse text-left text-xs">
             <thead className="sticky top-0 bg-slate-50">
               <tr className="border-b border-slate-200 text-slate-600">
-                <th className="px-3 py-2.5">空挂词条</th>
-                <th className="px-3 py-2.5">译文</th>
-                <th className="w-20 px-3 py-2.5">部门引用</th>
-                <th className="w-28 px-3 py-2.5">占簇比例</th>
+                <th className="px-3 py-2.5">词条</th>
+                <th className="px-3 py-2.5">翻译</th>
+                <th className="w-20 px-3 py-2.5">语种</th>
+                <th className="w-24 px-3 py-2.5">占簇比例</th>
                 <th className="w-28 px-3 py-2.5">建议</th>
-                <th className="px-3 py-2.5">同簇证据</th>
-                <th className="w-56 px-3 py-2.5 text-right">处置</th>
+                <th className="w-40 px-3 py-2.5 text-right">操作</th>
               </tr>
             </thead>
             <tbody>
-              {items.length === 0 ? (
+              {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-slate-400">
+                  <td colSpan={6} className="py-8 text-center text-slate-400">
                     当前没有空挂术语
                   </td>
                 </tr>
               ) : (
-                items.map((item) => (
+                filtered.map((item) => (
                   <tr key={item.id} className="border-b border-slate-100 last:border-none">
                     <td className="px-3 py-2.5 font-medium text-slate-900">{item.term}</td>
                     <td className="px-3 py-2.5 font-mono text-slate-700">{item.translate}</td>
-                    <td className="px-3 py-2.5">{item.referenceCount}</td>
-                    <td className="px-3 py-2.5">
-                      {item.orphanCount}/{item.clusterTotal}（{Math.round(item.orphanRatio * 100)}
-                      %）
-                    </td>
+                    <td className="px-3 py-2.5 text-slate-600">{LANGUAGE_LABELS[item.language]}</td>
+                    <td className="px-3 py-2.5">{Math.round(item.orphanRatio * 100)}%</td>
                     <td className="px-3 py-2.5">
                       <span
                         className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${SUGGESTION_CLASSES[item.suggestion]}`}
@@ -115,34 +244,16 @@ export function OrphanCleanupView({
                         {SUGGESTION_LABELS[item.suggestion]}
                       </span>
                     </td>
-                    <td className="px-3 py-2.5 text-slate-600">
-                      {item.similarTerms.length === 0
-                        ? "簇内无其他词条"
-                        : item.similarTerms
-                            .slice(0, 3)
-                            .map((similar) => `${similar.term}（${similar.similarity}%）`)
-                            .join("、")}
-                    </td>
                     <td className="space-x-2 px-3 py-2.5 text-right whitespace-nowrap">
                       <button
                         type="button"
-                        disabled={disposeMutation.isPending}
-                        onClick={() =>
-                          disposeMutation.mutate({ termId: item.id, disposition: "keep" })
-                        }
-                        className="rounded border border-slate-300 px-2 py-0.5 text-[11px] text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-45"
+                        onClick={() => {
+                          setDetailClusterId(item.clusterId);
+                          setDetailGrouped(false);
+                        }}
+                        className="rounded border border-slate-300 px-2 py-0.5 text-[11px] text-slate-700 hover:bg-slate-50 cursor-pointer"
                       >
-                        保留
-                      </button>
-                      <button
-                        type="button"
-                        disabled={disposeMutation.isPending}
-                        onClick={() =>
-                          disposeMutation.mutate({ termId: item.id, disposition: "release" })
-                        }
-                        className="rounded border border-blue-300 px-2 py-0.5 text-[11px] text-blue-700 hover:bg-blue-50 cursor-pointer disabled:opacity-45"
-                      >
-                        解除引用
+                        详情
                       </button>
                       <button
                         type="button"
@@ -161,6 +272,77 @@ export function OrphanCleanupView({
         </div>
       </div>
 
+      {detailCluster && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="空挂簇详情"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+        >
+          <div className="max-h-[85vh] w-full max-w-2xl overflow-auto rounded-xl border border-slate-200 bg-white p-5 text-xs shadow-xl space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-sm font-semibold text-slate-900">
+                空挂簇详情（{detailCluster.totalCount} 条 · 空挂 {detailCluster.orphanCount} 条）
+              </h3>
+              <button
+                type="button"
+                aria-label="关闭空挂簇详情"
+                onClick={() => setDetailClusterId(null)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">
+                语种：{LANGUAGE_LABELS[detailCluster.language]}
+              </span>
+              <button
+                type="button"
+                onClick={() => setDetailGrouped((v) => !v)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                {detailGrouped ? "取消聚合" : "聚合"}
+              </button>
+            </div>
+            <div className="overflow-auto rounded-lg border border-slate-200">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="bg-slate-50 text-slate-600">
+                  <tr className="border-b border-slate-200">
+                    <th className="px-3 py-2">词条</th>
+                    <th className="px-3 py-2">翻译</th>
+                    <th className="px-3 py-2 w-20">引用数</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(() => {
+                    const rows = detailGrouped
+                      ? groupByText(detailCluster).map((row) => ({
+                          id: row.id,
+                          text: row.term,
+                          translate: row.translate,
+                          referenceCount: row.referenceCount,
+                          count: row.count,
+                        }))
+                      : detailCluster.members.map((row) => ({ ...row, count: 1 }));
+                    return rows.map((row) => (
+                      <tr key={row.id} className="border-t border-slate-100">
+                        <td className="px-3 py-2 font-medium text-slate-900">
+                          {row.text}
+                          {row.count > 1 ? ` ×${row.count}` : ""}
+                        </td>
+                        <td className="px-3 py-2 font-mono text-slate-700">{row.translate}</td>
+                        <td className="px-3 py-2">{row.referenceCount}</td>
+                      </tr>
+                    ));
+                  })()}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
       {confirmDeleteId && (
         <div
           role="dialog"
@@ -170,7 +352,7 @@ export function OrphanCleanupView({
         >
           <div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-4 shadow-xl space-y-3">
             <h3 className="text-sm font-semibold text-slate-900">确认删除空挂术语？</h3>
-            <p className="text-xs text-slate-600">删除仅影响术语库 Mock 数据，不改动词条管理。</p>
+            <p className="text-xs text-slate-600">删除仅影响术语库数据，不改动词条管理。</p>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -195,4 +377,34 @@ export function OrphanCleanupView({
       )}
     </div>
   );
+}
+
+function groupByText(cluster: SimilarityCluster): Array<{
+  id: string;
+  term: string;
+  translate: string;
+  referenceCount: number;
+  count: number;
+}> {
+  const map = new Map<
+    string,
+    { id: string; term: string; translate: string; referenceCount: number; count: number }
+  >();
+  for (const member of cluster.members) {
+    const key = `${member.text}\u0001${member.translate}`;
+    const existing = map.get(key);
+    if (existing) {
+      existing.count += 1;
+      existing.referenceCount += member.referenceCount;
+    } else {
+      map.set(key, {
+        id: member.id,
+        term: member.text,
+        translate: member.translate,
+        referenceCount: member.referenceCount,
+        count: 1,
+      });
+    }
+  }
+  return [...map.values()];
 }

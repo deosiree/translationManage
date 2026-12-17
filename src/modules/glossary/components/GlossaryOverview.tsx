@@ -60,7 +60,7 @@ export function GlossaryOverview({
             </div>
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
-            维护标准词条术语并为词条质检提供复用建议；支持修改译文、跨页删除与 6 列产品引用溯源。
+            维护标准词条术语并为词条质检提供复用建议；支持修改翻译、跨页删除与 6 列产品引用溯源。
           </p>
           <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-mono text-slate-700">
             例：断路器分闸闭锁 → Breaker Opening Interlock
@@ -93,7 +93,7 @@ export function GlossaryOverview({
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
             按「词条 +
-            comment」聚合异译冲突，展开后按相同产品译文归组；每组可选择以产品或术语翻译为准，也可修改、不通过或豁免。
+            comment」聚合异译冲突，展开后按相同产品翻译归组；每组可选择以产品或术语翻译为准，也可修改、不通过或豁免。
           </p>
           <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-mono text-slate-700">
             冲突：Breaker [Open] vs [Opening] Interlock
@@ -188,7 +188,7 @@ export function GlossaryOverview({
         <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-1">
           <div className="font-semibold text-slate-900">以产品翻译为准</div>
           <p className="text-slate-600">
-            将产品译文沉淀为标准术语并立即消警，与已有术语一致的译文自动复用。
+            将产品翻译沉淀为标准术语并立即消警，与已有术语一致的翻译自动复用。
           </p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-1">

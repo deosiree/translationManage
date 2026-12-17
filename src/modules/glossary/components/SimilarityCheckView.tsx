@@ -103,7 +103,7 @@ export function SimilarityCheckView({
             <input
               type="search"
               aria-label="筛选相似候选簇"
-              placeholder="按词条或译文关键词筛选..."
+              placeholder="按词条或翻译关键词筛选..."
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
               className="w-56 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
@@ -177,7 +177,7 @@ export function SimilarityCheckView({
                   <thead className="bg-slate-50 text-slate-600">
                     <tr>
                       <th className="px-3 py-2">词条</th>
-                      <th className="px-3 py-2">译文</th>
+                      <th className="px-3 py-2">翻译</th>
                       <th className="w-20 px-3 py-2">引用数</th>
                     </tr>
                   </thead>
