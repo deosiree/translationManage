@@ -3,6 +3,13 @@ import { RotateCcw, Server, ShieldCheck, UserCog } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { type MockPresetAccount, useAuthStore } from "@/modules/auth";
 import { type BusinessModuleName, env, type ProviderType } from "@/shared/config/env";
+import {
+  AGGREGATE_SWITCH_DELAY_OPTIONS,
+  DEFAULT_AGGREGATE_SWITCH_DELAY_MS,
+  readAggregateSwitchDelayMs,
+  resetAggregateSwitchDelayMs,
+  writeAggregateSwitchDelayMs,
+} from "@/shared/config/mockLatency";
 import { useRuntimeConfigStore } from "@/shared/config/runtimeConfig";
 import { listMockStores, resetAllMockStores, resetMockStoreByKey } from "@/shared/mock/storage";
 import { ensureMockStoresRegistered } from "../adapters";
@@ -30,6 +37,9 @@ export function EnvironmentConfigPanel() {
   const [storeRevision, setStoreRevision] = useState(0);
   const [storesReady, setStoresReady] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [aggregateDelayMs, setAggregateDelayMsState] = useState<number>(() =>
+    readAggregateSwitchDelayMs()
+  );
 
   // Reading storeRevision intentionally refreshes store item counts after resets
   const stores = storesReady && storeRevision >= 0 ? listMockStores() : [];
@@ -87,6 +97,8 @@ export function EnvironmentConfigPanel() {
 
   async function handleResetConfig() {
     resetRuntimeConfig();
+    resetAggregateSwitchDelayMs();
+    setAggregateDelayMsState(DEFAULT_AGGREGATE_SWITCH_DELAY_MS);
     await queryClient.invalidateQueries();
     showNotice("已恢复默认环境配置");
   }
@@ -246,6 +258,50 @@ export function EnvironmentConfigPanel() {
               >
                 切为普通译员
               </button>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="text-xs font-semibold text-slate-800">
+                  Mock 感知延迟（聚合/取消聚合 loading）
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  仅影响词条管理聚合切换的骨架屏/Impact Frame 时长，便于验证 loading
+                  场景；业务模块只读消费。
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Mock 聚合加载时长"
+                  value={aggregateDelayMs}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    writeAggregateSwitchDelayMs(next);
+                    setAggregateDelayMsState(readAggregateSwitchDelayMs());
+                    showNotice(`聚合加载时长已设为 ${readAggregateSwitchDelayMs()}ms`);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+                >
+                  {AGGREGATE_SWITCH_DELAY_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetAggregateSwitchDelayMs();
+                    setAggregateDelayMsState(DEFAULT_AGGREGATE_SWITCH_DELAY_MS);
+                    showNotice(`聚合加载时长已恢复默认 ${DEFAULT_AGGREGATE_SWITCH_DELAY_MS}ms`);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  恢复默认
+                </button>
+              </div>
             </div>
           </div>
 
