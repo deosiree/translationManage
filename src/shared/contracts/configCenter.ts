@@ -116,7 +116,6 @@ export const ConfigDepartmentSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   companyName: z.string().min(1),
-  readOnly: z.boolean().default(false),
   grants: PermissionGrantSchema,
 });
 export type ConfigDepartment = z.infer<typeof ConfigDepartmentSchema>;

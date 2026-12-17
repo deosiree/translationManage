@@ -135,7 +135,7 @@ export function EnvironmentConfigPanel() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1">
       <PageHeader
-        eyebrow="开发 · 环境与数据源"
+        eyebrow="超管 · 环境与数据源"
         title="环境配置"
         actions={
           <Badge tone={mockEnabled ? "blue" : "amber"}>

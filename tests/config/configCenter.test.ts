@@ -87,11 +87,25 @@ describe("INV-01..08 permissions", () => {
     expect(result.users.find((u) => u.userId === "u-lin")?.grants.menuIds).toEqual(["dashboard"]);
   });
 
-  it("keeps testing department read-only and super admin read-only", () => {
+  it("derives testing department read-only from configured grants and keeps super admin read-only", () => {
     const seed = makeSeedConfigCenterData();
     const testing = seed.departments.find((d) => d.id === "dept-testing");
-    expect(testing?.readOnly).toBe(true);
-    expect(testing?.grants.menuIds).toEqual([]);
+    expect(testing).toBeDefined();
+    expect(testing && "readOnly" in testing).toBe(false);
+    expect(testing?.grants.menuIds).toEqual(["dashboard", "sync", "entries", "glossary", "config"]);
+    expect(testing?.grants.functionItemIds).toEqual([
+      "dashboard:read",
+      "sync:read",
+      "entries:read",
+      "glossary:read",
+      "config:read",
+    ]);
+    expect(testing?.grants.functionItemIds.every((id) => id.endsWith(":read"))).toBe(true);
+    expect(testing?.grants.productScopes[0]?.productIds.length).toBeGreaterThan(0);
+    const auditor = seed.users.find((u) => u.userId === "u-audit");
+    expect(auditor && testing ? effectiveGrant(auditor, testing).functionItemIds : []).toEqual(
+      testing?.grants.functionItemIds
+    );
     const superAdmin = seed.users.find((u) => u.isSuperAdmin);
     expect(superAdmin?.userId).toBe("u-admin");
     expect(
@@ -260,7 +274,7 @@ describe("INV-21..24 vectors", () => {
   });
 });
 
-describe("INV-26..28 tab routing and dev gating", () => {
+describe("INV-26..28 tab routing and super-admin visibility", () => {
   it("normalizes legacy tabs", () => {
     expect(normalizeLegacyConfigTab("roles")).toBe("permissions");
     expect(normalizeLegacyConfigTab("users")).toBe("permissions");
@@ -269,7 +283,7 @@ describe("INV-26..28 tab routing and dev gating", () => {
     expect(normalizeLegacyConfigTab("nope")).toBeUndefined();
   });
 
-  it("hides environment tab when not dev and falls back to first business tab", () => {
+  it("shows environment tab only for super admin and falls back to first business tab", () => {
     expect(getVisibleConfigTabs(true)).toEqual([
       "permissions",
       "rules",
@@ -286,6 +300,7 @@ describe("INV-26..28 tab routing and dev gating", () => {
       "vectors",
     ]);
     expect(resolveVisibleTab("environment", false)).toBe("permissions");
+    expect(resolveVisibleTab("environment", true)).toBe("environment");
     expect(resolveVisibleTab(undefined, true)).toBe("permissions");
     expect(resolveVisibleTab("vectors", true)).toBe("vectors");
   });

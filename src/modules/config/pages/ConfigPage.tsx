@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useAuthStore } from "@/modules/auth";
 import type { ConfigTabId } from "@/shared/contracts/configCenter";
 import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 import { findProductById, PRODUCT_TREE_SEED } from "@/shared/product-tree";
@@ -49,20 +50,22 @@ const TAB_ICONS: Record<ConfigTabIcon, typeof ShieldCheck> = {
 };
 
 export interface ConfigWorkspaceProps {
-  isDevelopment?: boolean;
+  isAdmin?: boolean;
 }
 
-export function ConfigWorkspace({ isDevelopment = import.meta.env.DEV }: ConfigWorkspaceProps) {
+export function ConfigWorkspace({ isAdmin: isAdminOverride }: ConfigWorkspaceProps) {
   const search = useSearch({ strict: false }) as ConfigSearch;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
+  const sessionIsAdmin = useAuthStore((s) => Boolean(s.user?.isAdmin));
+  const isAdmin = isAdminOverride ?? sessionIsAdmin;
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
   const editorRef = useRef<EditorGuard | null>(null);
 
-  const visibleTabs = useMemo(() => getVisibleConfigTabs(isDevelopment), [isDevelopment]);
-  const activeTab = resolveConfigSearchTab(search.tab, isDevelopment);
+  const visibleTabs = useMemo(() => getVisibleConfigTabs(isAdmin), [isAdmin]);
+  const activeTab = resolveConfigSearchTab(search.tab, isAdmin);
   const subpage: ConfigSubpage | null =
     search.id && activeTab !== "environment"
       ? { id: search.id, mode: search.mode === "edit" ? "edit" : "view" }
@@ -311,7 +314,7 @@ export function ConfigWorkspace({ isDevelopment = import.meta.env.DEV }: ConfigW
           {activeTab === "templates" && <TemplatesTab ctx={ctx} />}
           {activeTab === "automation" && <AutomationTab ctx={ctx} />}
           {activeTab === "vectors" && <VectorsTab ctx={ctx} />}
-          {activeTab === "environment" && isDevelopment && <EnvironmentConfigPanel />}
+          {activeTab === "environment" && isAdmin && <EnvironmentConfigPanel />}
         </div>
       </div>
 
@@ -350,5 +353,5 @@ export function ConfigWorkspace({ isDevelopment = import.meta.env.DEV }: ConfigW
 }
 
 export function ConfigPage() {
-  return <ConfigWorkspace isDevelopment={import.meta.env.DEV} />;
+  return <ConfigWorkspace />;
 }

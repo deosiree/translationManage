@@ -1,7 +1,7 @@
 import type { ConfigTabId } from "@/shared/contracts/configCenter";
 import { getVisibleConfigTabs, normalizeLegacyConfigTab, resolveVisibleTab } from "./configLogic";
 
-export type ConfigTabGroup = "governance" | "operations" | "development";
+export type ConfigTabGroup = "governance" | "operations" | "admin";
 
 export type ConfigTabIcon =
   "shield" | "rules" | "templates" | "automation" | "vectors" | "environment";
@@ -17,7 +17,7 @@ export interface ConfigTabMeta {
 export const CONFIG_TAB_GROUPS: readonly { id: ConfigTabGroup; label: string }[] = [
   { id: "governance", label: "治理" },
   { id: "operations", label: "运行" },
-  { id: "development", label: "开发" },
+  { id: "admin", label: "超管" },
 ];
 
 export const CONFIG_TAB_META: readonly ConfigTabMeta[] = [
@@ -60,7 +60,7 @@ export const CONFIG_TAB_META: readonly ConfigTabMeta[] = [
     id: "environment",
     label: "环境配置",
     description: "Mock 数据与数据源",
-    group: "development",
+    group: "admin",
     icon: "environment",
   },
 ];
@@ -69,9 +69,9 @@ export function tabLabel(tab: ConfigTabId): string {
   return CONFIG_TAB_META.find((t) => t.id === tab)?.label ?? tab;
 }
 
-export function resolveConfigSearchTab(raw: unknown, isDevelopment: boolean): ConfigTabId {
+export function resolveConfigSearchTab(raw: unknown, isAdmin: boolean): ConfigTabId {
   const normalized = normalizeLegacyConfigTab(typeof raw === "string" ? raw : undefined);
-  return resolveVisibleTab(normalized, isDevelopment);
+  return resolveVisibleTab(normalized, isAdmin);
 }
 
 export { getVisibleConfigTabs };

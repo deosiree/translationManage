@@ -1,6 +1,5 @@
 export { ProductTree, type ProductTreeProps } from "./ProductTree";
 export {
-  DEPARTMENT_READ_ONLY_IDS,
   type DepartmentTreeNode,
   findFirstProductNode,
   findNodeByName,

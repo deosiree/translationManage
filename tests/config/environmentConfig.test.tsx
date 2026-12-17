@@ -24,6 +24,7 @@ describe("modules/config environment tab", () => {
 
     const tabs = await screen.findAllByRole("tab");
     expect(tabs[tabs.length - 1]).toHaveTextContent("环境配置");
+    expect(screen.getByText("超管")).toBeInTheDocument();
 
     fireEvent.click(tabs[tabs.length - 1]);
 

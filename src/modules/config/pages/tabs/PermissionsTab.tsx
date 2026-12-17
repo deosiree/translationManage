@@ -359,10 +359,7 @@ export function PermissionsTab({ ctx }: { ctx: TabCtx }) {
                                 : "text-slate-700 hover:bg-slate-100"
                             }`}
                           >
-                            <span className="min-w-0 truncate">
-                              {dept.name}
-                              {dept.readOnly ? "（只读）" : ""}
-                            </span>
+                            <span className="min-w-0 truncate">{dept.name}</span>
                             <span
                               className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
                                 active ? "bg-white/15 text-white" : "bg-slate-100 text-slate-500"
@@ -385,7 +382,6 @@ export function PermissionsTab({ ctx }: { ctx: TabCtx }) {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-semibold text-slate-900">{deptNode?.name}</h3>
-                {deptNode?.readOnly && <Badge tone="amber">全局只读</Badge>}
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
                 <span className="inline-flex items-center gap-1">
@@ -493,7 +489,6 @@ export function PermissionsTab({ ctx }: { ctx: TabCtx }) {
 function DeptEditPage({ ctx, dept }: { ctx: TabCtx; dept: ConfigDepartment }) {
   const [grant, setGrant] = useState(() => ({ ...dept.grants }));
   const mode = ctx.subpage?.mode ?? "view";
-  const readOnly = dept.readOnly;
   const productIds = grant.productScopes[0]?.productIds ?? [];
   const grantRef = useRef(grant);
   grantRef.current = grant;
@@ -507,7 +502,6 @@ function DeptEditPage({ ctx, dept }: { ctx: TabCtx; dept: ConfigDepartment }) {
   handlersRef.current = {
     isDirty: () => JSON.stringify(grantRef.current) !== JSON.stringify(dept.grants),
     save: () => {
-      if (readOnly) return false;
       const nextDept = { ...dept, grants: grantRef.current };
       const shrink = pruneUserGrantsOnDeptShrink(nextDept, ctxRef.current.data.users);
       ctxRef.current.setData({
@@ -546,23 +540,14 @@ function DeptEditPage({ ctx, dept }: { ctx: TabCtx; dept: ConfigDepartment }) {
         title={`部门配置 · ${dept.name}`}
         mode={mode}
         onBack={ctx.closeSubpage}
-        onEdit={
-          mode === "view" && !readOnly
-            ? () => ctx.openSubpage(`dept:${dept.id}`, "edit")
-            : undefined
-        }
-        onSave={mode === "edit" && !readOnly ? save : undefined}
+        onEdit={mode === "view" ? () => ctx.openSubpage(`dept:${dept.id}`, "edit") : undefined}
+        onSave={mode === "edit" ? save : undefined}
       />
-      {readOnly && (
-        <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
-          测试科为全局只读部门，所有权限项锁定，不可保存写权限。
-        </div>
-      )}
       <GrantTreeEditor
         menuIds={grant.menuIds}
         functionItemIds={grant.functionItemIds}
         productIds={productIds}
-        allDisabled={mode === "view" || readOnly}
+        allDisabled={mode === "view"}
         onChange={(next) =>
           setGrant({
             menuIds: next.menuIds,

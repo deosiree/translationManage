@@ -2,7 +2,7 @@
 
 ## 元数据
 
-- GitHub：[#15](https://github.com/deosiree/translationManage/issues/15)，OPEN，父 Issue #14。
+- GitHub：[#15](https://github.com/deosiree/translationManage/issues/15)，已随 PR #20 合并关闭；2026-12-17 追补追评，父 Issue #14。
 - Goal：CONFIG-CENTER-CROSS-MODULE；验收锚点 G-02、G-03、G-04、G-05、G-09。
 - 规格基线：`F:/Documents/Default-Obsidian/思源/词库翻译工具/new新流程方案设计/配置管理/配置管理与跨模块联动_Agent实现Spec（Mock版）.md`（2026-12-16 15:13 v2）。
 - Plan：`.gemini/plan/config-center-v2-i01-plan.md`（HITL-1 已批准，2026-12-16）。
@@ -14,9 +14,9 @@
 
 - `src/shared/contracts/configCenter.ts` v2 Zod 契约：三维权限（菜单→功能项→产品范围）、共享部门/产品树、规则 0–7、模板自持、自动化任务列表、VectorBase 单行 + 4 固定 scene、ProductRepoInfo 只读。
 - `src/shared/product-tree/**` 抽取（种子、类型、ProductTree 组件、查找辅助）；entries/glossary 兼容垫片，既有行为不变。
-- `/config` 六 Tab：权限配置、可信度规则配置、规则模板配置、自动化配置、向量化配置（4 二级标签）、环境配置（仅 DEV）。
+- `/config` 六 Tab：权限配置、可信度规则配置、规则模板配置、自动化配置、向量化配置（4 二级标签）、环境配置（仅超管 `user.isAdmin`）。
 - 只读列表 + 整块替换二级子页（`?tab=&id=&mode=view|edit`）、面包屑返回、脏态离开三选弹窗。
-- 环境面板保留并扩展：业务 Mock / Mock 登录开关独立、分模块数据源、全量/单表重置、恢复默认、四类快捷身份；环境 Tab 仅 `import.meta.env.DEV`。
+- 环境面板保留并扩展：业务 Mock / Mock 登录开关独立、分模块数据源、全量/单表重置、恢复默认、四类快捷身份；环境 Tab 在开发/生产均仅超管可见，左侧分组标题为「超管」。
 
 ## 非目标
 
@@ -48,3 +48,10 @@
 | PR 读回 | GitHub PR #20 | 已读回：PR `OPEN`，base=`main`，head=`feat/config-center-v2-i01`，mergeable=`MERGEABLE`，mergeStateStatus=`CLEAN`，正文含 `Closes #15`；无托管 CI 检查报告（`no checks reported`）；未合并，Issue #15 仍 `OPEN` |
 
 补充：旧分支 `feat/config-center-i01` / PR #16 已按 HITL-1 决议关闭；新分支 `feat/config-center-v2-i01` 从 origin/main `dd3dc17` 建立。独立审查报告未落盘，仅在子代理返回中留存；当前停在 HITL-2，未合并。
+
+## 2026-12-17 合并后追补（Issue #15 追评）
+
+- 合并回归：PR #20 上线后，v2 `EnvironmentConfigPanel` 仍保留完整 Mock/数据源/延迟/数据集能力，但入口与挂载被 `import.meta.env.DEV` 隐藏，线上超管也看不到 v1 原有的「环境配置」。
+- 新规则：环境配置在开发和生产均仅 `user.isAdmin === true` 可见；左侧分组标题由「开发」改为「超管」；非超管直达 `?tab=environment` 回落到第一个可见业务 Tab（权限配置），不挂载环境面板。
+- 同步优化：移除测试科部门硬编码 `readOnly`（`DEPARTMENT_READ_ONLY_IDS` / `ConfigDepartment.readOnly` / `isDepartmentReadOnly`）及部门树「（只读）」括号、页头「全局只读」标签、部门只读提示横幅；测试科只读改由种子权限配置表达（仅保留读功能项），部门权限可正常配置编辑。
+- 涉及：`ConfigPage.tsx`、`configTabs.ts`、`configLogic.ts`、`configCenter.ts`、`product-tree/seed.ts`、`PermissionsTab.tsx`、`EnvironmentConfigPanel.tsx`、Mock 配置 Store 版本 5，以及配置/路由/产品树测试。
