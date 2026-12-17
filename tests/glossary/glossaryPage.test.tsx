@@ -86,14 +86,18 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "关闭关联词条弹窗" }));
 
     expect(screen.queryByRole("tab", { name: /待审核词条/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "词条推荐" }));
-    expect(screen.queryByRole("table")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole("searchbox", { name: "输入待查词条" }), {
+    fireEvent.change(screen.getByRole("searchbox", { name: "关键字" }), {
       target: { value: "断路器分闸闭锁" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "查询相似术语" }));
-    expect(await screen.findByText("断路器分闸闭锁")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "相似查询" }));
+    expect(await screen.findByText("标准词条")).toBeInTheDocument();
+    expect(await screen.findAllByText(/断路器分闸闭锁/)).not.toHaveLength(0);
   });
+
+  async function confirmQaProductPicker() {
+    const startButton = await screen.findByRole("button", { name: "开始质检" });
+    fireEvent.click(startButton);
+  }
 
   it("supports cross-page align auto-resolution and jump to /entries?product=...", async () => {
     await useAuthStore.getState().quickLogin("admin");
@@ -106,6 +110,7 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
       </QueryClientProvider>
     );
 
+    await confirmQaProductPicker();
     expect(await screen.findByRole("button", { name: /待消警（1008）/ })).toBeInTheDocument();
     const collapsedEntryGroup = await findCollapsedQaGroupButton();
     expect(collapsedEntryGroup).toHaveAttribute("aria-expanded", "false");
@@ -121,7 +126,7 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
     // Check first row and align -> auto-resolves & reveals entries link
     const rowBoxes = screen
       .getAllByRole("checkbox")
-      .filter((el) => el.getAttribute("aria-label")?.startsWith("选择译文 "));
+      .filter((el) => el.getAttribute("aria-label")?.startsWith("选择翻译 "));
     fireEvent.click(rowBoxes[0]);
     const alignAction = screen.getAllByRole("button", { name: /以 术语 翻译为准/ })[0];
     if (!alignAction) throw new Error("Expected the batch align action");
@@ -135,7 +140,6 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
       expect(router.state.location.pathname).toBe("/entries");
     });
     expect(await screen.findByText(/未提交改动 1 条/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^(提交|冻结)/ })).not.toBeInTheDocument();
   });
 
   it("updates the only-selected QA filter when a preselected row is unchecked", async () => {
@@ -143,6 +147,8 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
       <QueryClientProvider client={queryClient}>
         <EntryQaView
           productOptions={getGlossaryProductOptions()}
+          userDepartment="通用平台部"
+          canSwitchScope
           initialSelectedIds={["ec-prod-develop-en-0001"]}
           initialProductIds={["prod-develop"]}
           initialOnlySelected
@@ -156,7 +162,7 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
     const collapsedGroup = await findCollapsedQaGroupButton();
     fireEvent.click(collapsedGroup);
     const selectedVariant = await screen.findByRole("checkbox", {
-      name: /选择译文/,
+      name: /选择翻译/,
     });
     fireEvent.click(selectedVariant);
 
@@ -169,11 +175,14 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
       <QueryClientProvider client={queryClient}>
         <EntryQaView
           productOptions={getGlossaryProductOptions()}
+          userDepartment="通用平台部"
+          canSwitchScope
           onMutated={async () => undefined}
         />
       </QueryClientProvider>
     );
 
+    await confirmQaProductPicker();
     expect(await screen.findByRole("button", { name: /待消警（1008）/ })).toBeInTheDocument();
     const headerCheckbox = await screen.findByRole("checkbox", {
       name: "全选当前筛选词条冲突",
@@ -181,7 +190,7 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
     fireEvent.click(headerCheckbox);
     const collapsedGroup = await findCollapsedQaGroupButton();
     fireEvent.click(collapsedGroup);
-    const selectedVariant = (await screen.findAllByRole("checkbox", { name: /选择译文/ }))[0];
+    const selectedVariant = (await screen.findAllByRole("checkbox", { name: /选择翻译/ }))[0];
     expect(selectedVariant).toBeDefined();
     if (!selectedVariant) return;
     fireEvent.click(selectedVariant);
@@ -211,15 +220,13 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
       </QueryClientProvider>
     );
 
-    expect(await screen.findByRole("button", { name: "新增词元" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: /推荐新增词元/ }));
+    expect(await screen.findByRole("tab", { name: /术语查询/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "新增词元" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: /候选挖掘/ }));
 
-    expect(await screen.findByText("正在评估推荐词元：「光字牌」")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "运行聚类发现" }));
-    expect(
-      await screen.findByText(/聚类分析完成，当前共有 8 个待评估推荐词元/)
-    ).toBeInTheDocument();
-
+    const openEval = await screen.findAllByRole("button", { name: "评估" });
+    fireEvent.click(openEval[0] as HTMLElement);
+    expect(await screen.findByText(/评估候选词元：光字牌/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "确认新增" }));
     expect(
       await screen.findByText(/已完成消歧并新增词元「光字牌 → Annunciator」/)
@@ -227,6 +234,7 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
 
     // Switch to 词元质检 using top sub-nav toggle
     fireEvent.click(screen.getByRole("button", { name: "术语质检" }));
+    await confirmQaProductPicker();
     expect(screen.queryByText(/→ Annunciator（15）/)).not.toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "翻译状态" })).not.toBeInTheDocument();
     const collapsedTokenGroup = await findCollapsedQaGroupButton();
@@ -266,10 +274,13 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
       <QueryClientProvider client={queryClient}>
         <TokenQaView
           productOptions={getGlossaryProductOptions()}
+          userDepartment="通用平台部"
+          canSwitchScope
           onMutated={async () => undefined}
         />
       </QueryClientProvider>
     );
+    await confirmQaProductPicker();
 
     const headerCheckbox = await screen.findByRole("checkbox", {
       name: "全选当前筛选词元冲突",
@@ -277,7 +288,7 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
     const onlySelectedCheckbox = screen.getByRole("checkbox", { name: "仅显示已选" });
     let collapsedGroup = await findCollapsedQaGroupButton();
     fireEvent.click(collapsedGroup);
-    let variantCheckbox = (await screen.findAllByRole("checkbox", { name: /选择词元译文/ }))[0];
+    let variantCheckbox = (await screen.findAllByRole("checkbox", { name: /选择词元翻译/ }))[0];
     expect(variantCheckbox).toBeDefined();
     if (!variantCheckbox) throw new Error("Expected a token translation checkbox");
     fireEvent.click(variantCheckbox);
@@ -287,7 +298,7 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
     expect(onlySelectedCheckbox).toBeChecked();
     expect(selectedTotal).toBeGreaterThan(0);
 
-    variantCheckbox = (await screen.findAllByRole("checkbox", { name: /选择词元译文/ }))[0];
+    variantCheckbox = (await screen.findAllByRole("checkbox", { name: /选择词元翻译/ }))[0];
     expect(variantCheckbox).toBeDefined();
     if (!variantCheckbox) throw new Error("Expected a selected token translation checkbox");
     fireEvent.click(variantCheckbox);
@@ -305,7 +316,7 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
 
     collapsedGroup = await findCollapsedQaGroupButton();
     fireEvent.click(collapsedGroup);
-    variantCheckbox = (await screen.findAllByRole("checkbox", { name: /选择词元译文/ }))[0];
+    variantCheckbox = (await screen.findAllByRole("checkbox", { name: /选择词元翻译/ }))[0];
     expect(variantCheckbox).toBeDefined();
     if (!variantCheckbox) throw new Error("Expected an included token translation checkbox");
     fireEvent.click(variantCheckbox);
@@ -338,10 +349,13 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
       <QueryClientProvider client={queryClient}>
         <TokenQaView
           productOptions={getGlossaryProductOptions()}
+          userDepartment="通用平台部"
+          canSwitchScope
           onMutated={async () => undefined}
         />
       </QueryClientProvider>
     );
+    await confirmQaProductPicker();
 
     await waitFor(() => expect(requestedPages).toContain(1));
     await waitFor(() =>

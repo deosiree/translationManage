@@ -60,12 +60,12 @@ describe("modules/entries workspace UX flow", () => {
     expect(screen.getAllByText("俄文审核状态").length).toBeGreaterThan(0);
 
     // 预翻译五来源入口
-    const preTranslateButton = screen.getAllByRole("button", { name: "预翻译" })[0];
+    const preTranslateButton = screen.getAllByRole("button", { name: /预翻译/ })[0];
     expect(preTranslateButton).toBeDefined();
     if (!preTranslateButton) return;
     await waitFor(() => expect(preTranslateButton).toBeEnabled());
     fireEvent.click(preTranslateButton);
-    expect(await screen.findByRole("dialog", { name: "预翻译" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: /预翻译/ })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "基于术语库" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "基于文件" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "基于产品" })).toBeInTheDocument();
@@ -90,7 +90,7 @@ describe("modules/entries workspace UX flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "关闭预翻译弹窗" }));
 
     // 单条预翻译
-    const singlePreTranslateButtons = screen.getAllByRole("button", { name: "预翻译" });
+    const singlePreTranslateButtons = screen.getAllByRole("button", { name: /预翻译/ });
     fireEvent.click(singlePreTranslateButtons[1]);
     expect(await screen.findByText(/单条词条：/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "关闭预翻译弹窗" }));
@@ -121,7 +121,7 @@ describe("modules/entries workspace UX flow", () => {
     fireEvent.click(screen.getByRole("button", { name: /云平台/ }));
 
     expect(await screen.findByText(/当前产品暂无匹配词条/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "预翻译" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /预翻译/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: "导出" })).toBeDisabled();
   });
 
@@ -131,10 +131,10 @@ describe("modules/entries workspace UX flow", () => {
 
     expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "审核" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole("button", { name: "预翻译" })[0]);
-    expect(await screen.findByRole("dialog", { name: "预翻译" })).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /预翻译/ })[0]);
+    expect(await screen.findByRole("dialog", { name: /预翻译/ })).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "翻译后审核状态" })).not.toBeInTheDocument();
-    expect(screen.getByRole("dialog", { name: "预翻译" })).toHaveTextContent("待审核");
+    expect(screen.getByRole("dialog", { name: /预翻译/ })).toHaveTextContent("待审核");
   });
 
   it("opens the review dialog for reviewers after selecting a table row", async () => {
@@ -336,7 +336,7 @@ describe("modules/entries workspace UX flow", () => {
     await useAuthStore.getState().quickLogin("reviewer");
     renderEntries();
     expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
-    const preTranslateButtons = screen.getAllByRole("button", { name: "预翻译" });
+    const preTranslateButtons = screen.getAllByRole("button", { name: /预翻译/ });
     for (const button of preTranslateButtons) {
       expect(button).toBeDisabled();
     }

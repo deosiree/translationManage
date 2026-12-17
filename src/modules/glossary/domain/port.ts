@@ -5,6 +5,7 @@ import type {
 import type { CrossPageSelection } from "@/shared/selection/crossPageSelection";
 import type {
   AcceptClusterCandidatePayload,
+  AlertHistoryRecord,
   ClusterDiscoveryState,
   CreateTokenTermPayload,
   EntryConflictFilter,
@@ -15,11 +16,19 @@ import type {
   EntryTermRecord,
   GlossaryOverviewStats,
   GlossaryProductOption,
+  OrphanCleanupState,
+  OrphanDisposition,
   PagedResult,
   QaActionResult,
   QaScopeNode,
+  SimilarityCandidate,
+  SimilarityCluster,
+  SimilarityDisposition,
+  SimilarityObjectKind,
+  SimilarityQueryParams,
   SimilarTermQueryParams,
   SimilarTermResult,
+  TermClusterQueryParams,
   TermRelationRecord,
   TokenConflictFilter,
   TokenConflictPageResult,
@@ -115,4 +124,28 @@ export interface GlossaryPort {
     filter: TokenConflictFilter,
     exempt: boolean
   ): Promise<QaActionResult>;
+
+  // ⑤ v0.3 相似检查 / 空挂清理 / 销警边界
+  querySimilarityCandidates(params: SimilarityQueryParams): Promise<SimilarityCandidate[]>;
+  disposeSimilarityCandidate(
+    candidateId: string,
+    disposition: SimilarityDisposition
+  ): Promise<QaActionResult>;
+  /** 全库聚类（部门可见范围，含空挂），相似检查与空挂清理共用同一事实源。 */
+  queryTermClusters(
+    params: TermClusterQueryParams,
+    scopeCtx: GlossaryScopeContext
+  ): Promise<SimilarityCluster[]>;
+  queryOrphanCleanup(
+    scopeCtx: GlossaryScopeContext,
+    objectKind?: SimilarityObjectKind
+  ): Promise<OrphanCleanupState>;
+  disposeOrphanTerm(
+    termId: string,
+    disposition: OrphanDisposition,
+    objectKind?: SimilarityObjectKind
+  ): Promise<QaActionResult>;
+  disposeCluster(clusterId: string, disposition: SimilarityDisposition): Promise<QaActionResult>;
+  queryAlertHistory(productIds: string[]): Promise<AlertHistoryRecord[]>;
+  resolveAlertsGlossarySide(productIds: string[]): Promise<QaActionResult>;
 }

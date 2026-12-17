@@ -69,7 +69,7 @@ const SAMPLE_TEMPLATES: readonly SampleTemplate[] = [
     tag: "telemetry",
     source: "scada_view.ts",
     diFileName: "scada_dict",
-    comment: "遥测越限说明（含长译文示例）",
+    comment: "遥测越限说明（含长翻译示例）",
   },
   {
     keyPrefix: "common.action.confirm",

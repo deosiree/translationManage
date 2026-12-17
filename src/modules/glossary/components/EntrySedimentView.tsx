@@ -12,7 +12,7 @@ import {
 } from "@/shared/selection/crossPageSelection";
 import { getGlossaryPort } from "../adapters";
 import { GLOSSARY_LANGUAGES, GLOSSARY_SCOPES, LANGUAGE_LABELS } from "../domain/constants";
-import type { EntryTermFilter } from "../domain/types";
+import type { EntryTermFilter, GlossaryLanguage } from "../domain/types";
 import { GlossaryRelationModal } from "./GlossaryRelationModal";
 import { TermRecommendPanel } from "./TermRecommendPanel";
 
@@ -23,20 +23,20 @@ interface EntrySedimentViewProps {
   onMutated: () => Promise<void>;
 }
 
-type SedimentTab = "terms" | "recommend";
-
 export function EntrySedimentView({
   userDepartment,
   canSwitchScope,
   canDelete,
   onMutated,
 }: EntrySedimentViewProps) {
-  const [activeTab, setActiveTab] = useState<SedimentTab>("terms");
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Tab 1: 词条术语 state
   const [draftFilter, setDraftFilter] = useState<EntryTermFilter>({});
   const [appliedFilter, setAppliedFilter] = useState<EntryTermFilter>({});
+  const [similarKeyword, setSimilarKeyword] = useState("");
+  const [similarLanguage, setSimilarLanguage] = useState<GlossaryLanguage>("english");
+  const [similarThreshold, setSimilarThreshold] = useState(60);
+  const [similarOpen, setSimilarOpen] = useState(false);
   const [termsPage, setTermsPage] = useState(1);
   const [termsPageSize, setTermsPageSize] = useState(20);
   const [termsSelection, setTermsSelection] = useState<CrossPageSelection>(() =>
@@ -54,6 +54,7 @@ export function EntrySedimentView({
 
   const termsQuery = useQuery({
     queryKey: ["glossary", "entry-terms", appliedFilter, termsPage, termsPageSize, scopeCtx],
+    enabled: !similarOpen,
     queryFn: () =>
       getGlossaryPort().queryEntryTerms({
         filter: appliedFilter,
@@ -82,7 +83,7 @@ export function EntrySedimentView({
     onSuccess: async () => {
       setEditingId(null);
       await onMutated();
-      setNotice("已保存词条术语译文修改");
+      setNotice("已保存词条术语翻译修改");
     },
   });
 
@@ -99,6 +100,35 @@ export function EntrySedimentView({
   function beginInlineEdit(id: string, currentTranslate: string) {
     setEditingId(id);
     setEditDraft(currentTranslate);
+  }
+
+  function runExactQuery() {
+    setSimilarOpen(false);
+    setAppliedFilter({ ...draftFilter });
+    setTermsPage(1);
+    setTermsSelection(createEmptySelection());
+    setEditingId(null);
+  }
+
+  function runSimilarQuery() {
+    const keyword = (draftFilter.keyword ?? "").trim();
+    if (!keyword) return;
+    setSimilarKeyword(keyword);
+    setSimilarLanguage(
+      draftFilter.language ? (draftFilter.language as GlossaryLanguage) : "english"
+    );
+    setSimilarOpen(true);
+    setTermsSelection(createEmptySelection());
+    setEditingId(null);
+  }
+
+  function resetQuery() {
+    setSimilarOpen(false);
+    setDraftFilter({});
+    setAppliedFilter({});
+    setTermsPage(1);
+    setTermsSelection(createEmptySelection());
+    setEditingId(null);
   }
 
   const termsTotalPages = Math.max(1, Math.ceil(termsTotal / termsPageSize));
@@ -125,123 +155,127 @@ export function EntrySedimentView({
       <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div
           role="tablist"
-          aria-label="词条沉淀视图"
+          aria-label="词条术语沉淀"
           className="flex shrink-0 border-b border-slate-200 px-4"
         >
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === "terms"}
-            onClick={() => setActiveTab("terms")}
-            className={`px-4 py-3 text-xs font-semibold border-b-2 cursor-pointer transition-colors ${
-              activeTab === "terms"
-                ? "border-blue-600 text-blue-600"
-                : "border-transparent text-slate-500 hover:text-slate-900"
-            }`}
+            aria-selected
+            className="px-4 py-3 text-xs font-semibold border-b-2 border-blue-600 text-blue-600 cursor-pointer"
           >
-            词条术语（{termsTotal}）
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "recommend"}
-            onClick={() => setActiveTab("recommend")}
-            className={`px-4 py-3 text-xs font-semibold border-b-2 cursor-pointer transition-colors ${
-              activeTab === "recommend"
-                ? "border-blue-600 text-blue-600"
-                : "border-transparent text-slate-500 hover:text-slate-900"
-            }`}
-          >
-            词条推荐
+            术语查询
           </button>
         </div>
 
-        {activeTab === "recommend" ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3">
+          <input
+            type="search"
+            aria-label="关键字"
+            placeholder="关键字："
+            value={draftFilter.keyword ?? ""}
+            onChange={(e) => setDraftFilter((f) => ({ ...f, keyword: e.target.value }))}
+            className="w-48 rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+          />
+          <input
+            type="search"
+            aria-label="Comment"
+            placeholder="Comment："
+            value={draftFilter.comment ?? ""}
+            onChange={(e) => setDraftFilter((f) => ({ ...f, comment: e.target.value }))}
+            className="w-48 rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+          />
+          <select
+            aria-label="语种"
+            value={draftFilter.language ?? ""}
+            onChange={(e) =>
+              setDraftFilter((f) => ({
+                ...f,
+                language: e.target.value as EntryTermFilter["language"],
+              }))
+            }
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+          >
+            <option value="">语种：全部</option>
+            {GLOSSARY_LANGUAGES.map((lang) => (
+              <option key={lang.value} value={lang.value}>
+                {lang.label}
+              </option>
+            ))}
+          </select>
+
+          {canSwitchScope && (
+            <select
+              aria-label="可见范围"
+              value={draftFilter.visibleScope ?? ""}
+              onChange={(e) =>
+                setDraftFilter((f) => ({
+                  ...f,
+                  visibleScope: e.target.value as EntryTermFilter["visibleScope"],
+                }))
+              }
+              className="rounded-lg border border-blue-300 bg-blue-50/40 px-2.5 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+            >
+              <option value="">可见范围：全部门</option>
+              {GLOSSARY_SCOPES.map((scope) => (
+                <option key={scope} value={scope}>
+                  {scope}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <label className="flex items-center gap-2 text-xs text-slate-600">
+            相似度阈值 {similarThreshold}%
+            <input
+              aria-label="相似度阈值"
+              type="range"
+              min={50}
+              max={90}
+              step={5}
+              value={similarThreshold}
+              onChange={(e) => setSimilarThreshold(Number(e.target.value))}
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={runExactQuery}
+            className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
+          >
+            <Search className="h-3.5 w-3.5" />
+            <span>查询</span>
+          </button>
+          <button
+            type="button"
+            disabled={!(draftFilter.keyword ?? "").trim()}
+            onClick={runSimilarQuery}
+            className="inline-flex items-center gap-1 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-45 cursor-pointer"
+          >
+            <Search className="h-3.5 w-3.5" />
+            <span>相似查询</span>
+          </button>
+          <button
+            type="button"
+            onClick={resetQuery}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>重置</span>
+          </button>
+        </div>
+
+        {similarOpen ? (
           <TermRecommendPanel
             kind="entry"
             userDepartment={userDepartment}
             canSwitchScope={canSwitchScope}
+            keyword={similarKeyword}
+            language={similarLanguage}
+            threshold={similarThreshold}
           />
-        ) : activeTab === "terms" ? (
+        ) : (
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="search"
-                aria-label="搜索词条或译文"
-                placeholder="搜索词条、译文或审核员..."
-                value={draftFilter.keyword ?? ""}
-                onChange={(e) => setDraftFilter((f) => ({ ...f, keyword: e.target.value }))}
-                className="w-56 rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
-              />
-              <select
-                aria-label="翻译类型"
-                value={draftFilter.language ?? ""}
-                onChange={(e) =>
-                  setDraftFilter((f) => ({
-                    ...f,
-                    language: e.target.value as EntryTermFilter["language"],
-                  }))
-                }
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
-              >
-                <option value="">翻译类型：全部</option>
-                {GLOSSARY_LANGUAGES.map((lang) => (
-                  <option key={lang.value} value={lang.value}>
-                    {lang.label}
-                  </option>
-                ))}
-              </select>
-
-              {canSwitchScope && (
-                <select
-                  aria-label="可见范围"
-                  value={draftFilter.visibleScope ?? ""}
-                  onChange={(e) =>
-                    setDraftFilter((f) => ({
-                      ...f,
-                      visibleScope: e.target.value as EntryTermFilter["visibleScope"],
-                    }))
-                  }
-                  className="rounded-lg border border-blue-300 bg-blue-50/40 px-2.5 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
-                >
-                  <option value="">可见范围：全部门</option>
-                  {GLOSSARY_SCOPES.map((scope) => (
-                    <option key={scope} value={scope}>
-                      {scope}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setAppliedFilter({ ...draftFilter });
-                  setTermsPage(1);
-                  setTermsSelection(createEmptySelection());
-                  setEditingId(null);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
-              >
-                <Search className="h-3.5 w-3.5" />
-                <span>查询</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDraftFilter({});
-                  setAppliedFilter({});
-                  setTermsPage(1);
-                  setTermsSelection(createEmptySelection());
-                  setEditingId(null);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>重置</span>
-              </button>
-            </div>
-
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
               <div className="flex items-center gap-2">
                 {canDelete && (
@@ -266,7 +300,7 @@ export function EntrySedimentView({
                 )}
               </div>
               <div className="text-slate-500">
-                共 {termsTotal} 条 · 双击「翻译」单元格或点编辑可直接改译文
+                共 {termsTotal} 条 · 双击「翻译」单元格或点编辑可直接修改
               </div>
             </div>
 
@@ -289,6 +323,7 @@ export function EntrySedimentView({
                     <th className="py-2.5 px-3 w-14">序号</th>
                     <th className="py-2.5 px-3">词条</th>
                     <th className="py-2.5 px-3">翻译</th>
+                    <th className="py-2.5 px-3">Comment</th>
                     <th className="py-2.5 px-3 w-20">翻译类型</th>
                     <th className="py-2.5 px-3 w-28">可见范围</th>
                     <th className="py-2.5 px-3 w-24">词条审核员</th>
@@ -298,7 +333,7 @@ export function EntrySedimentView({
                 <tbody>
                   {termItems.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-10 text-center text-slate-400">
+                      <td colSpan={9} className="py-10 text-center text-slate-400">
                         暂无匹配的词条术语
                       </td>
                     </tr>
@@ -336,7 +371,7 @@ export function EntrySedimentView({
                             {isEditing ? (
                               <input
                                 type="text"
-                                aria-label="编辑词条术语译文"
+                                aria-label="编辑词条术语翻译"
                                 value={editDraft}
                                 onChange={(e) => setEditDraft(e.target.value)}
                                 className="w-full rounded border border-blue-400 px-2 py-1 text-xs focus:outline-none"
@@ -345,6 +380,7 @@ export function EntrySedimentView({
                               <span title="双击可编辑">{row.translate}</span>
                             )}
                           </td>
+                          <td className="py-2.5 px-3 text-slate-600">{row.comment}</td>
                           <td className="py-2.5 px-3 text-slate-600">
                             {LANGUAGE_LABELS[row.language]}
                           </td>
@@ -440,12 +476,6 @@ export function EntrySedimentView({
               </div>
             </div>
           </div>
-        ) : (
-          <TermRecommendPanel
-            kind="entry"
-            userDepartment={userDepartment}
-            canSwitchScope={canSwitchScope}
-          />
         )}
       </div>
 

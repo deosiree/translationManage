@@ -1016,6 +1016,7 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     setSimilarityQuery,
     similarityOutcome,
     runSimilarity,
+    getSelectedEntries: () => getActionEntries(true),
     snapshotMissing,
     refreshSnapshot,
     rebaseline,

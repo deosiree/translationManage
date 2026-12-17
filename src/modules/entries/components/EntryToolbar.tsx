@@ -143,7 +143,7 @@ export function EntryToolbar({
           className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40 cursor-pointer"
         >
           <Languages className="h-3.5 w-3.5" />
-          <span>预翻译</span>
+          <span>预翻译 - 基于 AI（RAG）</span>
         </button>
 
         {canReview && (
@@ -204,7 +204,7 @@ export function EntryToolbar({
           onClick={onOpenSimilarity}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
         >
-          <span>相似推荐</span>
+          <span>相似查询</span>
         </button>
 
         <button

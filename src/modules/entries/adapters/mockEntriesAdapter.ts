@@ -864,6 +864,31 @@ function buildSourceTranslations(
       }
       return result;
     }
+    case "ai_rag": {
+      // AI RAG（Mock）：先按 glossary 身份证精确命中，再用检索重排找到相似术语兜底，并附引用依据。
+      for (const language of config.languages) {
+        const key = `${language}::${JSON.stringify([entry.entry.trim(), entry.comment.trim()])}`;
+        const exact = glossaryIndex?.get(key) ?? "";
+        if (exact.trim()) {
+          result[language] = exact;
+          continue;
+        }
+        const candidates = [...(glossaryIndex?.entries() ?? [])]
+          .filter(([entryKey]) => entryKey.startsWith(`${language}::`))
+          .map(([entryKey, translation]) => {
+            const parsed = JSON.parse(entryKey.slice(language.length + 2)) as [string, string];
+            return { term: parsed[0], translation };
+          })
+          .filter(
+            (item) =>
+              item.term.includes(entry.entry) ||
+              entry.entry.includes(item.term) ||
+              item.term.toLowerCase().includes(entry.entry.toLowerCase())
+          );
+        result[language] = candidates[0]?.translation ?? `${entry.entry}`;
+      }
+      return result;
+    }
     case "combo": {
       // 基于组合：按 conditions 顺序依次取首个非空来源（配置方案或自定义都走同一逻辑）。
       const sources = (config.comboConditions ?? [])

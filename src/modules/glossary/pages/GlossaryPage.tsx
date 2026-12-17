@@ -35,7 +35,7 @@ export function GlossaryPage() {
   function handleChangeView(nextView: GlossaryViewMode) {
     void navigate({
       to: "/glossary",
-      search: nextView === "overview" ? {} : { view: nextView },
+      search: (nextView === "overview" ? {} : { view: nextView }) as never,
     });
   }
 
@@ -64,6 +64,8 @@ export function GlossaryPage() {
           {activeView === "entry-qa" && (
             <EntryQaView
               productOptions={ws.productOptions}
+              userDepartment={ws.userDepartment}
+              canSwitchScope={ws.canSwitchScope}
               initialSelectedIds={search.selectedIds ?? []}
               initialProductIds={search.productIds ?? []}
               initialOnlySelected={search.onlySelected ?? false}
@@ -81,6 +83,8 @@ export function GlossaryPage() {
           {activeView === "token-qa" && (
             <TokenQaView
               productOptions={ws.productOptions}
+              userDepartment={ws.userDepartment}
+              canSwitchScope={ws.canSwitchScope}
               onMutated={ws.invalidateGlossaryAndEntries}
             />
           )}
