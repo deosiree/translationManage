@@ -1,8 +1,21 @@
-import { Building2, ChevronRight, Pencil, Shield, ShieldCheck, Users } from "lucide-react";
+import {
+  Building2,
+  ChevronDown,
+  ChevronRight,
+  Pencil,
+  Shield,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConfigDepartment, ConfigUser, MenuId } from "@/shared/contracts/configCenter";
-import { MENU_TREE, PRODUCT_SCOPED_MENU_IDS } from "@/shared/contracts/configCenter";
-import { listDepartments, listProductNodes } from "@/shared/product-tree";
+import { MENU_TREE } from "@/shared/contracts/configCenter";
+import {
+  listDepartments,
+  listProductNodes,
+  PRODUCT_TREE_SEED,
+  ProductTree,
+} from "@/shared/product-tree";
 import {
   Badge,
   Button,
@@ -11,11 +24,10 @@ import {
   SectionHeader,
   SubpageHeader,
 } from "../../components/ConfigUi";
-import { SearchableMultiSelect } from "../../components/SearchableMultiSelect";
 import { intersectGrants, pruneUserGrantsOnDeptShrink } from "../../domain/configLogic";
 import type { EditorGuard, TabCtx } from "./context";
 
-function Checkbox({
+function TreeCheckbox({
   checked,
   disabled,
   label,
@@ -27,20 +39,14 @@ function Checkbox({
   onChange: (next: boolean) => void;
 }) {
   return (
-    <label
-      className={`inline-flex items-center gap-1.5 text-[11px] transition-colors ${
-        disabled ? "text-slate-300" : "text-slate-700 hover:text-slate-900 cursor-pointer"
-      }`}
-    >
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.checked)}
-        className="h-3.5 w-3.5 rounded border-slate-300 accent-slate-900 disabled:cursor-not-allowed"
-      />
-      <span>{label}</span>
-    </label>
+    <input
+      type="checkbox"
+      aria-label={label}
+      checked={checked}
+      disabled={disabled}
+      onChange={(event) => onChange(event.target.checked)}
+      className="h-3.5 w-3.5 shrink-0 rounded border-slate-300 accent-slate-900 disabled:cursor-not-allowed cursor-pointer"
+    />
   );
 }
 
@@ -61,10 +67,13 @@ function GrantTreeEditor({
   deptLimit,
   onChange,
 }: GrantTreeProps) {
-  const products = listProductNodes();
-  const isProductScoped = (id: string): boolean =>
-    (PRODUCT_SCOPED_MENU_IDS as readonly string[]).includes(id);
-  const hasProductMenu = menuIds.some(isProductScoped);
+  const [selectedMenuId, setSelectedMenuId] = useState<string>(
+    () => menuIds[0] ?? MENU_TREE[0]?.id ?? ""
+  );
+  const [menuTreeExpanded, setMenuTreeExpanded] = useState(true);
+  const [functionTreeExpanded, setFunctionTreeExpanded] = useState(true);
+  const selectedMenu = MENU_TREE.find((menu) => menu.id === selectedMenuId) ?? MENU_TREE[0];
+
   const toggleMenu = (menuId: string, checked: boolean) => {
     if (checked) {
       onChange({ menuIds: [...menuIds, menuId] as MenuId[], functionItemIds, productIds });
@@ -72,7 +81,9 @@ function GrantTreeEditor({
       const menu = MENU_TREE.find((m) => m.id === menuId);
       const ids = new Set(menu?.functionItems.map((f) => f.id) ?? []);
       const nextMenus = menuIds.filter((m) => m !== menuId);
-      const stillProduct = nextMenus.some(isProductScoped);
+      const stillProduct = nextMenus.some(
+        (id) => MENU_TREE.find((item) => item.id === id)?.needsProduct
+      );
       onChange({
         menuIds: nextMenus as MenuId[],
         functionItemIds: functionItemIds.filter((f) => !ids.has(f)),
@@ -80,6 +91,7 @@ function GrantTreeEditor({
       });
     }
   };
+
   const toggleFunction = (itemId: string, checked: boolean) => {
     onChange({
       menuIds: menuIds as MenuId[],
@@ -89,16 +101,26 @@ function GrantTreeEditor({
       productIds,
     });
   };
-  const productOptions = products.map((product) => ({
-    value: product.id,
-    label: product.name,
-    description: product.path,
-    disabled:
-      Boolean(allDisabled) || Boolean(deptLimit && !deptLimit.productIds.includes(product.id)),
-  }));
+
+  const selectedMenuActive = menuIds.includes(selectedMenu.id);
+  const productScopeActive = Boolean(selectedMenu.needsProduct) && selectedMenuActive;
+  const checkedProductIds = productScopeActive ? productIds : [];
+  const isProductCheckDisabled = (productId: string): boolean =>
+    Boolean(allDisabled) ||
+    !productScopeActive ||
+    Boolean(deptLimit && !deptLimit.productIds.includes(productId));
+  const handleToggleProducts = (ids: string[], next: boolean) => {
+    if (allDisabled || !productScopeActive) return;
+    const allowed = ids.filter((id) => !deptLimit || deptLimit.productIds.includes(id));
+    const nextProductIds = next
+      ? Array.from(new Set([...productIds, ...allowed]))
+      : productIds.filter((id) => !allowed.includes(id));
+    onChange({ menuIds: menuIds as MenuId[], functionItemIds, productIds: nextProductIds });
+  };
+
   return (
-    <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-      <div className={`${cardClass} p-3.5`}>
+    <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-3">
+      <div className={`${cardClass} min-w-0 p-3.5`}>
         <SectionHeader
           title={
             <span className="inline-flex items-center gap-1.5">
@@ -106,30 +128,67 @@ function GrantTreeEditor({
               菜单权限树
             </span>
           }
-          description="控制可见的一级功能入口"
         />
-        <div className="mt-3 space-y-2">
-          {MENU_TREE.map((menu) => {
-            const disabled =
-              Boolean(allDisabled) || Boolean(deptLimit && !deptLimit.menuIds.includes(menu.id));
-            return (
-              <div
-                key={menu.id}
-                className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50/60 px-2.5 py-1.5"
-              >
-                <Checkbox
-                  label={menu.label}
-                  checked={menuIds.includes(menu.id)}
-                  disabled={disabled}
-                  onChange={(next) => toggleMenu(menu.id, next)}
-                />
-                {menu.needsProduct && <Badge tone="slate">按产品</Badge>}
-              </div>
-            );
-          })}
+        <div className="mt-3 space-y-0.5" role="tree" aria-label="菜单权限树">
+          <div className="flex items-center gap-1 rounded-lg px-1.5 py-1">
+            <button
+              type="button"
+              aria-label={`${menuTreeExpanded ? "收起" : "展开"} 菜单权限树`}
+              onClick={() => setMenuTreeExpanded((prev) => !prev)}
+              className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
+            >
+              {menuTreeExpanded ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <span className="text-xs font-medium text-slate-800">全部菜单</span>
+          </div>
+          {menuTreeExpanded && (
+            <fieldset className="m-0 min-w-0 space-y-0.5 border-0 p-0">
+              {MENU_TREE.map((menu) => {
+                const disabled =
+                  Boolean(allDisabled) ||
+                  Boolean(deptLimit && !deptLimit.menuIds.includes(menu.id));
+                const active = selectedMenu.id === menu.id;
+                return (
+                  <div
+                    key={menu.id}
+                    className={`flex items-center gap-1.5 rounded-lg py-1 pl-6 pr-1.5 transition-colors ${
+                      active ? "bg-blue-50" : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <TreeCheckbox
+                      label={`菜单 ${menu.label}`}
+                      checked={menuIds.includes(menu.id)}
+                      disabled={disabled}
+                      onChange={(next) => toggleMenu(menu.id, next)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMenuId(menu.id)}
+                      aria-pressed={active}
+                      className={`min-w-0 flex-1 flex items-center justify-between gap-1.5 rounded-md px-1 py-0.5 text-left text-xs transition-colors cursor-pointer ${
+                        active
+                          ? "font-medium text-blue-700"
+                          : disabled
+                            ? "text-slate-400"
+                            : "text-slate-700 hover:text-slate-900"
+                      }`}
+                    >
+                      <span className="truncate">{menu.label}</span>
+                      {menu.needsProduct && <Badge tone="slate">按产品</Badge>}
+                    </button>
+                  </div>
+                );
+              })}
+            </fieldset>
+          )}
         </div>
       </div>
-      <div className={`${cardClass} p-3.5`}>
+
+      <div className={`${cardClass} min-w-0 p-3.5`}>
         <SectionHeader
           title={
             <span className="inline-flex items-center gap-1.5">
@@ -137,59 +196,70 @@ function GrantTreeEditor({
               功能项权限树
             </span>
           }
-          description="细粒度操作权限，受菜单权限联动"
         />
-        <div className="mt-3 space-y-2.5">
-          {MENU_TREE.map((menu) => (
-            <div key={menu.id}>
-              <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">
-                {menu.label}
-              </div>
-              <div className="flex flex-wrap gap-x-3 gap-y-1.5 rounded-lg border border-slate-100 bg-slate-50/60 px-2.5 py-1.5">
-                {menu.functionItems.map((item) => (
-                  <Checkbox
-                    key={item.id}
-                    label={item.label}
+        <div className="mt-3 space-y-0.5" role="tree" aria-label="功能项权限树">
+          <div className="flex items-center gap-1 rounded-lg px-1.5 py-1">
+            <button
+              type="button"
+              aria-label={`${functionTreeExpanded ? "收起" : "展开"} ${selectedMenu.label} 功能项`}
+              onClick={() => setFunctionTreeExpanded((prev) => !prev)}
+              className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
+            >
+              {functionTreeExpanded ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <span className="text-xs font-medium text-slate-800">{selectedMenu.label}</span>
+            {!selectedMenuActive && <Badge tone="slate">菜单未启用</Badge>}
+          </div>
+          {functionTreeExpanded && (
+            <fieldset className="m-0 min-w-0 space-y-0.5 border-0 p-0">
+              {selectedMenu.functionItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center gap-1.5 rounded-lg py-1 pl-6 pr-1.5 hover:bg-slate-50"
+                >
+                  <TreeCheckbox
+                    label={`功能项 ${item.label}`}
                     checked={functionItemIds.includes(item.id)}
                     disabled={
                       Boolean(allDisabled) ||
-                      !menuIds.includes(menu.id) ||
+                      !selectedMenuActive ||
                       Boolean(deptLimit && !deptLimit.functionItemIds.includes(item.id))
                     }
                     onChange={(next) => toggleFunction(item.id, next)}
                   />
-                ))}
-              </div>
-            </div>
-          ))}
+                  <span
+                    className={`truncate text-xs ${
+                      !selectedMenuActive ? "text-slate-400" : "text-slate-700"
+                    }`}
+                  >
+                    {item.label}
+                  </span>
+                </div>
+              ))}
+            </fieldset>
+          )}
         </div>
       </div>
-      <div className={`${cardClass} p-3.5`}>
-        <SectionHeader title="产品范围" description="仅对按产品隔离的菜单生效" />
-        <div className="mt-3 space-y-2">
-          {hasProductMenu ? (
-            <SearchableMultiSelect
-              ariaLabel="产品范围"
-              options={productOptions}
-              value={productIds}
-              onChange={(next) =>
-                onChange({ menuIds: menuIds as MenuId[], functionItemIds, productIds: next })
-              }
-              disabled={Boolean(allDisabled)}
-              placeholder="搜索或选择产品"
-              emptyText="没有匹配的产品"
-            />
-          ) : (
-            <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-3 py-5 text-center text-[11px] text-slate-400">
-              未勾选涉及产品的菜单，产品范围不可选
-            </div>
-          )}
-          {hasProductMenu && (
-            <div className="rounded-lg border border-slate-100 bg-slate-50/60 px-2.5 py-2 text-[10px] leading-relaxed text-slate-500">
-              已选 {productIds.length} 个产品；部门缩权时，用户超出上限的产品范围会自动裁剪。
-            </div>
-          )}
-        </div>
+
+      <div className="min-w-0">
+        <ProductTree
+          tree={PRODUCT_TREE_SEED}
+          selectedProductId=""
+          selectedModuleName={null}
+          selectedProductIds={[]}
+          onSelectProduct={() => undefined}
+          onSelectModule={() => undefined}
+          className="w-full"
+          collapsible={false}
+          checkable
+          checkedProductIds={checkedProductIds}
+          onToggleProducts={handleToggleProducts}
+          isProductCheckDisabled={isProductCheckDisabled}
+        />
       </div>
     </div>
   );
@@ -197,6 +267,13 @@ function GrantTreeEditor({
 
 export function PermissionsTab({ ctx }: { ctx: TabCtx }) {
   const departments = useMemo(() => listDepartments(), []);
+  const companies = useMemo(
+    () => Array.from(new Set(departments.map((department) => department.companyName))),
+    [departments]
+  );
+  const [collapsedCompanies, setCollapsedCompanies] = useState<ReadonlySet<string>>(
+    () => new Set()
+  );
   const [selectedDeptId, setSelectedDeptId] = useState(departments[0]?.id ?? "");
   const selectedDept = ctx.data.departments.find((d) => d.id === selectedDeptId);
   const deptUsers = ctx.data.users.filter((u) => u.departmentId === selectedDeptId);
@@ -221,59 +298,86 @@ export function PermissionsTab({ ctx }: { ctx: TabCtx }) {
     }
   }
 
-  const companies = ["思源宏瑞", "清能", "中研院"];
+  const toggleCompany = (company: string) => {
+    setCollapsedCompanies((prev) => {
+      const next = new Set(prev);
+      if (next.has(company)) next.delete(company);
+      else next.add(company);
+      return next;
+    });
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <PageHeader
-        eyebrow="治理 · 访问控制"
-        title="权限配置"
-        description="按部门与用户维护三维权限；个人权限始终受部门上限约束，缩权时自动裁剪用户授权。"
-      />
+      <PageHeader eyebrow="治理 · 访问控制" title="权限配置" />
       <div className="flex min-h-0 flex-1 gap-4 overflow-hidden">
         <aside className={`${cardClass} w-60 shrink-0 overflow-y-auto p-3`}>
           <div className="mb-2 flex items-center gap-1.5 px-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
             <Building2 className="h-3 w-3" />
             部门树
           </div>
-          {companies.map((company) => (
-            <div key={company} className="mb-3">
-              <div className="mb-1 px-1 text-[11px] font-semibold text-slate-500">{company}</div>
-              <div className="space-y-0.5">
-                {departments
-                  .filter((d) => d.companyName === company)
-                  .map((dept) => {
-                    const active = selectedDeptId === dept.id;
-                    const count = ctx.data.users.filter((u) => u.departmentId === dept.id).length;
-                    return (
-                      <button
-                        key={dept.id}
-                        type="button"
-                        onClick={() => setSelectedDeptId(dept.id)}
-                        className={`group flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-all duration-150 cursor-pointer ${
-                          active
-                            ? "bg-slate-900 text-white shadow-sm"
-                            : "text-slate-700 hover:bg-slate-100"
-                        }`}
-                      >
-                        <span className="min-w-0 truncate">
-                          {dept.name}
-                          {dept.readOnly ? "（只读）" : ""}
-                        </span>
-                        <span
-                          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
-                            active ? "bg-white/15 text-white" : "bg-slate-100 text-slate-500"
-                          }`}
-                        >
-                          {count}
-                        </span>
-                      </button>
-                    );
-                  })}
-              </div>
-            </div>
-          ))}
-          <div className="mt-2 rounded-lg border border-slate-100 bg-slate-50/70 px-2.5 py-2 text-[10px] leading-relaxed text-slate-500">
-            测试科为全局只读部门；超级管理员仅后端数据库可修改。
+          <div className="space-y-0.5" role="tree" aria-label="部门树">
+            {companies.map((company) => {
+              const companyDepts = departments.filter((d) => d.companyName === company);
+              if (companyDepts.length === 0) return null;
+              const expanded = !collapsedCompanies.has(company);
+              return (
+                <div key={company}>
+                  <div className="flex items-center gap-1 rounded-lg px-1 py-1">
+                    <button
+                      type="button"
+                      aria-label={`${expanded ? "收起" : "展开"} ${company}`}
+                      onClick={() => toggleCompany(company)}
+                      className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
+                    >
+                      {expanded ? (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                    <span className="truncate text-xs font-semibold text-slate-700">{company}</span>
+                  </div>
+                  {expanded && (
+                    <fieldset className="m-0 min-w-0 space-y-0.5 border-0 p-0">
+                      {companyDepts.map((dept) => {
+                        const active = selectedDeptId === dept.id;
+                        const count = ctx.data.users.filter(
+                          (u) => u.departmentId === dept.id
+                        ).length;
+                        return (
+                          <button
+                            key={dept.id}
+                            type="button"
+                            role="treeitem"
+                            aria-selected={active}
+                            onClick={() => setSelectedDeptId(dept.id)}
+                            className={`group ml-5 flex w-[calc(100%-1.25rem)] items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-all duration-150 cursor-pointer ${
+                              active
+                                ? "bg-slate-900 text-white shadow-sm"
+                                : "text-slate-700 hover:bg-slate-100"
+                            }`}
+                          >
+                            <span className="min-w-0 truncate">
+                              {dept.name}
+                              {dept.readOnly ? "（只读）" : ""}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
+                                active ? "bg-white/15 text-white" : "bg-slate-100 text-slate-500"
+                              }`}
+                            >
+                              {count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </fieldset>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </aside>
         <div className={`${cardClass} flex min-w-0 flex-1 flex-col overflow-hidden`}>
@@ -440,7 +544,6 @@ function DeptEditPage({ ctx, dept }: { ctx: TabCtx; dept: ConfigDepartment }) {
     <div className="min-h-0 flex-1 overflow-y-auto pr-1">
       <SubpageHeader
         title={`部门配置 · ${dept.name}`}
-        description="调整部门权限上限；缩小范围会同步裁剪下属用户的越权授权。"
         mode={mode}
         onBack={ctx.closeSubpage}
         onEdit={
@@ -544,7 +647,6 @@ function UserEditPage({
       <div className="min-h-0 flex-1 overflow-y-auto pr-1">
         <SubpageHeader
           title={`用户权限 · ${user.displayName}`}
-          description="超级管理员拥有全部菜单与功能项权限。"
           mode={mode}
           onBack={ctx.closeSubpage}
         />
@@ -570,7 +672,7 @@ function UserEditPage({
     <div className="min-h-0 flex-1 overflow-y-auto pr-1">
       <SubpageHeader
         title={`用户权限 · ${user.displayName}`}
-        description={`所属部门：${dept.name}（个人权限 ≤ 部门上限，保存时自动取交集）`}
+        description={`所属部门：${dept.name}`}
         mode={mode}
         onBack={ctx.closeSubpage}
         onEdit={mode === "view" ? () => ctx.openSubpage(`user:${user.userId}`, "edit") : undefined}

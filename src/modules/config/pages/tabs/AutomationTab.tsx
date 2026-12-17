@@ -1,4 +1,4 @@
-import { AlertTriangle, CalendarClock, CheckCircle2, Plus, Trash2, Zap } from "lucide-react";
+import { AlertTriangle, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AutomationTask, Cadence } from "@/shared/contracts/configCenter";
 import { AutomationScripts } from "@/shared/contracts/configCenter";
@@ -19,13 +19,16 @@ import {
 import { SchedulePicker } from "../../components/SchedulePicker";
 import { SearchableMultiSelect } from "../../components/SearchableMultiSelect";
 import { SelectMenu } from "../../components/SelectMenu";
-import {
-  describeSchedule,
-  makeNewTaskDraft,
-  productName,
-  validateAutomationTask,
-} from "../../domain/configLogic";
+import { makeNewTaskDraft, validateAutomationTask, weekdayLabel } from "../../domain/configLogic";
 import type { EditorGuard, TabCtx } from "./context";
+
+function repeatLabel(task: AutomationTask): string {
+  if (task.cadence === "daily") return "每天";
+  if (task.cadence === "weekday") return "工作日";
+  if (task.cadence === "weekly") return `每${weekdayLabel(task.weekday ?? 1)}`;
+  if (task.cadence === "monthly") return `每月 ${task.monthDay ?? 1} 日`;
+  return task.customSchedule?.trim() || "自定义";
+}
 
 export function AutomationTab({ ctx }: { ctx: TabCtx }) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -60,7 +63,6 @@ export function AutomationTab({ ctx }: { ctx: TabCtx }) {
       <PageHeader
         eyebrow="运行 · 定时任务"
         title="自动化"
-        description="按通道维护定时任务；重复规则、执行时间与时区统一配置，保存后才写入 Mock 数据。"
         actions={
           <>
             <Button variant="primary" icon={<Plus className="h-3.5 w-3.5" />} onClick={createTask}>
@@ -95,18 +97,17 @@ export function AutomationTab({ ctx }: { ctx: TabCtx }) {
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 z-10 bg-slate-50/95 text-slate-500 backdrop-blur">
               <tr>
-                <th className="w-10 px-4 py-2.5" />
                 <th className="px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[0.08em]">
-                  任务
+                  名称
                 </th>
                 <th className="px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[0.08em]">
-                  脚本
+                  启用
                 </th>
                 <th className="px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[0.08em]">
-                  调度计划
+                  重复
                 </th>
                 <th className="px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[0.08em]">
-                  状态
+                  时间
                 </th>
                 <th className="px-4 py-2.5 text-right text-[10px] font-semibold uppercase tracking-[0.08em]">
                   操作
@@ -115,72 +116,28 @@ export function AutomationTab({ ctx }: { ctx: TabCtx }) {
             </thead>
             <tbody>
               {ctx.data.tasks.map((task) => {
-                const script = AutomationScripts.find((item) => item.id === task.scriptId);
                 return (
                   <tr
                     key={task.id}
-                    className="border-b border-slate-100/80 align-top transition-colors last:border-b-0 hover:bg-slate-50/70"
+                    className="border-b border-slate-100/80 align-middle transition-colors last:border-b-0 hover:bg-slate-50/70"
                   >
                     <td className="px-4 py-3">
-                      <input
-                        type="checkbox"
-                        aria-label={`选择 ${task.name}`}
-                        checked={selectedIds.includes(task.id)}
-                        onChange={(event) =>
-                          setSelectedIds((prev) =>
-                            event.target.checked
-                              ? Array.from(new Set([...prev, task.id]))
-                              : prev.filter((id) => id !== task.id)
-                          )
-                        }
-                        className="h-3.5 w-3.5 rounded border-slate-300 accent-slate-900 cursor-pointer"
-                      />
-                    </td>
-                    <td className="max-w-[260px] px-4 py-3">
-                      <div className="font-medium text-slate-900">{task.name}</div>
-                      <div className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
-                        {task.description || "暂无描述"}
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          aria-label={`选择 ${task.name}`}
+                          checked={selectedIds.includes(task.id)}
+                          onChange={(event) =>
+                            setSelectedIds((prev) =>
+                              event.target.checked
+                                ? Array.from(new Set([...prev, task.id]))
+                                : prev.filter((id) => id !== task.id)
+                            )
+                          }
+                          className="h-3.5 w-3.5 rounded border-slate-300 accent-slate-900 cursor-pointer"
+                        />
+                        <span className="font-medium text-slate-900">{task.name}</span>
                       </div>
-                      {script?.needsProduct && task.productIds.length > 0 && (
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          {task.productIds.slice(0, 2).map((productId) => (
-                            <Badge key={productId} tone="slate">
-                              {productName(productId)}
-                            </Badge>
-                          ))}
-                          {task.productIds.length > 2 && (
-                            <Badge tone="slate">+{task.productIds.length - 2}</Badge>
-                          )}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-1.5 text-slate-700">
-                          {script?.channel === "glossary-check" ? (
-                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                          ) : (
-                            <Zap className="h-3.5 w-3.5 text-blue-500" />
-                          )}
-                          {script?.label ?? task.scriptId}
-                        </div>
-                        <div className="text-[10px] text-slate-400">
-                          {script?.channel === "glossary-check"
-                            ? "通道一 · 术语检查与索引"
-                            : "通道二 · 同步与兜底提交"}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="inline-flex items-center gap-1.5 text-slate-700">
-                        <CalendarClock className="h-3.5 w-3.5 text-slate-400" />
-                        {describeSchedule(task)}
-                      </div>
-                      {task.params.length > 0 && (
-                        <div className="mt-1 text-[10px] text-slate-400">
-                          {task.params.length} 项参数
-                        </div>
-                      )}
                     </td>
                     <td className="px-4 py-3">
                       {task.enabled ? (
@@ -188,6 +145,10 @@ export function AutomationTab({ ctx }: { ctx: TabCtx }) {
                       ) : (
                         <Badge tone="slate">停用</Badge>
                       )}
+                    </td>
+                    <td className="px-4 py-3 text-slate-700">{repeatLabel(task)}</td>
+                    <td className="px-4 py-3 font-mono text-slate-700" title={task.timezone}>
+                      {task.time}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-0.5">
@@ -212,8 +173,8 @@ export function AutomationTab({ ctx }: { ctx: TabCtx }) {
               })}
               {ctx.data.tasks.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-xs text-slate-400">
-                    暂无自动化任务，点击右上角「新建」创建。
+                  <td colSpan={5} className="px-4 py-12 text-center text-xs text-slate-400">
+                    暂无自动化任务
                   </td>
                 </tr>
               )}
@@ -273,6 +234,9 @@ function TaskEditPage({ ctx, task }: { ctx: TabCtx; task: AutomationTask | undef
       });
       ctxRef.current.notify("已创建任务");
     }
+    draftRef.current = normalized;
+    initialRef.current = structuredClone(normalized);
+    setDraft(normalized);
     setError(null);
     return true;
   };
@@ -339,11 +303,6 @@ function TaskEditPage({ ctx, task }: { ctx: TabCtx; task: AutomationTask | undef
     <div className="min-h-0 flex-1 overflow-y-auto pr-1">
       <SubpageHeader
         title={isNew ? "自动化任务 · 新建任务" : `自动化任务 · ${task.name}`}
-        description={
-          isNew
-            ? "填写任务信息、调度计划与 KV 参数；点击「创建任务」后才会写入列表。"
-            : "调整调度计划或运行参数；未保存修改会在离开时提示。"
-        }
         mode={mode}
         onBack={ctx.closeSubpage}
         onEdit={
@@ -363,7 +322,7 @@ function TaskEditPage({ ctx, task }: { ctx: TabCtx; task: AutomationTask | undef
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-4">
           <section className={`${cardClass} p-4`}>
-            <SectionHeader title="基本信息" description="任务名称、启用状态与执行脚本。" />
+            <SectionHeader title="基本信息" />
             <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
               <Field label="任务名称" required>
                 <input
@@ -422,41 +381,24 @@ function TaskEditPage({ ctx, task }: { ctx: TabCtx; task: AutomationTask | undef
                 />
               </Field>
             </div>
-            <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 text-[11px] leading-relaxed text-slate-500">
-              {script?.channel === "glossary-check"
-                ? "通道一：仅写术语检查与索引派生状态，不改译文、不提交。"
-                : "通道二：仅活跃产品；冲突挂起；前台在安全点让位。"}
-            </div>
           </section>
 
           <section className={`${cardClass} p-4`}>
-            <SectionHeader
-              title="执行范围"
-              description={
-                script?.needsProduct
-                  ? "选择需要执行同步与兜底提交的产品；归档产品不可选。"
-                  : "当前脚本面向全局术语库执行，无需选择产品。"
-              }
-            />
+            <SectionHeader title="执行范围" />
             <div className="mt-3">
               {script?.needsProduct ? (
-                <div className="space-y-2">
-                  <SearchableMultiSelect
-                    ariaLabel="目标产品"
-                    options={productOptions}
-                    value={draft.productIds}
-                    onChange={(next) => {
-                      setError(null);
-                      setDraft({ ...draft, productIds: next });
-                    }}
-                    disabled={readOnly}
-                    placeholder="搜索或选择产品"
-                    emptyText="没有匹配的产品"
-                  />
-                  <div className="text-[10px] leading-relaxed text-slate-400">
-                    已选 {draft.productIds.length} 个产品；通道二仅允许活跃产品。
-                  </div>
-                </div>
+                <SearchableMultiSelect
+                  ariaLabel="目标产品"
+                  options={productOptions}
+                  value={draft.productIds}
+                  onChange={(next) => {
+                    setError(null);
+                    setDraft({ ...draft, productIds: next });
+                  }}
+                  disabled={readOnly}
+                  placeholder="搜索或选择产品"
+                  emptyText="没有匹配的产品"
+                />
               ) : (
                 <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-3 py-5 text-center text-[11px] text-slate-400">
                   当前脚本不需要产品范围
@@ -466,10 +408,7 @@ function TaskEditPage({ ctx, task }: { ctx: TabCtx; task: AutomationTask | undef
           </section>
 
           <section className={`${cardClass} p-4`}>
-            <SectionHeader
-              title="KV 参数"
-              description="按 key = value 一行一项维护运行参数，key 不可重复。"
-            />
+            <SectionHeader title="KV 参数" />
             <div className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-white">
               {draft.params.length === 0 ? (
                 <div className="px-3 py-5 text-center text-[11px] text-slate-400">
@@ -567,10 +506,7 @@ function TaskEditPage({ ctx, task }: { ctx: TabCtx; task: AutomationTask | undef
 
         <div className="space-y-4">
           <section className={`${cardClass} p-4`}>
-            <SectionHeader
-              title="调度计划"
-              description="参照日历式重复规则配置执行频率、时间与时区。"
-            />
+            <SectionHeader title="调度计划" />
             <div className="mt-3">
               <SchedulePicker
                 value={scheduleValue}
@@ -591,11 +527,6 @@ function TaskEditPage({ ctx, task }: { ctx: TabCtx; task: AutomationTask | undef
               />
             </div>
           </section>
-          <div className="rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2.5 text-[11px] leading-relaxed text-slate-500">
-            {isNew
-              ? "新任务仅保存在当前草稿中，离开后未保存内容会按脏态确认处理。"
-              : "Mock 环境仅保存调度配置，不会触发真实后台调度。"}
-          </div>
         </div>
       </div>
     </div>

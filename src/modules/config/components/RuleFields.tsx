@@ -1,4 +1,5 @@
-import { useId } from "react";
+import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   RULE_CONTENT_LEVEL_OPTIONS,
   RULE_LANGUAGE_OPTIONS,
@@ -8,47 +9,65 @@ import {
   type RuleSeverity,
 } from "@/shared/contracts/configCenter";
 import { defaultRuleParameters, ruleLanguageLabel } from "../domain/configLogic";
-import { Field } from "./ConfigUi";
-import { SearchableMultiSelect } from "./SearchableMultiSelect";
+import { Button, Field, selectClass } from "./ConfigUi";
 
-const SPACE_DESCRIPTIONS: Readonly<Record<string, string>> = {
-  界面: "按钮、表单与页面通用文案",
-  告警: "告警标题、提示语与错误消息",
-  设置: "系统设置与偏好配置",
-  菜单: "导航与菜单项文案",
-  同步: "同步管理与冲突处理",
-  鉴权: "登录、会话与权限相关",
-  术语库: "术语与实体消歧相关",
-  首页: "仪表盘与概览页面",
-};
+type ScopeDimension = "spaces" | "contentLevels" | "languages";
 
-const LEVEL_DESCRIPTIONS: Readonly<Record<string, string>> = {
-  按钮: "操作按钮与快捷入口",
-  提示语: "轻提示、确认与说明",
-  标题: "页面、弹窗与卡片标题",
-  正文: "长文本与说明正文",
-  菜单项: "导航菜单项",
-  表头: "表格列头与字段名",
-  错误消息: "错误、告警与异常提示",
-};
+interface ScopeRow {
+  id: string;
+  dimension: ScopeDimension;
+  value: string;
+}
 
-const SPACE_OPTIONS = RULE_SPACE_OPTIONS.map((space) => ({
-  value: space,
-  label: space,
-  description: SPACE_DESCRIPTIONS[space],
-}));
+const DIMENSIONS: readonly { value: ScopeDimension; label: string }[] = [
+  { value: "spaces", label: "空间" },
+  { value: "contentLevels", label: "内容层级" },
+  { value: "languages", label: "语种" },
+];
 
-const LEVEL_OPTIONS = RULE_CONTENT_LEVEL_OPTIONS.map((level) => ({
-  value: level,
-  label: level,
-  description: LEVEL_DESCRIPTIONS[level],
-}));
+function dimensionValueOptions(dimension: ScopeDimension): { value: string; label: string }[] {
+  if (dimension === "spaces") {
+    return RULE_SPACE_OPTIONS.map((space) => ({ value: space, label: space }));
+  }
+  if (dimension === "contentLevels") {
+    return RULE_CONTENT_LEVEL_OPTIONS.map((level) => ({ value: level, label: level }));
+  }
+  return RULE_LANGUAGE_OPTIONS.map((language) => ({
+    value: language,
+    label: ruleLanguageLabel(language),
+  }));
+}
 
-const LANGUAGE_OPTIONS = RULE_LANGUAGE_OPTIONS.map((language) => ({
-  value: language,
-  label: ruleLanguageLabel(language),
-  description: language,
-}));
+function scopeFromRows(rows: readonly ScopeRow[]) {
+  const next: Record<ScopeDimension, string[]> = {
+    spaces: [],
+    contentLevels: [],
+    languages: [],
+  };
+  const seen: Record<ScopeDimension, Set<string>> = {
+    spaces: new Set(),
+    contentLevels: new Set(),
+    languages: new Set(),
+  };
+  for (const row of rows) {
+    if (!row.value || seen[row.dimension].has(row.value)) continue;
+    seen[row.dimension].add(row.value);
+    next[row.dimension].push(row.value);
+  }
+  return next;
+}
+
+function findNextAvailable(rows: readonly ScopeRow[]): Omit<ScopeRow, "id"> | null {
+  const used = new Set(rows.map((row) => `${row.dimension}:${row.value}`));
+  for (const dimension of DIMENSIONS) {
+    for (const option of dimensionValueOptions(dimension.value)) {
+      if (!used.has(`${dimension.value}:${option.value}`)) {
+        return { dimension: dimension.value, value: option.value };
+      }
+    }
+  }
+  return null;
+}
 
 export function RuleScopeEditor({
   spaces,
@@ -63,50 +82,207 @@ export function RuleScopeEditor({
   onChange: (patch: { spaces?: string[]; contentLevels?: string[]; languages?: string[] }) => void;
   disabled?: boolean;
 }) {
+  const idRef = useRef(0);
+  const makeId = () => `scope-row-${idRef.current++}`;
+  const buildRows = (
+    nextSpaces: readonly string[],
+    nextLevels: readonly string[],
+    nextLanguages: readonly string[]
+  ): ScopeRow[] => {
+    const rows: ScopeRow[] = [];
+    const groups: [ScopeDimension, readonly string[]][] = [
+      ["spaces", nextSpaces],
+      ["contentLevels", nextLevels],
+      ["languages", nextLanguages],
+    ];
+    for (const [dimension, values] of groups) {
+      for (const value of values) {
+        rows.push({ id: makeId(), dimension, value });
+      }
+    }
+    return rows;
+  };
+  const [state, setState] = useState<{ rows: ScopeRow[]; selectedId: string | null }>(() => {
+    const initialRows = buildRows(spaces, contentLevels, languages);
+    return { rows: initialRows, selectedId: initialRows[0]?.id ?? null };
+  });
+  const signature = JSON.stringify([spaces, contentLevels, languages]);
+  const lastSignatureRef = useRef(signature);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: rebuild rows only when scope signature changes
+  useEffect(() => {
+    if (signature === lastSignatureRef.current) return;
+    lastSignatureRef.current = signature;
+    const currentSignature = JSON.stringify(scopeFromRows(state.rows));
+    if (currentSignature === signature) return;
+    const nextRows = buildRows(spaces, contentLevels, languages);
+    setState({ rows: nextRows, selectedId: nextRows[0]?.id ?? null });
+  }, [signature]);
+
+  const { rows, selectedId } = state;
+  const selectedIndex = rows.findIndex((row) => row.id === selectedId);
+  const nextAvailable = findNextAvailable(rows);
+
+  const commit = (nextRows: ScopeRow[], nextSelectedId: string | null | undefined) => {
+    setState((prev) => ({
+      rows: nextRows,
+      selectedId: nextSelectedId === undefined ? prev.selectedId : nextSelectedId,
+    }));
+    onChange(scopeFromRows(nextRows));
+  };
+
+  const addRow = () => {
+    if (!nextAvailable) return;
+    const row: ScopeRow = { id: makeId(), ...nextAvailable };
+    commit([...rows, row], row.id);
+  };
+
+  const deleteRow = () => {
+    if (selectedIndex < 0) return;
+    const nextRows = rows.filter((_, index) => index !== selectedIndex);
+    const nextSelected = nextRows[Math.min(selectedIndex, nextRows.length - 1)]?.id ?? null;
+    commit(nextRows, nextSelected);
+  };
+
+  const copyRow = () => {
+    if (selectedIndex < 0) return;
+    const source = rows[selectedIndex];
+    const row: ScopeRow = { ...source, id: makeId() };
+    const nextRows = [...rows.slice(0, selectedIndex + 1), row, ...rows.slice(selectedIndex + 1)];
+    commit(nextRows, row.id);
+  };
+
+  const moveRow = (offset: -1 | 1) => {
+    const target = selectedIndex + offset;
+    if (selectedIndex < 0 || target < 0 || target >= rows.length) return;
+    const nextRows = [...rows];
+    [nextRows[selectedIndex], nextRows[target]] = [nextRows[target], nextRows[selectedIndex]];
+    commit(nextRows, selectedId);
+  };
+
+  const changeDimension = (rowId: string, dimension: ScopeDimension) => {
+    const options = dimensionValueOptions(dimension);
+    const nextRows = rows.map((row) => {
+      if (row.id !== rowId) return row;
+      const value = options.some((option) => option.value === row.value)
+        ? row.value
+        : (options[0]?.value ?? "");
+      return { ...row, dimension, value };
+    });
+    commit(nextRows, selectedId);
+  };
+
+  const changeValue = (rowId: string, value: string) => {
+    const nextRows = rows.map((row) => (row.id === rowId ? { ...row, value } : row));
+    commit(nextRows, selectedId);
+  };
+
   return (
-    <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-      <Field
-        label="空间维度"
-        hint={`已选 ${spaces.length}/${RULE_SPACE_OPTIONS.length} 个空间，支持搜索与多选`}
-      >
-        <SearchableMultiSelect
-          ariaLabel="空间维度"
-          options={SPACE_OPTIONS}
-          value={spaces}
-          onChange={(next) => onChange({ spaces: next })}
-          disabled={disabled}
-          placeholder="搜索或选择空间"
-          emptyText="没有匹配的空间维度"
-        />
-      </Field>
-      <Field
-        label="内容层级维度"
-        hint={`已选 ${contentLevels.length}/${RULE_CONTENT_LEVEL_OPTIONS.length} 个层级`}
-      >
-        <SearchableMultiSelect
-          ariaLabel="内容层级维度"
-          options={LEVEL_OPTIONS}
-          value={contentLevels}
-          onChange={(next) => onChange({ contentLevels: next })}
-          disabled={disabled}
-          placeholder="搜索或选择内容层级"
-          emptyText="没有匹配的内容层级"
-        />
-      </Field>
-      <Field
-        label="语种维度"
-        hint={`已选 ${languages.length}/${RULE_LANGUAGE_OPTIONS.length} 个目标语种`}
-      >
-        <SearchableMultiSelect
-          ariaLabel="语种维度"
-          options={LANGUAGE_OPTIONS}
-          value={languages}
-          onChange={(next) => onChange({ languages: next })}
-          disabled={disabled}
-          placeholder="搜索或选择语种"
-          emptyText="没有匹配的语种"
-        />
-      </Field>
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={<Plus className="h-3.5 w-3.5" />}
+          disabled={disabled || !nextAvailable}
+          onClick={addRow}
+        >
+          添加条件
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={<Trash2 className="h-3.5 w-3.5" />}
+          disabled={disabled || selectedIndex < 0}
+          onClick={deleteRow}
+        >
+          删除条件
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={<Copy className="h-3.5 w-3.5" />}
+          disabled={disabled || selectedIndex < 0}
+          onClick={copyRow}
+        >
+          复制条件
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={<ArrowUp className="h-3.5 w-3.5" />}
+          disabled={disabled || selectedIndex <= 0}
+          onClick={() => moveRow(-1)}
+        >
+          上移
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={<ArrowDown className="h-3.5 w-3.5" />}
+          disabled={disabled || selectedIndex < 0 || selectedIndex >= rows.length - 1}
+          onClick={() => moveRow(1)}
+        >
+          下移
+        </Button>
+      </div>
+
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="grid grid-cols-[minmax(0,132px)_minmax(0,1fr)_56px] items-center gap-2 border-b border-slate-200 bg-slate-50/95 px-2 py-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+          <span>维度</span>
+          <span>取值</span>
+          <span className="text-center">次序</span>
+        </div>
+        {rows.length === 0 ? (
+          <div className="px-3 py-6 text-center text-[11px] text-slate-400">暂无条件</div>
+        ) : (
+          <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
+            {rows.map((row, index) => {
+              const selected = row.id === selectedId;
+              return (
+                <div
+                  key={row.id}
+                  className={`grid grid-cols-[minmax(0,132px)_minmax(0,1fr)_56px] items-center gap-2 px-2 py-1.5 transition-colors ${
+                    selected ? "bg-blue-50/70" : "hover:bg-slate-50/70"
+                  }`}
+                >
+                  <select
+                    aria-label={`条件维度 ${index + 1}`}
+                    value={row.dimension}
+                    disabled={disabled}
+                    onFocus={() => setState((prev) => ({ ...prev, selectedId: row.id }))}
+                    onChange={(event) =>
+                      changeDimension(row.id, event.target.value as ScopeDimension)
+                    }
+                    className={`${selectClass} h-7 w-full`}
+                  >
+                    {DIMENSIONS.map((dimension) => (
+                      <option key={dimension.value} value={dimension.value}>
+                        {dimension.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label={`条件取值 ${index + 1}`}
+                    value={row.value}
+                    disabled={disabled}
+                    onFocus={() => setState((prev) => ({ ...prev, selectedId: row.id }))}
+                    onChange={(event) => changeValue(row.id, event.target.value)}
+                    className={`${selectClass} h-7 w-full`}
+                  >
+                    {dimensionValueOptions(row.dimension).map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-center text-[11px] text-slate-400">{index + 1}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -234,11 +410,7 @@ export function RuleParamsEditor({
   if (number === 5) {
     const value = parameters.purityThreshold ?? defaultRuleParameters(5).purityThreshold ?? 0.3;
     return (
-      <Field
-        label="中文占比阈值"
-        hint="非中文语种中中文字符占比超过该值时提示；范围 0–1，例如 0.2 表示 20%。"
-        className="max-w-xs"
-      >
+      <Field label="中文占比阈值" className="max-w-xs">
         <input
           aria-label="中文占比阈值"
           type="number"
@@ -257,11 +429,7 @@ export function RuleParamsEditor({
   }
   const value = parameters.maxBytes ?? defaultRuleParameters(7).maxBytes ?? 120;
   return (
-    <Field
-      label="最大字节数"
-      hint="按 UTF-8 字节数校验词条长度，超出该上限时提示；必须为正整数。"
-      className="max-w-xs"
-    >
+    <Field label="最大字节数" className="max-w-xs">
       <input
         aria-label="最大字节数"
         type="number"
@@ -273,45 +441,5 @@ export function RuleParamsEditor({
         className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 shadow-[0_1px_1px_rgba(15,23,42,0.02)] transition-colors focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/5 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400"
       />
     </Field>
-  );
-}
-
-export function RuleScopeTags({
-  spaces,
-  contentLevels,
-  languages,
-}: {
-  spaces: readonly string[];
-  contentLevels: readonly string[];
-  languages: readonly string[];
-}) {
-  const summaryTags = (items: readonly string[], max = 3) => {
-    const visible = items.slice(0, max);
-    const rest = items.length - visible.length;
-    return { visible, rest };
-  };
-  const groups: { label: string; items: readonly string[] }[] = [
-    { label: "空间", items: spaces },
-    { label: "层级", items: contentLevels },
-    { label: "语种", items: languages.map((language) => ruleLanguageLabel(language)) },
-  ];
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {groups.map((group) => {
-        const { visible, rest } = summaryTags(group.items, 2);
-        return (
-          <span
-            key={group.label}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-500"
-          >
-            <span className="font-medium text-slate-400">{group.label}</span>
-            <span className="text-slate-600">
-              {group.items.length === 0 ? "未选择" : visible.join("、")}
-              {rest > 0 ? ` +${rest}` : ""}
-            </span>
-          </span>
-        );
-      })}
-    </div>
   );
 }

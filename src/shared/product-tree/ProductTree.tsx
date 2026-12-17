@@ -8,7 +8,7 @@ import {
   PanelLeftOpen,
   Search,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ProductTreeNode } from "./types";
 
 export interface ProductTreeProps {
@@ -19,6 +19,23 @@ export interface ProductTreeProps {
   onSelectProduct: (productId: string) => void;
   onSelectModule: (productId: string, moduleName: string) => void;
   loading?: boolean;
+  className?: string;
+  collapsible?: boolean;
+  checkable?: boolean;
+  checkedProductIds?: readonly string[];
+  onToggleProducts?: (productIds: string[], next: boolean) => void;
+  isProductCheckDisabled?: (productId: string) => boolean;
+}
+
+function collectProductIds(nodes: readonly ProductTreeNode[]): string[] {
+  const ids: string[] = [];
+  for (const node of nodes) {
+    if (node.kind === "product") ids.push(node.id);
+    if (node.children && node.children.length > 0) {
+      ids.push(...collectProductIds(node.children));
+    }
+  }
+  return ids;
 }
 
 function filterTree(nodes: readonly ProductTreeNode[], query: string): ProductTreeNode[] {
@@ -51,6 +68,37 @@ function collectExpandableIds(nodes: readonly ProductTreeNode[]): string[] {
   return ids;
 }
 
+function TreeCheckbox({
+  checked,
+  indeterminate = false,
+  disabled = false,
+  label,
+  onChange,
+}: {
+  checked: boolean;
+  indeterminate?: boolean;
+  disabled?: boolean;
+  label: string;
+  onChange: (next: boolean) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (inputRef.current) inputRef.current.indeterminate = indeterminate;
+  }, [indeterminate]);
+  return (
+    <input
+      ref={inputRef}
+      type="checkbox"
+      aria-label={label}
+      checked={checked}
+      disabled={disabled}
+      onChange={(event) => onChange(event.target.checked)}
+      onClick={(event) => event.stopPropagation()}
+      className="h-3.5 w-3.5 shrink-0 rounded border-slate-300 accent-slate-900 disabled:cursor-not-allowed cursor-pointer"
+    />
+  );
+}
+
 export function ProductTree({
   tree,
   selectedProductId,
@@ -59,6 +107,12 @@ export function ProductTree({
   onSelectProduct,
   onSelectModule,
   loading = false,
+  className,
+  collapsible = true,
+  checkable = false,
+  checkedProductIds = [],
+  onToggleProducts,
+  isProductCheckDisabled,
 }: ProductTreeProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [keyword, setKeyword] = useState("");
@@ -71,6 +125,7 @@ export function ProductTree({
     () => new Set(collectExpandableIds(filteredTree)),
     [filteredTree]
   );
+  const checkedSet = useMemo(() => new Set(checkedProductIds), [checkedProductIds]);
 
   function toggleExpand(nodeId: string) {
     setManualCollapsedIds((prev) => {
@@ -103,6 +158,28 @@ export function ProductTree({
           ? `${findProductName(tree, moduleProductId)}/${node.name}`
           : node.name;
 
+      const descendantProductIds = isProduct ? [node.id] : collectProductIds(node.children ?? []);
+      const showCheckbox = checkable && descendantProductIds.length > 0;
+      const toggleIds = descendantProductIds.filter(
+        (productId) => !isProductCheckDisabled?.(productId)
+      );
+      const nodeCheckDisabled = showCheckbox && toggleIds.length === 0;
+      const checkedCount = descendantProductIds.filter((productId) =>
+        checkedSet.has(productId)
+      ).length;
+      const nodeChecked = showCheckbox && checkedCount === descendantProductIds.length;
+      const nodeIndeterminate = showCheckbox && checkedCount > 0 && !nodeChecked;
+      const checkboxLabel = isProduct ? `选择产品 ${node.name}` : `选择 ${node.name} 下全部产品`;
+
+      const rowActive = isSelected || (checkable && isProduct && nodeChecked);
+      const stateClass = rowActive
+        ? checkable
+          ? "bg-blue-50 text-blue-800 font-medium"
+          : "bg-blue-600 text-white font-medium"
+        : isProduct || isModule
+          ? "text-slate-700 hover:bg-slate-100"
+          : "text-slate-800 hover:bg-slate-100/70 font-medium";
+
       return (
         <div key={node.id} className="space-y-0.5">
           <div className="flex items-center gap-1">
@@ -123,9 +200,28 @@ export function ProductTree({
             ) : (
               <span className="w-5 shrink-0" style={{ marginLeft: `${depth * 12 + 4}px` }} />
             )}
+            {showCheckbox && (
+              <TreeCheckbox
+                checked={nodeChecked}
+                indeterminate={nodeIndeterminate}
+                disabled={nodeCheckDisabled}
+                label={checkboxLabel}
+                onChange={(next) => onToggleProducts?.(toggleIds, next)}
+              />
+            )}
             <button
               type="button"
               onClick={() => {
+                if (checkable) {
+                  if (isProduct) {
+                    if (!nodeCheckDisabled) {
+                      onToggleProducts?.(toggleIds, !nodeChecked);
+                    }
+                  } else if (hasChildren) {
+                    toggleExpand(node.id);
+                  }
+                  return;
+                }
                 if (isProduct) {
                   onSelectProduct(node.id);
                 } else if (isModule && moduleProductId && node.moduleName) {
@@ -134,13 +230,7 @@ export function ProductTree({
                   toggleExpand(node.id);
                 }
               }}
-              className={`min-w-0 flex-1 flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-left text-xs cursor-pointer transition-colors ${
-                isSelected
-                  ? "bg-blue-600 text-white font-medium"
-                  : isProduct || isModule
-                    ? "text-slate-700 hover:bg-slate-100"
-                    : "text-slate-800 hover:bg-slate-100/70 font-medium"
-              }`}
+              className={`min-w-0 flex-1 flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-left text-xs cursor-pointer transition-colors ${stateClass}`}
               aria-label={node.kind === "module" ? `模块 ${moduleLabel}` : node.name}
             >
               <span className="flex items-center gap-1.5 min-w-0">
@@ -153,7 +243,11 @@ export function ProductTree({
                 {node.kind === "product" && (
                   <Package
                     className={`h-3.5 w-3.5 shrink-0 ${
-                      isSelected ? "text-white" : "text-emerald-600"
+                      isSelected
+                        ? "text-white"
+                        : checkable && nodeChecked
+                          ? "text-blue-600"
+                          : "text-emerald-600"
                     }`}
                   />
                 )}
@@ -210,18 +304,22 @@ export function ProductTree({
   }
 
   return (
-    <aside className="w-64 shrink-0 rounded-xl border border-slate-200 bg-white p-3 flex flex-col gap-3">
+    <aside
+      className={`${className ?? "w-64 shrink-0"} rounded-xl border border-slate-200 bg-white p-3 flex flex-col gap-3`}
+    >
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-slate-800">产品状态树</span>
-        <button
-          type="button"
-          title="收起产品树"
-          aria-label="收起产品树"
-          onClick={() => setCollapsed(true)}
-          className="rounded-md p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
-        >
-          <PanelLeftClose className="h-3.5 w-3.5" />
-        </button>
+        {collapsible && (
+          <button
+            type="button"
+            title="收起产品树"
+            aria-label="收起产品树"
+            onClick={() => setCollapsed(true)}
+            className="rounded-md p-1 text-slate-500 hover:bg-slate-100 cursor-pointer"
+          >
+            <PanelLeftClose className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
 
       <div className="relative">

@@ -97,7 +97,6 @@ export function VectorsTab({ ctx }: { ctx: TabCtx }) {
   }
   const grouped = vectorGroupScenes(ctx.data.vectorScenes);
   const scenes = view === "base" ? [] : grouped[view];
-  const viewMeta = VECTOR_VIEWS.find((item) => item.id === view);
 
   const createScene = () => {
     if (view === "base") return;
@@ -173,11 +172,7 @@ export function VectorsTab({ ctx }: { ctx: TabCtx }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <PageHeader
-        eyebrow="运行 · 语义检索"
-        title="向量化"
-        description="维护全局向量基座与业务场景索引；模型变更会将启用场景标记为 STALE，超时可模拟降级与恢复。"
-      />
+      <PageHeader eyebrow="运行 · 语义检索" title="向量化" />
       <div className={`${cardClass} flex min-h-0 flex-1 flex-col overflow-hidden`}>
         <div
           className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 px-4"
@@ -227,7 +222,7 @@ export function VectorsTab({ ctx }: { ctx: TabCtx }) {
               );
             })}
           </div>
-          <div className="hidden text-[11px] text-slate-400 sm:block">{viewMeta?.description}</div>
+          <div className="flex flex-wrap items-center justify-end gap-2" />
         </div>
 
         <div key={view} className="config-hitstop flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -558,7 +553,6 @@ function VectorBaseEditPage({ ctx, base }: { ctx: TabCtx; base: VectorBase }) {
     <div className="min-h-0 flex-1 overflow-y-auto pr-1">
       <SubpageHeader
         title="向量化基座"
-        description="全局向量模型、默认权重与超时设置；模型变更会影响所有启用场景的索引状态。"
         mode={mode}
         onBack={ctx.closeSubpage}
         onEdit={mode === "view" ? () => ctx.openSubpage("base", "edit") : undefined}
@@ -577,7 +571,7 @@ function VectorBaseEditPage({ ctx, base }: { ctx: TabCtx; base: VectorBase }) {
                 className={inputClass}
               />
             </Field>
-            <Field label="模型" hint="修改模型后，所有启用场景的索引状态会标记为 STALE。">
+            <Field label="模型">
               <input
                 aria-label="基座模型"
                 disabled={readOnly}
@@ -589,7 +583,7 @@ function VectorBaseEditPage({ ctx, base }: { ctx: TabCtx; base: VectorBase }) {
           </div>
         </section>
         <section className={`${cardClass} p-4`}>
-          <SectionHeader title="权重与检索" description="语义权重与关键词权重之和必须为 1。" />
+          <SectionHeader title="权重与检索" />
           <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Field label="语义权重">
               <input
@@ -729,7 +723,6 @@ function VectorSceneEditPage({
     <div className="min-h-0 flex-1 overflow-y-auto pr-1">
       <SubpageHeader
         title={`向量化场景 · ${scene.label}`}
-        description={`标识：${scene.key}${isFixedSceneKey(scene.key) ? "（固定场景，不可删除）" : ""}`}
         mode={mode}
         onBack={ctx.closeSubpage}
         onEdit={
@@ -782,7 +775,7 @@ function VectorSceneEditPage({
           </div>
         </section>
         <section className={`${cardClass} p-4`}>
-          <SectionHeader title="检索参数" description="权重之和必须为 1；阈值范围 0–1。" />
+          <SectionHeader title="检索参数" />
           <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Field label="语义权重">
               <input

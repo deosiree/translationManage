@@ -128,34 +128,6 @@ export function grantForDepartment(departmentId: string, productIds: string[]): 
   };
 }
 
-export const RULE_PRECHECK_DEBOUNCE_MS = 300;
-export const RULE_PRECHECK_SAMPLE_LIMIT = 50;
-
-export interface RulePrecheckResult {
-  count: number;
-  samples: ConfigCenterData["sampleEntries"];
-  empty: boolean;
-}
-
-export function precheckRuleIntersection(
-  rule: Pick<ProductRule, "spaces" | "contentLevels" | "languages" | "productId">,
-  samples: ConfigCenterData["sampleEntries"],
-  limit = RULE_PRECHECK_SAMPLE_LIMIT
-): RulePrecheckResult {
-  const matched = samples.filter(
-    (s) =>
-      s.productId === rule.productId &&
-      rule.spaces.includes(s.space) &&
-      rule.contentLevels.includes(s.contentLevel) &&
-      rule.languages.includes(s.language)
-  );
-  return { count: matched.length, samples: matched.slice(0, limit), empty: matched.length === 0 };
-}
-
-export function canSaveRule(precheck: RulePrecheckResult): boolean {
-  return !precheck.empty;
-}
-
 export function normalizeRuleModeForProduct(
   rules: readonly ProductRule[],
   productId: string,

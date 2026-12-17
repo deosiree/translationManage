@@ -4,7 +4,6 @@ import {
   CADENCE_OPTIONS,
   describeSchedule,
   TIMEZONE_OPTIONS,
-  timezoneLabel,
   WEEKDAY_OPTIONS,
 } from "../domain/configLogic";
 import { inputClass } from "./ConfigUi";
@@ -122,9 +121,6 @@ export function SchedulePicker({
             placeholder="例如：每 2 小时 / 每周一、周四"
             className={inputClass}
           />
-          <div className="text-[10px] leading-relaxed text-slate-400">
-            用一个短句描述执行频率，Mock 中仅保存该规则，不触发真实调度。
-          </div>
         </div>
       )}
 
@@ -140,9 +136,6 @@ export function SchedulePicker({
           onChange={(next) => onChange({ timezone: next })}
           disabled={disabled}
         />
-        <div className="text-[10px] leading-relaxed text-slate-400">
-          按 {timezoneLabel(value.timezone)} 本地时间执行。
-        </div>
       </div>
 
       <div className="flex items-start gap-2 rounded-lg border border-slate-200/70 bg-slate-50/70 px-2.5 py-2 text-[11px] text-slate-600">

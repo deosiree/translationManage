@@ -125,7 +125,6 @@ export function EnvironmentConfigPanel() {
       <PageHeader
         eyebrow="开发 · 环境与数据源"
         title="环境配置"
-        description="仅在开发环境可用；控制业务 Mock 开关、模块级数据源与本地种子数据重置。"
         actions={
           <Badge tone={mockEnabled ? "blue" : "amber"}>
             {mockEnabled ? "Mock 已开启" : "已切换 Go 接口"}
@@ -145,10 +144,7 @@ export function EnvironmentConfigPanel() {
       <section className={`${cardClass} p-4`}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1.5">
-            <SectionHeader
-              title="业务 Mock 数据开关"
-              description="关闭后所有业务模块请求将指向 Go 后端目标地址。"
-            />
+            <SectionHeader title="业务 Mock 数据开关" />
             <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
               <span className="inline-flex items-center gap-1">
                 <ShieldCheck className="h-3.5 w-3.5 text-slate-400" />
@@ -204,10 +200,7 @@ export function EnvironmentConfigPanel() {
         </div>
 
         <div className="mt-4 border-t border-slate-100 pt-3">
-          <SectionHeader
-            title="分模块数据源策略"
-            description="每个业务模块可独立选择 Mock 数据或 Go 接口。"
-          />
+          <SectionHeader title="分模块数据源策略" />
           <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
             {MODULE_LABELS.map((item) => {
               const current = moduleProviders[item.key];
@@ -287,10 +280,7 @@ export function EnvironmentConfigPanel() {
           <section className={`${cardClass} overflow-hidden`}>
             <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
               <Database className="h-3.5 w-3.5 text-slate-400" />
-              <SectionHeader
-                title="Mock 数据集"
-                description="本地浏览器存储中的数据集合；可整体重置或逐项恢复种子数据。"
-              />
+              <SectionHeader title="Mock 数据集" />
             </div>
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">

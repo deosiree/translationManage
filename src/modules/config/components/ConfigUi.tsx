@@ -250,6 +250,7 @@ export function SubpageHeader({
   editLabel = "编辑",
   saveLabel = "保存",
   saveDisabled,
+  backLabel = "返回列表",
 }: {
   title: string;
   description?: ReactNode;
@@ -260,6 +261,7 @@ export function SubpageHeader({
   editLabel?: string;
   saveLabel?: string;
   saveDisabled?: boolean;
+  backLabel?: string;
 }) {
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 pb-3">
@@ -271,7 +273,7 @@ export function SubpageHeader({
             className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            返回列表
+            {backLabel}
           </button>
           <ChevronRight className="h-3 w-3 text-slate-300" />
           <span className="truncate font-medium text-slate-700">配置中心</span>

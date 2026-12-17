@@ -17,7 +17,6 @@ import { findProductById, PRODUCT_TREE_SEED } from "@/shared/product-tree";
 import { getConfigPort } from "../adapters";
 import { Button } from "../components/ConfigUi";
 import { EnvironmentConfigPanel } from "../components/EnvironmentConfigPanel";
-import { canSaveRule, precheckRuleIntersection } from "../domain/configLogic";
 import {
   CONFIG_TAB_GROUPS,
   CONFIG_TAB_META,
@@ -200,9 +199,6 @@ export function ConfigWorkspace({ isDevelopment = import.meta.env.DEV }: ConfigW
               </div>
             </div>
           </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
-            统一维护权限、质量门禁与运行策略。
-          </p>
         </div>
         <div
           role="tablist"
@@ -261,8 +257,6 @@ export function ConfigWorkspace({ isDevelopment = import.meta.env.DEV }: ConfigW
         </div>
         <div className="border-t border-slate-200/70 px-4 py-3 text-[10px] leading-relaxed text-slate-400">
           当前模块：{activeMeta?.label ?? activeTab}
-          <br />
-          Mock 数据仅保存在本地浏览器。
         </div>
       </aside>
 
@@ -309,7 +303,7 @@ export function ConfigWorkspace({ isDevelopment = import.meta.env.DEV }: ConfigW
         )}
 
         <div
-          key={`${activeTab}:${subpage?.id ?? "root"}:${subpage?.mode ?? "view"}`}
+          key={activeTab}
           className="config-hitstop flex min-h-0 flex-1 flex-col overflow-hidden p-5"
         >
           {activeTab === "permissions" && <PermissionsTab ctx={ctx} />}
@@ -358,6 +352,3 @@ export function ConfigWorkspace({ isDevelopment = import.meta.env.DEV }: ConfigW
 export function ConfigPage() {
   return <ConfigWorkspace isDevelopment={import.meta.env.DEV} />;
 }
-
-// re-export helpers used by tests
-export { canSaveRule, precheckRuleIntersection };

@@ -64,7 +64,67 @@ describe("config center v2 six tabs", () => {
     const { router } = renderApp("/config?tab=rules&id=rule:rule-prod-develop-0&mode=edit");
     expect(await screen.findByRole("heading", { name: "规则 · 文件结构" })).toBeInTheDocument();
     expect(router.state.location.search).toMatchObject({ tab: "rules", mode: "edit" });
-    expect(screen.getAllByText(/三维 AND 预检/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/三维 AND 预检/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "添加条件" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "删除条件" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复制条件" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "上移" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下移" })).toBeInTheDocument();
+    expect(screen.getByText("维度")).toBeInTheDocument();
+    expect(screen.getByText("取值")).toBeInTheDocument();
+    expect(screen.getByText("次序")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "条件维度 1" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "条件取值 1" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "条件维度 2" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "条件取值 2" })).toBeInTheDocument();
+  });
+
+  it("links permission menu, function-item, and product status trees", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    renderApp("/config?tab=permissions");
+    fireEvent.click(await screen.findByRole("button", { name: "部门配置" }));
+    expect(await screen.findByText(/部门配置 · 通用平台部/)).toBeInTheDocument();
+    expect(screen.getByText("产品状态树")).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "搜索产品树" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /词条管理/ }));
+    expect(screen.getByRole("checkbox", { name: "功能项 审核" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "功能项 权限配置写" })).not.toBeInTheDocument();
+    const productChecks = screen.getAllByRole("checkbox", { name: /^选择产品 / });
+    expect(productChecks.length).toBeGreaterThan(0);
+    expect(productChecks[0]).toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: "菜单 词条管理" }));
+    const productChecksAfter = screen.getAllByRole("checkbox", { name: /^选择产品 / });
+    expect(productChecksAfter[0]).not.toBeChecked();
+    expect(productChecksAfter[0]).toBeDisabled();
+  });
+
+  it("renders simplified list columns for rules, templates, and automation", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    renderApp("/config?tab=rules");
+    expect(await screen.findByText(/共 \d+ 条规则/)).toBeInTheDocument();
+    expect(screen.getAllByRole("columnheader").map((item) => item.textContent)).toEqual([
+      "名称",
+      "启用",
+      "等级",
+      "操作",
+    ]);
+    fireEvent.click(screen.getByRole("tab", { name: "规则模板" }));
+    expect(await screen.findAllByRole("row")).not.toHaveLength(0);
+    expect(screen.getAllByRole("columnheader").map((item) => item.textContent)).toEqual([
+      "名称",
+      "规则数量",
+      "产品数量",
+      "操作",
+    ]);
+    fireEvent.click(screen.getByRole("tab", { name: "自动化" }));
+    expect(await screen.findAllByRole("row")).not.toHaveLength(0);
+    expect(screen.getAllByRole("columnheader").map((item) => item.textContent)).toEqual([
+      "名称",
+      "启用",
+      "重复",
+      "时间",
+      "操作",
+    ]);
   });
 
   it("shows dirty-leave dialog and supports cancel", async () => {
@@ -108,6 +168,7 @@ describe("config center v2 six tabs", () => {
     await useAuthStore.getState().quickLogin("admin");
     renderApp("/config?tab=automation&id=task:task-sync-nightly&mode=edit");
     expect(await screen.findByText(/自动化任务 · 夜间同步兜底/)).toBeInTheDocument();
+    expect(screen.queryByText(/按 key = value 一行一项维护运行参数/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("combobox", { name: "目标产品" }));
     const search = await screen.findByRole("textbox", { name: "搜索 目标产品" });
     fireEvent.change(search, { target: { value: "develop" } });
@@ -127,13 +188,24 @@ describe("config center v2 six tabs", () => {
     expect(screen.queryAllByRole("button", { name: /删除参数/ }).length).toBe(deleteButtonsBefore);
   });
 
-  it("lets users configure concrete details for every template rule", async () => {
+  it("reuses rule list and opens a nested rule edit subpage from a template", async () => {
     await useAuthStore.getState().quickLogin("admin");
     renderApp("/config?tab=templates&id=tpl:tpl-ui-baseline&mode=edit");
-    expect(await screen.findByText(/模板 · 界面文案基线/)).toBeInTheDocument();
-    expect(screen.getAllByRole("radiogroup", { name: "严重级别" }).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole("combobox", { name: "空间维度" }).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole("combobox", { name: "语种维度" }).length).toBeGreaterThan(0);
+    expect(await screen.findByRole("heading", { name: /模板 · 界面文案基线/ })).toBeInTheDocument();
+    expect(screen.getAllByRole("columnheader").map((item) => item.textContent)).toEqual([
+      "名称",
+      "启用",
+      "等级",
+      "操作",
+    ]);
+    fireEvent.click(screen.getAllByRole("button", { name: "编辑" })[0]);
+    expect(await screen.findByRole("heading", { name: "规则 · 文件结构" })).toBeInTheDocument();
+    expect(screen.queryByText(/三维 AND 预检/)).not.toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "严重级别" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "条件维度 1" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "条件取值 1" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "返回模板" }));
+    expect(await screen.findByRole("heading", { name: /模板 · 界面文案基线/ })).toBeInTheDocument();
   });
 
   it("maps legacy roles tab to permissions", async () => {

@@ -6,7 +6,6 @@ import {
   applyVectorTimeout,
   buildRuleImportPlan,
   canDeleteVectorScene,
-  canSaveRule,
   deriveTemplateUsage,
   effectiveGrant,
   getVisibleConfigTabs,
@@ -19,7 +18,6 @@ import {
   makeSeedVectorScenes,
   nextCopyName,
   normalizeLegacyConfigTab,
-  precheckRuleIntersection,
   pruneUserGrantsOnDeptShrink,
   resolveVisibleTab,
   saveRuleWithProductMode,
@@ -103,23 +101,6 @@ describe("INV-01..08 permissions", () => {
 });
 
 describe("INV-09..16 rules and templates", () => {
-  it("reports precheck count, caps samples at 50, and blocks empty intersection", () => {
-    const seed = makeSeedConfigCenterData();
-    const productId = "prod-develop";
-    const rule = seed.rules.find((r) => r.productId === productId);
-    if (!rule) throw new Error("seed rule missing");
-    const empty = precheckRuleIntersection(
-      { ...rule, spaces: ["不存在空间"], contentLevels: [], languages: [] },
-      seed.sampleEntries
-    );
-    expect(empty.empty).toBe(true);
-    expect(canSaveRule(empty)).toBe(false);
-    const hit = precheckRuleIntersection(rule, seed.sampleEntries, 5);
-    expect(hit.empty).toBe(false);
-    expect(hit.samples.length).toBeLessThanOrEqual(5);
-    expect(canSaveRule(hit)).toBe(true);
-  });
-
   it("derives template usage from product rules without storing targetProductIds", () => {
     const templates = makeSeedTemplates();
     const tpl = templates[0];

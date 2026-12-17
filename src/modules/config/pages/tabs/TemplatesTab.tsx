@@ -1,27 +1,19 @@
 import { AlertTriangle, Copy, Download, FileStack, Plus, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { RuleTemplate, TemplateRule } from "@/shared/contracts/configCenter";
+import type { RuleTemplate } from "@/shared/contracts/configCenter";
 import { QUALITY_RULE_DEFINITIONS, qualityRuleDefinition } from "@/shared/contracts/configCenter";
 import {
   Badge,
   Button,
   cardClass,
   Field,
-  IconButton,
   inputClass,
   PageHeader,
   SectionHeader,
   SubpageHeader,
-  Toggle,
   textareaClass,
 } from "../../components/ConfigUi";
-import {
-  ModeControl,
-  RuleParamsEditor,
-  RuleScopeEditor,
-  RuleScopeTags,
-  SeverityControl,
-} from "../../components/RuleFields";
+import { type RuleEditable, RuleEditPanel, RuleListTable } from "../../components/RuleEditor";
 import { SelectMenu } from "../../components/SelectMenu";
 import {
   applyTemplateImport,
@@ -72,13 +64,22 @@ export function TemplatesTab({ ctx }: { ctx: TabCtx }) {
   } | null>(null);
 
   const subId = ctx.subpage?.id;
-  if (subId === "tpl:new") {
-    return <TemplateEditPage key="tpl:new:edit" ctx={ctx} template={undefined} />;
+  if (subId === "tpl:new" || subId?.startsWith("tpl:new:rule:")) {
+    const nestedRuleId = subId.startsWith("tpl:new:rule:")
+      ? subId.slice("tpl:new:rule:".length)
+      : undefined;
+    return (
+      <TemplateEditPage key="tpl:new" ctx={ctx} template={undefined} nestedRuleId={nestedRuleId} />
+    );
   }
   if (subId?.startsWith("tpl:")) {
-    const tpl = templates.find((t) => t.id === subId.slice(4));
+    const rest = subId.slice(4);
+    const marker = rest.indexOf(":rule:");
+    const templateId = marker >= 0 ? rest.slice(0, marker) : rest;
+    const nestedRuleId = marker >= 0 ? rest.slice(marker + 6) : undefined;
+    const tpl = templates.find((t) => t.id === templateId);
     if (tpl) {
-      return <TemplateEditPage key={`${tpl.id}:${ctx.subpage?.mode}`} ctx={ctx} template={tpl} />;
+      return <TemplateEditPage key={tpl.id} ctx={ctx} template={tpl} nestedRuleId={nestedRuleId} />;
     }
   }
 
@@ -158,7 +159,6 @@ export function TemplatesTab({ ctx }: { ctx: TabCtx }) {
       <PageHeader
         eyebrow="治理 · 规则复用"
         title="规则模板"
-        description="将常用规则组合沉淀为模板；模板自持完整规则配置，应用时按产品归一名单类型。"
         actions={
           <>
             <Button
@@ -262,15 +262,14 @@ export function TemplatesTab({ ctx }: { ctx: TabCtx }) {
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 z-10 bg-slate-50/95 text-slate-500 backdrop-blur">
               <tr>
-                <th className="w-10 px-4 py-2.5" />
                 <th className="px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[0.08em]">
-                  模板
+                  名称
                 </th>
                 <th className="px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[0.08em]">
-                  规则构成
+                  规则数量
                 </th>
                 <th className="px-4 py-2.5 text-[10px] font-semibold uppercase tracking-[0.08em]">
-                  使用产品
+                  产品数量
                 </th>
                 <th className="px-4 py-2.5 text-right text-[10px] font-semibold uppercase tracking-[0.08em]">
                   操作
@@ -279,59 +278,27 @@ export function TemplatesTab({ ctx }: { ctx: TabCtx }) {
             </thead>
             <tbody>
               {templates.map((tpl) => {
-                const used = (tpl.selectedByProductIds ?? []).map(productName);
+                const usedCount = tpl.selectedByProductIds?.length ?? 0;
                 return (
                   <tr
                     key={tpl.id}
-                    className="border-b border-slate-100/80 align-top transition-colors last:border-b-0 hover:bg-slate-50/70"
+                    className="border-b border-slate-100/80 align-middle transition-colors last:border-b-0 hover:bg-slate-50/70"
                   >
                     <td className="px-4 py-3">
-                      <input
-                        type="checkbox"
-                        aria-label={`选择 ${tpl.name}`}
-                        checked={selectedIds.includes(tpl.id)}
-                        onChange={(event) => toggleSelected(tpl.id, event.target.checked)}
-                        className="h-3.5 w-3.5 rounded border-slate-300 accent-slate-900 cursor-pointer"
-                      />
-                    </td>
-                    <td className="max-w-[260px] px-4 py-3">
-                      <div className="flex items-center gap-1.5 font-medium text-slate-900">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          aria-label={`选择 ${tpl.name}`}
+                          checked={selectedIds.includes(tpl.id)}
+                          onChange={(event) => toggleSelected(tpl.id, event.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-slate-300 accent-slate-900 cursor-pointer"
+                        />
                         <FileStack className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                        {tpl.name}
-                      </div>
-                      <div className="mt-1 text-[11px] leading-relaxed text-slate-500">
-                        {tpl.description || "暂无描述"}
+                        <span className="font-medium text-slate-900">{tpl.name}</span>
                       </div>
                     </td>
-                    <td className="max-w-[300px] px-4 py-3">
-                      <div className="flex flex-wrap gap-1">
-                        {tpl.rules.slice(0, 3).map((rule) => (
-                          <Badge key={rule.id} tone={rule.severity === "block" ? "red" : "slate"}>
-                            {rule.name}
-                          </Badge>
-                        ))}
-                        {tpl.rules.length > 3 && (
-                          <Badge tone="slate">+{tpl.rules.length - 3}</Badge>
-                        )}
-                      </div>
-                      <div className="mt-1 text-[10px] text-slate-400">
-                        共 {tpl.rules.length} 条规则
-                      </div>
-                    </td>
-                    <td className="px-4 py-3">
-                      {used.length === 0 ? (
-                        <span className="text-[11px] text-slate-400">暂无产品使用</span>
-                      ) : (
-                        <div className="flex flex-wrap gap-1">
-                          {used.slice(0, 3).map((name) => (
-                            <Badge key={name} tone="green">
-                              {name}
-                            </Badge>
-                          ))}
-                          {used.length > 3 && <Badge tone="slate">+{used.length - 3}</Badge>}
-                        </div>
-                      )}
-                    </td>
+                    <td className="px-4 py-3 text-slate-700">{tpl.rules.length}</td>
+                    <td className="px-4 py-3 text-slate-700">{usedCount}</td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex flex-wrap items-center justify-end gap-0.5">
                         <Button
@@ -371,8 +338,8 @@ export function TemplatesTab({ ctx }: { ctx: TabCtx }) {
               })}
               {templates.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-12 text-center text-xs text-slate-400">
-                    暂无规则模板，点击右上角「新建」创建。
+                  <td colSpan={4} className="px-4 py-12 text-center text-xs text-slate-400">
+                    暂无规则模板
                   </td>
                 </tr>
               )}
@@ -384,10 +351,24 @@ export function TemplatesTab({ ctx }: { ctx: TabCtx }) {
   );
 }
 
-function TemplateEditPage({ ctx, template }: { ctx: TabCtx; template: RuleTemplate | undefined }) {
+function TemplateEditPage({
+  ctx,
+  template,
+  nestedRuleId,
+}: {
+  ctx: TabCtx;
+  template: RuleTemplate | undefined;
+  nestedRuleId?: string;
+}) {
   const isNew = !template;
-  const mode = isNew ? "edit" : (ctx.subpage?.mode ?? "view");
-  const readOnly = mode === "view";
+  const routeMode = ctx.subpage?.mode ?? "view";
+  const parentModeRef = useRef<"view" | "edit">(isNew ? "edit" : routeMode);
+  const isNested = Boolean(nestedRuleId);
+  if (!isNested) {
+    parentModeRef.current = isNew ? "edit" : routeMode;
+  }
+  const parentMode = isNested ? parentModeRef.current : isNew ? "edit" : routeMode;
+  const readOnly = parentMode === "view";
   const [draft, setDraft] = useState<RuleTemplate>(() =>
     template
       ? structuredClone(template)
@@ -408,7 +389,7 @@ function TemplateEditPage({ ctx, template }: { ctx: TabCtx; template: RuleTempla
   draftRef.current = draft;
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
-  const initialRef = useRef(draft);
+  const initialRef = useRef<RuleTemplate>(structuredClone(draft));
   const handlersRef = useRef<EditorGuard>({
     isDirty: () => false,
     save: () => false,
@@ -452,21 +433,32 @@ function TemplateEditPage({ ctx, template }: { ctx: TabCtx; template: RuleTempla
       });
       ctxRef.current.notify("已保存模板");
     }
+    draftRef.current = normalized;
+    initialRef.current = structuredClone(normalized);
+    setDraft(normalized);
     setLocalError(null);
     return true;
   };
+
   handlersRef.current = {
     isDirty: () => JSON.stringify(draftRef.current) !== JSON.stringify(initialRef.current),
     save: () => (readOnly ? false : persistDraft()),
     discard: () => {
-      setDraft(initialRef.current);
+      const next = structuredClone(initialRef.current);
+      draftRef.current = next;
+      setDraft(next);
       setAttemptedSave(false);
       setLocalError(null);
     },
   };
 
+  const nestedRule = nestedRuleId
+    ? draft.rules.find((rule) => rule.id === nestedRuleId)
+    : undefined;
+  const showingNested = Boolean(nestedRule);
+
   useEffect(() => {
-    if (readOnly) return;
+    if (readOnly || showingNested) return;
     ctxRef.current.registerEditor({
       isDirty: () => handlersRef.current.isDirty(),
       save: () => handlersRef.current.save(),
@@ -475,25 +467,22 @@ function TemplateEditPage({ ctx, template }: { ctx: TabCtx; template: RuleTempla
     return () => {
       ctxRef.current.registerEditor(null);
     };
-  }, [readOnly]);
+  }, [readOnly, showingNested]);
 
   const validation = validateTemplateDraft(draft);
   const errors = localError
     ? [localError, ...validation.errors.filter((e) => e !== localError)]
     : validation.errors;
-  const updateRule = (ruleId: string, patch: Partial<TemplateRule>) => {
-    setLocalError(null);
-    setDraft((current) => ({
-      ...current,
-      rules: current.rules.map((rule) => (rule.id === ruleId ? { ...rule, ...patch } : rule)),
-    }));
-  };
   const removeRule = (ruleId: string) => {
     setLocalError(null);
-    setDraft((current) => ({
-      ...current,
-      rules: current.rules.filter((rule) => rule.id !== ruleId),
-    }));
+    setDraft((current) => {
+      const nextRules = current.rules.filter((rule) => rule.id !== ruleId);
+      return {
+        ...current,
+        rules: nextRules,
+        ruleNumbers: buildTemplateRuleNumbers(nextRules),
+      };
+    });
   };
   const addRule = (number: number) => {
     const definition = qualityRuleDefinition(number);
@@ -509,8 +498,53 @@ function TemplateEditPage({ ctx, template }: { ctx: TabCtx; template: RuleTempla
       ruleNumbers: buildTemplateRuleNumbers([...current.rules, rule]),
     }));
   };
+  const saveNestedRule = (ruleId: string, nextRule: RuleEditable): boolean => {
+    const current = draftRef.current;
+    const nextRules = current.rules.map((rule) =>
+      rule.id === ruleId ? { ...rule, ...nextRule, id: rule.id } : rule
+    );
+    const nextDraft: RuleTemplate = {
+      ...current,
+      rules: nextRules,
+      ruleNumbers: buildTemplateRuleNumbers(nextRules),
+    };
+    draftRef.current = nextDraft;
+    setDraft(nextDraft);
+    if (template) {
+      const baseTemplate = ctxRef.current.data.templates.find((item) => item.id === template.id);
+      if (baseTemplate) {
+        const storedRules = baseTemplate.rules.map((rule) =>
+          rule.id === ruleId ? { ...rule, ...nextRule, id: rule.id } : rule
+        );
+        ctxRef.current.setData({
+          ...ctxRef.current.data,
+          templates: ctxRef.current.data.templates.map((item) =>
+            item.id === template.id
+              ? {
+                  ...item,
+                  rules: storedRules,
+                  ruleNumbers: buildTemplateRuleNumbers(storedRules),
+                }
+              : item
+          ),
+        });
+      }
+      const baselineRules = initialRef.current.rules.map((rule) =>
+        rule.id === ruleId ? { ...rule, ...nextRule, id: rule.id } : rule
+      );
+      initialRef.current = {
+        ...initialRef.current,
+        rules: baselineRules,
+        ruleNumbers: buildTemplateRuleNumbers(baselineRules),
+      };
+      ctxRef.current.notify("已保存规则");
+    } else {
+      setLocalError(null);
+    }
+    return true;
+  };
   const handleSave = () => {
-    if (mode !== "edit") return;
+    if (parentMode !== "edit") return;
     if (!handlersRef.current.save()) return;
     ctx.closeSubpage();
   };
@@ -522,26 +556,51 @@ function TemplateEditPage({ ctx, template }: { ctx: TabCtx; template: RuleTempla
     label: definition.name,
     description: definition.description,
   }));
+  const baseSubpageId = template ? `tpl:${template.id}` : "tpl:new";
+
+  if (nestedRule && nestedRuleId) {
+    const nestedMode: "view" | "edit" = routeMode;
+    const nestedLocked = readOnly;
+    return (
+      <RuleEditPanel
+        key={`${nestedRule.id}:${nestedMode}`}
+        title={`规则 · ${nestedRule.name}`}
+        mode={nestedMode}
+        rule={nestedRule}
+        locked={nestedLocked}
+        lockMessage={nestedLocked ? "模板为只读状态，不可修改或保存。" : undefined}
+        backLabel="返回模板"
+        onBack={() => ctx.openSubpage(baseSubpageId, parentMode)}
+        onEdit={
+          nestedMode === "view" && !nestedLocked
+            ? () => ctx.openSubpage(`${baseSubpageId}:rule:${nestedRule.id}`, "edit")
+            : undefined
+        }
+        onSave={(next) => saveNestedRule(nestedRule.id, next)}
+        onAfterSave={() => ctx.openSubpage(baseSubpageId, parentMode)}
+        registerEditor={ctx.registerEditor}
+      />
+    );
+  }
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto pr-1">
       <SubpageHeader
         title={isNew ? "模板 · 新建模板" : `模板 · ${template.name}`}
-        description="配置每条规则的名称、严重级别、生效范围与阈值参数；应用模板时名单类型会按产品归一。"
-        mode={mode}
+        mode={parentMode}
         onBack={ctx.closeSubpage}
         onEdit={
-          mode === "view" && template
+          parentMode === "view" && template
             ? () => ctx.openSubpage(`tpl:${template.id}`, "edit")
             : undefined
         }
-        onSave={mode === "edit" ? handleSave : undefined}
+        onSave={parentMode === "edit" ? handleSave : undefined}
         saveLabel={isNew ? "创建模板" : "保存"}
       />
 
       <div className="space-y-4">
         <section className={`${cardClass} p-4`}>
-          <SectionHeader title="模板信息" description="用于在规则页与模板列表中识别该规则组合。" />
+          <SectionHeader title="模板信息" />
           <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
             <Field label="模板名称" required>
               <input
@@ -567,7 +626,7 @@ function TemplateEditPage({ ctx, template }: { ctx: TabCtx; template: RuleTempla
               />
             </Field>
           </div>
-          {mode === "view" && (
+          {parentMode === "view" && (
             <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 text-[11px] text-slate-500">
               <span className="font-medium text-slate-600">使用该模板的产品：</span>
               {(template?.selectedByProductIds ?? []).length === 0 ? (
@@ -585,8 +644,7 @@ function TemplateEditPage({ ctx, template }: { ctx: TabCtx; template: RuleTempla
 
         <section className={`${cardClass} p-4`}>
           <SectionHeader
-            title="规则明细"
-            description={`共 ${draft.rules.length} 条规则；每条规则均可独立配置启用状态、严重级别、维度范围与阈值。`}
+            title="规则"
             actions={
               !readOnly && (
                 <div className="flex items-center gap-2">
@@ -607,157 +665,18 @@ function TemplateEditPage({ ctx, template }: { ctx: TabCtx; template: RuleTempla
               )
             }
           />
-          <div className="mt-3 space-y-3">
-            {draft.rules.length === 0 && (
-              <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-4 py-10 text-center">
-                <FileStack className="h-5 w-5 text-slate-300" />
-                <div className="text-xs font-medium text-slate-500">还没有规则</div>
-                <div className="text-[11px] text-slate-400">
-                  {readOnly
-                    ? "该模板暂未配置规则"
-                    : "从右上角「添加规则」选择规则类型，即可配置具体维度与阈值。"}
-                </div>
-              </div>
-            )}
-            {draft.rules.map((rule, index) => {
-              const definition = qualityRuleDefinition(rule.number);
-              return (
-                <div
-                  key={rule.id}
-                  className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <span className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[11px] font-semibold text-slate-600">
-                        {index + 1}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-xs font-semibold text-slate-900">
-                            {readOnly ? rule.name : "规则名称"}
-                          </span>
-                          {definition && (
-                            <Badge tone="blue">
-                              {definition.category} · {definition.name}
-                            </Badge>
-                          )}
-                        </div>
-                        <div className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
-                          {readOnly ? rule.description : definition?.description}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {!readOnly ? (
-                        <>
-                          <span className="text-[10px] text-slate-500">
-                            {rule.enabled ? "启用" : "停用"}
-                          </span>
-                          <Toggle
-                            label={`启用规则 ${definition?.name ?? rule.name}`}
-                            checked={rule.enabled}
-                            onChange={(next) => updateRule(rule.id, { enabled: next })}
-                          />
-                          <IconButton
-                            label={`删除规则 ${definition?.name ?? rule.name}`}
-                            tone="danger"
-                            onClick={() => removeRule(rule.id)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </IconButton>
-                        </>
-                      ) : (
-                        <Badge tone={rule.enabled ? "green" : "slate"}>
-                          {rule.enabled ? "启用" : "停用"}
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
-
-                  {readOnly ? (
-                    <div className="mt-3 space-y-2.5 border-t border-slate-100 pt-3">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {rule.severity === "block" ? (
-                          <Badge tone="red">阻断</Badge>
-                        ) : (
-                          <Badge tone="amber">提示</Badge>
-                        )}
-                        <Badge tone="slate">
-                          {rule.mode === "blacklist" ? "黑名单" : "白名单"}
-                        </Badge>
-                        {rule.number === 5 && rule.parameters.purityThreshold !== undefined && (
-                          <Badge tone="slate">
-                            中文占比 &gt; {Math.round(rule.parameters.purityThreshold * 100)}%
-                          </Badge>
-                        )}
-                        {rule.number === 7 && rule.parameters.maxBytes !== undefined && (
-                          <Badge tone="slate">最长 {rule.parameters.maxBytes} 字节</Badge>
-                        )}
-                      </div>
-                      <RuleScopeTags
-                        spaces={rule.spaces}
-                        contentLevels={rule.contentLevels}
-                        languages={rule.languages}
-                      />
-                    </div>
-                  ) : (
-                    <div className="mt-3 space-y-3 border-t border-slate-100 pt-3">
-                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                        <Field label="规则名称" required>
-                          <input
-                            aria-label={`规则名称 ${index + 1}`}
-                            value={rule.name}
-                            onChange={(event) => updateRule(rule.id, { name: event.target.value })}
-                            className={inputClass}
-                          />
-                        </Field>
-                        <Field label="规则说明">
-                          <input
-                            aria-label={`规则说明 ${index + 1}`}
-                            value={rule.description}
-                            onChange={(event) =>
-                              updateRule(rule.id, { description: event.target.value })
-                            }
-                            className={inputClass}
-                          />
-                        </Field>
-                      </div>
-                      <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
-                        <div className="space-y-1.5">
-                          <div className="text-[11px] font-medium text-slate-600">严重级别</div>
-                          <SeverityControl
-                            value={rule.severity}
-                            onChange={(severity) => updateRule(rule.id, { severity })}
-                          />
-                        </div>
-                        <div className="space-y-1.5">
-                          <div className="text-[11px] font-medium text-slate-600">
-                            名单类型（应用时按产品归一）
-                          </div>
-                          <ModeControl
-                            value={rule.mode}
-                            onChange={(modeValue) => updateRule(rule.id, { mode: modeValue })}
-                          />
-                        </div>
-                        {(rule.number === 5 || rule.number === 7) && (
-                          <RuleParamsEditor
-                            number={rule.number}
-                            parameters={rule.parameters}
-                            onChange={(parameters) => updateRule(rule.id, { parameters })}
-                          />
-                        )}
-                      </div>
-                      <RuleScopeEditor
-                        spaces={rule.spaces}
-                        contentLevels={rule.contentLevels}
-                        languages={rule.languages}
-                        onChange={(patch) => updateRule(rule.id, patch)}
-                      />
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+          <div className="mt-3 overflow-hidden rounded-xl border border-slate-200">
+            <RuleListTable
+              rules={draft.rules}
+              onView={(row) => ctx.openSubpage(`${baseSubpageId}:rule:${row.id}`, "view")}
+              onEdit={
+                readOnly
+                  ? undefined
+                  : (row) => ctx.openSubpage(`${baseSubpageId}:rule:${row.id}`, "edit")
+              }
+              onRemove={readOnly ? undefined : (row) => removeRule(row.id)}
+              emptyText="暂无规则"
+            />
           </div>
           {attemptedSave && errors.length > 0 && (
             <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-700">
