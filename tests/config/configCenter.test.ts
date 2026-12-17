@@ -166,10 +166,12 @@ describe("INV-17..20 automation", () => {
         name: "规则 0",
         description: "",
         enabled: true,
+        severity: "report",
         mode: "whitelist",
         spaces: ["界面"],
         contentLevels: ["按钮"],
         languages: ["zh-CN"],
+        parameters: {},
       },
       {
         id: "r2",
@@ -179,10 +181,12 @@ describe("INV-17..20 automation", () => {
         name: "规则 1",
         description: "",
         enabled: true,
+        severity: "block",
         mode: "whitelist",
         spaces: ["告警"],
         contentLevels: ["标题"],
         languages: ["en-US"],
+        parameters: {},
       },
     ];
     const saved = saveRuleWithProductMode(base, { ...base[0], mode: "blacklist" });

@@ -143,7 +143,121 @@ export type ProductRepoInfo = z.infer<typeof ProductRepoInfoSchema>;
 export const RuleModeSchema = z.enum(["whitelist", "blacklist"]);
 export type RuleMode = z.infer<typeof RuleModeSchema>;
 
+export const RuleSeveritySchema = z.enum(["block", "report"]);
+export type RuleSeverity = z.infer<typeof RuleSeveritySchema>;
+
+export const RuleParametersSchema = z.object({
+  maxBytes: z.number().int().min(1).optional(),
+  purityThreshold: z.number().min(0).max(1).optional(),
+});
+export type RuleParameters = z.infer<typeof RuleParametersSchema>;
+
 export const RULE_NUMBERS: readonly number[] = [0, 1, 2, 3, 4, 5, 6, 7];
+
+export interface QualityRuleDefinition {
+  number: number;
+  name: string;
+  description: string;
+  defaultSeverity: RuleSeverity;
+  category: "结构" | "完整性" | "一致性" | "可读性" | "长度";
+}
+
+/** 与翻译审核 Demo 对齐的 0–7 规则定义；number 仅作为稳定内部键，不在界面展示。 */
+export const QUALITY_RULE_DEFINITIONS: readonly QualityRuleDefinition[] = [
+  {
+    number: 0,
+    name: "文件结构",
+    description: "校验源文件列结构、空行、重复 key 与非法转义，避免导入后词典结构损坏。",
+    defaultSeverity: "report",
+    category: "结构",
+  },
+  {
+    number: 1,
+    name: "全部/部分缺译",
+    description: "检测英文基准缺译或目标语种为空；严格产品可配置为阻断。",
+    defaultSeverity: "report",
+    category: "完整性",
+  },
+  {
+    number: 2,
+    name: "占位符一致性",
+    description: "比对源文与译文中的 {name}、$" + "{name}、%s 等占位符集合，防止运行时格式化异常。",
+    defaultSeverity: "block",
+    category: "一致性",
+  },
+  {
+    number: 3,
+    name: "异常字符",
+    description: "检测控制字符、零宽字符与不可见 BOM 等异常字符。",
+    defaultSeverity: "block",
+    category: "可读性",
+  },
+  {
+    number: 4,
+    name: "连续空格",
+    description: "检测译文中的连续空格，避免界面文案排版异常。",
+    defaultSeverity: "report",
+    category: "可读性",
+  },
+  {
+    number: 5,
+    name: "翻译纯度",
+    description: "非中文语种中中文字符占比超过阈值时给出提示，用于发现漏译。",
+    defaultSeverity: "report",
+    category: "可读性",
+  },
+  {
+    number: 6,
+    name: "词条唯一性/实体消歧",
+    description: "发现重复源词条或同一实体多译，提示人工消歧。",
+    defaultSeverity: "report",
+    category: "一致性",
+  },
+  {
+    number: 7,
+    name: "字符长度限制",
+    description: "按词条 maxByte 校验 UTF-8 字节数，超出界面长度限制时提示。",
+    defaultSeverity: "report",
+    category: "长度",
+  },
+];
+
+export function qualityRuleDefinition(number: number): QualityRuleDefinition | undefined {
+  return QUALITY_RULE_DEFINITIONS.find((definition) => definition.number === number);
+}
+
+export const RULE_SPACE_OPTIONS = [
+  "界面",
+  "告警",
+  "设置",
+  "菜单",
+  "同步",
+  "鉴权",
+  "术语库",
+  "首页",
+] as const;
+
+export const RULE_CONTENT_LEVEL_OPTIONS = [
+  "按钮",
+  "提示语",
+  "标题",
+  "正文",
+  "菜单项",
+  "表头",
+  "错误消息",
+] as const;
+
+export const RULE_LANGUAGE_OPTIONS = ["en-US", "ru-RU", "es-ES", "fr-FR"] as const;
+
+export const RULE_LANGUAGE_LABELS: Readonly<Record<string, string>> = {
+  "en-US": "英语",
+  "ru-RU": "俄语",
+  "es-ES": "西班牙语",
+  "fr-FR": "法语",
+  "zh-CN": "中文",
+  "ja-JP": "日语",
+  "de-DE": "德语",
+};
 
 export const ProductRuleSchema = z.object({
   id: z.string().min(1),
@@ -153,10 +267,12 @@ export const ProductRuleSchema = z.object({
   name: z.string().min(1),
   description: z.string().default(""),
   enabled: z.boolean(),
+  severity: RuleSeveritySchema.default("report"),
   mode: RuleModeSchema,
   spaces: z.array(z.string()),
   contentLevels: z.array(z.string()),
   languages: z.array(z.string()),
+  parameters: RuleParametersSchema.default({}),
 });
 export type ProductRule = z.infer<typeof ProductRuleSchema>;
 
@@ -169,6 +285,7 @@ export const RuleTemplateSchema = z.object({
   selectedByProductIds: z.array(z.string()).optional(),
 });
 export type RuleTemplate = z.infer<typeof RuleTemplateSchema>;
+export type TemplateRule = RuleTemplate["rules"][number];
 
 export const AutomationScriptSchema = z.object({
   id: z.string().min(1),
@@ -188,8 +305,10 @@ export const AutomationScripts: readonly AutomationScript[] = [
   { id: "script-sync-fallback", label: "同步和兜底提交", needsProduct: true, channel: "sync" },
 ];
 
-export const CadenceSchema = z.enum(["daily", "weekly", "monthly", "once"]);
+export const CadenceSchema = z.enum(["daily", "weekday", "weekly", "monthly", "custom"]);
 export type Cadence = z.infer<typeof CadenceSchema>;
+
+export const DEFAULT_TIMEZONE = "Asia/Shanghai";
 
 export const AutomationTaskSchema = z.object({
   id: z.string().min(1),
@@ -199,7 +318,11 @@ export const AutomationTaskSchema = z.object({
   scriptId: z.string().min(1),
   productIds: z.array(z.string()),
   cadence: CadenceSchema,
+  weekday: z.number().int().min(1).max(7).optional(),
+  monthDay: z.number().int().min(1).max(31).optional(),
+  customSchedule: z.string().default(""),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "时间必须是 HH:mm"),
+  timezone: z.string().min(1).default(DEFAULT_TIMEZONE),
   params: z.array(z.object({ key: z.string(), value: z.string() })),
 });
 export type AutomationTask = z.infer<typeof AutomationTaskSchema>;

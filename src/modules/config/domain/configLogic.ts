@@ -5,13 +5,22 @@ import {
   type ConfigDepartment,
   type ConfigTabId,
   type ConfigUser,
+  DEFAULT_TIMEZONE,
   EMPTY_GRANT,
   MENU_TREE,
   type PermissionGrant,
   type ProductRepoInfo,
   type ProductRule,
+  QUALITY_RULE_DEFINITIONS,
+  qualityRuleDefinition,
+  RULE_CONTENT_LEVEL_OPTIONS,
+  RULE_LANGUAGE_LABELS,
+  RULE_LANGUAGE_OPTIONS,
+  RULE_SPACE_OPTIONS,
   type RuleMode,
+  type RuleSeverity,
   type RuleTemplate,
+  type TemplateRule,
   VECTOR_SCENE_KEYS,
   type VectorBase,
   type VectorScene,
@@ -164,19 +173,74 @@ export function saveRuleWithProductMode(
   return normalized.map((r) => (r.id === draft.id ? draft : r));
 }
 
+function sameRuleScope(a: ProductRule | TemplateRule, b: ProductRule | TemplateRule): boolean {
+  const sorted = (items: readonly string[]) => [...items].sort().join("|");
+  return (
+    a.enabled === b.enabled &&
+    a.severity === b.severity &&
+    a.mode === b.mode &&
+    a.parameters.maxBytes === b.parameters.maxBytes &&
+    a.parameters.purityThreshold === b.parameters.purityThreshold &&
+    sorted(a.spaces) === sorted(b.spaces) &&
+    sorted(a.contentLevels) === sorted(b.contentLevels) &&
+    sorted(a.languages) === sorted(b.languages)
+  );
+}
+
 export function deriveTemplateUsage(
   templates: readonly RuleTemplate[],
   rules: readonly ProductRule[]
 ): RuleTemplate[] {
+  const byProduct = new Map<string, ProductRule[]>();
+  for (const rule of rules) {
+    const list = byProduct.get(rule.productId) ?? [];
+    list.push(rule);
+    byProduct.set(rule.productId, list);
+  }
   return templates.map((tpl) => {
     const selected = new Set<string>();
-    for (const rule of rules) {
-      if (tpl.ruleNumbers.includes(rule.number)) {
-        selected.add(rule.productId);
+    if (tpl.rules.length > 0) {
+      for (const [productId, productRules] of byProduct) {
+        const matches = tpl.rules.every((templateRule) => {
+          const productRule = productRules.find((r) => r.number === templateRule.number);
+          return productRule ? sameRuleScope(productRule, templateRule) : false;
+        });
+        if (matches) selected.add(productId);
       }
     }
     return { ...tpl, selectedByProductIds: Array.from(selected) };
   });
+}
+
+export function applyTemplateToProductRules(
+  rules: readonly ProductRule[],
+  template: RuleTemplate,
+  productId: string,
+  branch: string
+): ProductRule[] {
+  const existingProduct = rules.filter((r) => r.productId === productId && r.branch === branch);
+  const mode: RuleMode = existingProduct[0]?.mode ?? "whitelist";
+  const tplRules: ProductRule[] = template.rules.map((rule) => ({
+    ...rule,
+    id: `rule-${productId}-${rule.number}`,
+    productId,
+    branch,
+    mode,
+    spaces: [...rule.spaces],
+    contentLevels: [...rule.contentLevels],
+    languages: [...rule.languages],
+    parameters: { ...rule.parameters },
+  }));
+  const tplNumbers = new Set(template.rules.map((rule) => rule.number));
+  const kept = rules
+    .filter(
+      (rule) =>
+        !(rule.productId === productId && rule.branch === branch && tplNumbers.has(rule.number))
+    )
+    .map((rule) =>
+      rule.productId === productId && rule.branch === branch ? { ...rule, mode } : rule
+    );
+  return [...kept, ...tplRules];
 }
 
 export function nextCopyName(baseName: string, existingNames: readonly string[]): string {
@@ -297,22 +361,51 @@ function mergeTemplateRules(
   return Array.from(map.values());
 }
 
+export interface AutomationTaskValidationInput {
+  name?: string;
+  scriptId: string;
+  productIds: string[];
+  params: { key: string; value: string }[];
+  cadence?: Cadence;
+  weekday?: number;
+  monthDay?: number;
+  customSchedule?: string;
+  time?: string;
+  timezone?: string;
+}
+
 export function validateAutomationTask(
-  task: {
-    scriptId: string;
-    productIds: string[];
-    params: { key: string; value: string }[];
-    time?: string;
-  },
+  task: AutomationTaskValidationInput,
   archivedProductIds: readonly string[] = []
 ): { ok: boolean; errors: string[] } {
   const errors: string[] = [];
+  if (task.name !== undefined && task.name.trim().length === 0) {
+    errors.push("请填写任务名称");
+  }
   const script = AutomationScripts.find((s) => s.id === task.scriptId);
   if (!script) errors.push("未知脚本");
   const keys = task.params.map((p) => p.key.trim()).filter(Boolean);
   if (new Set(keys).size !== keys.length) errors.push("参数 key 重复");
   if (task.time !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(task.time)) {
     errors.push("执行时间必须是 HH:mm");
+  }
+  if (task.timezone !== undefined && task.timezone.trim().length === 0) {
+    errors.push("请选择时区");
+  }
+  if (
+    task.cadence === "weekly" &&
+    (task.weekday === undefined || task.weekday < 1 || task.weekday > 7)
+  ) {
+    errors.push("请选择每周执行日");
+  }
+  if (
+    task.cadence === "monthly" &&
+    (task.monthDay === undefined || task.monthDay < 1 || task.monthDay > 31)
+  ) {
+    errors.push("每月执行日必须在 1–31 之间");
+  }
+  if (task.cadence === "custom" && !task.customSchedule?.trim()) {
+    errors.push("请填写自定义重复规则");
   }
   if (script?.needsProduct && task.productIds.length === 0) errors.push("该脚本需要至少一个产品");
   if (script?.channel === "sync" && task.productIds.some((id) => archivedProductIds.includes(id))) {
@@ -501,48 +594,361 @@ export function makeSeedProductRepoInfos(): ProductRepoInfo[] {
   }));
 }
 
-export function makeSeedRules(): ProductRule[] {
-  const products = listProductNodes().slice(0, 6);
-  const spaces = ["界面", "告警", "设置"];
-  const contentLevels = ["按钮", "提示语", "标题"];
-  const languages = ["zh-CN", "en-US", "ja-JP", "de-DE"];
-  return products.map((p, pi) => ({
-    id: `rule-${p.id}-0`,
-    productId: p.id,
-    branch: p.name,
-    number: pi % 8,
-    name: `规则 ${pi % 8}`,
-    description: `${p.name} 基础可信度规则`,
+const STRICT_RULE_PRODUCT_IDS = new Set<string>([
+  "prod-develop",
+  "prod-mon-cn-1120",
+  "prod-cloud",
+  "prod-overseas-all",
+  "prod-gateway",
+]);
+
+const ALL_SPACES: string[] = [...RULE_SPACE_OPTIONS];
+const ALL_CONTENT_LEVELS: string[] = [...RULE_CONTENT_LEVEL_OPTIONS];
+const ALL_LANGUAGES: string[] = [...RULE_LANGUAGE_OPTIONS];
+
+function rotate<T>(items: readonly T[], offset: number): T[] {
+  if (items.length === 0) return [];
+  const safeOffset = ((offset % items.length) + items.length) % items.length;
+  return [...items.slice(safeOffset), ...items.slice(0, safeOffset)];
+}
+
+export function defaultRuleParameters(number: number): ProductRule["parameters"] {
+  if (number === 5) return { purityThreshold: 0.3 };
+  if (number === 7) return { maxBytes: 120 };
+  return {};
+}
+
+export function makeTemplateRule(
+  number: number,
+  id: string,
+  overrides: Partial<Omit<TemplateRule, "id" | "number">> = {}
+): TemplateRule {
+  const definition = qualityRuleDefinition(number);
+  if (!definition) {
+    throw new Error(`未知规则类型：${number}`);
+  }
+  return {
+    id,
+    number,
+    name: definition.name,
+    description: definition.description,
     enabled: true,
+    severity: definition.defaultSeverity,
     mode: "whitelist",
-    spaces: [spaces[pi % spaces.length]],
-    contentLevels: [contentLevels[pi % contentLevels.length]],
-    languages: [languages[pi % languages.length]],
+    spaces: [...ALL_SPACES],
+    contentLevels: [...ALL_CONTENT_LEVELS],
+    languages: [...ALL_LANGUAGES],
+    parameters: defaultRuleParameters(number),
+    ...overrides,
+  };
+}
+
+export function makeProductRule(
+  number: number,
+  productId: string,
+  branch: string,
+  overrides: Partial<Omit<ProductRule, "id" | "productId" | "branch" | "number">> = {}
+): ProductRule {
+  const base = makeTemplateRule(number, `rule-${productId}-${number}`, overrides);
+  return { ...base, productId, branch };
+}
+
+export function buildTemplateRuleNumbers(rules: readonly TemplateRule[]): number[] {
+  return Array.from(new Set(rules.map((rule) => rule.number))).sort((a, b) => a - b);
+}
+
+export function validateTemplateDraft(template: RuleTemplate): { ok: boolean; errors: string[] } {
+  const errors: string[] = [];
+  if (!template.name.trim()) errors.push("请填写模板名称");
+  if (template.rules.length === 0) errors.push("模板至少需要一条规则");
+  const seen = new Set<number>();
+  for (const rule of template.rules) {
+    const label =
+      rule.name.trim() || qualityRuleDefinition(rule.number)?.name || `规则 ${rule.number}`;
+    if (!rule.name.trim()) errors.push(`${label}：请填写规则名称`);
+    if (seen.has(rule.number)) errors.push(`${label}：规则重复`);
+    seen.add(rule.number);
+    if (rule.spaces.length === 0) errors.push(`${label}：至少选择一个空间维度`);
+    if (rule.contentLevels.length === 0) errors.push(`${label}：至少选择一个内容层级`);
+    if (rule.languages.length === 0) errors.push(`${label}：至少选择一个语种`);
+    if (rule.number === 5) {
+      const threshold = rule.parameters.purityThreshold;
+      if (threshold === undefined || Number.isNaN(threshold) || threshold < 0 || threshold > 1) {
+        errors.push(`${label}：中文占比阈值必须在 0–1 之间`);
+      }
+    }
+    if (rule.number === 7) {
+      const maxBytes = rule.parameters.maxBytes;
+      if (maxBytes === undefined || !Number.isInteger(maxBytes) || maxBytes < 1) {
+        errors.push(`${label}：最大字节数必须为正整数`);
+      }
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+export function normalizeTemplateDraft(template: RuleTemplate): RuleTemplate {
+  const rules = template.rules.map((rule) => ({
+    ...rule,
+    name: rule.name.trim(),
+    description: rule.description.trim(),
+    spaces: [...rule.spaces],
+    contentLevels: [...rule.contentLevels],
+    languages: [...rule.languages],
+    parameters: { ...rule.parameters },
   }));
+  return {
+    id: template.id,
+    name: template.name.trim(),
+    description: template.description.trim(),
+    ruleNumbers: buildTemplateRuleNumbers(rules),
+    rules,
+  };
+}
+
+const TEMPLATE_MATCH_PRODUCT: Readonly<Record<string, string>> = {
+  "prod-mon-620": "tpl-minimal",
+  "prod-ems-overseas": "tpl-terminology",
+  "prod-ai-vision": "tpl-ui-baseline",
+  "prod-bzt": "tpl-alarm-strict",
+};
+
+export function makeSeedRules(): ProductRule[] {
+  const products = listProductNodes();
+  const templates = makeSeedTemplates();
+  return products.flatMap((product, productIndex) => {
+    const strict = STRICT_RULE_PRODUCT_IDS.has(product.id);
+    const mode: RuleMode = product.id === "prod-toolbox" ? "blacklist" : "whitelist";
+    const baseSpaces = rotate(RULE_SPACE_OPTIONS, productIndex).slice(0, 6);
+    const baseLevels = rotate(RULE_CONTENT_LEVEL_OPTIONS, productIndex).slice(0, 5);
+    const matchedTemplate = templates.find((tpl) => tpl.id === TEMPLATE_MATCH_PRODUCT[product.id]);
+    return QUALITY_RULE_DEFINITIONS.map((definition) => {
+      const severity: RuleSeverity =
+        definition.number === 1 && strict ? "block" : definition.defaultSeverity;
+      let spaces = baseSpaces;
+      let contentLevels = baseLevels;
+      if (definition.number === 4) {
+        spaces = baseSpaces.filter((space) => space !== "术语库" && space !== "鉴权");
+        contentLevels = baseLevels.filter((level) => level !== "正文" && level !== "错误消息");
+      }
+      if (definition.number === 7) {
+        spaces = baseSpaces.filter((space) => space !== "术语库");
+        contentLevels = baseLevels.filter((level) => level !== "正文");
+      }
+      if (spaces.length === 0) spaces = baseSpaces;
+      if (contentLevels.length === 0) contentLevels = baseLevels;
+      const parameters =
+        definition.number === 5
+          ? { purityThreshold: strict ? 0.2 : 0.3 }
+          : definition.number === 7
+            ? { maxBytes: strict ? 80 : 120 }
+            : {};
+      const baseRule = makeProductRule(definition.number, product.id, product.name, {
+        name: definition.name,
+        description: definition.description,
+        enabled: true,
+        severity,
+        mode,
+        spaces: [...spaces],
+        contentLevels: [...contentLevels],
+        languages: [...ALL_LANGUAGES],
+        parameters,
+      });
+      const templateRule = matchedTemplate?.rules.find((rule) => rule.number === definition.number);
+      if (!templateRule) return baseRule;
+      return {
+        ...baseRule,
+        name: templateRule.name,
+        description: templateRule.description,
+        enabled: templateRule.enabled,
+        severity: templateRule.severity,
+        mode,
+        spaces: [...templateRule.spaces],
+        contentLevels: [...templateRule.contentLevels],
+        languages: [...templateRule.languages],
+        parameters: { ...templateRule.parameters },
+      };
+    });
+  });
 }
 
 export function makeSeedTemplates(): RuleTemplate[] {
+  const uiSpaces = ["界面", "菜单", "设置"];
+  const uiLevels = ["按钮", "标题", "提示语", "表头"];
+  const alertSpaces = ["告警"];
+  const alertLevels = ["标题", "提示语", "错误消息"];
+
+  const uiBaselineRules: TemplateRule[] = [
+    makeTemplateRule(0, "tpl-ui-baseline-rule-0", {
+      severity: "report",
+      spaces: [...ALL_SPACES],
+      contentLevels: [...ALL_CONTENT_LEVELS],
+    }),
+    makeTemplateRule(1, "tpl-ui-baseline-rule-1", {
+      severity: "report",
+      spaces: uiSpaces,
+      contentLevels: uiLevels,
+    }),
+    makeTemplateRule(2, "tpl-ui-baseline-rule-2", {
+      severity: "block",
+      spaces: uiSpaces,
+      contentLevels: uiLevels,
+    }),
+    makeTemplateRule(3, "tpl-ui-baseline-rule-3", {
+      severity: "block",
+      spaces: uiSpaces,
+      contentLevels: uiLevels,
+    }),
+    makeTemplateRule(4, "tpl-ui-baseline-rule-4", {
+      severity: "report",
+      spaces: uiSpaces,
+      contentLevels: uiLevels,
+    }),
+    makeTemplateRule(5, "tpl-ui-baseline-rule-5", {
+      severity: "report",
+      spaces: uiSpaces,
+      contentLevels: uiLevels,
+      parameters: { purityThreshold: 0.3 },
+    }),
+    makeTemplateRule(7, "tpl-ui-baseline-rule-7", {
+      severity: "report",
+      spaces: uiSpaces,
+      contentLevels: uiLevels,
+      parameters: { maxBytes: 120 },
+    }),
+  ];
+
+  const alarmStrictRules: TemplateRule[] = [
+    makeTemplateRule(0, "tpl-alarm-strict-rule-0", {
+      severity: "report",
+      spaces: [...ALL_SPACES],
+      contentLevels: [...ALL_CONTENT_LEVELS],
+    }),
+    makeTemplateRule(1, "tpl-alarm-strict-rule-1", {
+      severity: "block",
+      spaces: alertSpaces,
+      contentLevels: alertLevels,
+    }),
+    makeTemplateRule(2, "tpl-alarm-strict-rule-2", {
+      severity: "block",
+      spaces: alertSpaces,
+      contentLevels: alertLevels,
+    }),
+    makeTemplateRule(3, "tpl-alarm-strict-rule-3", {
+      severity: "block",
+      spaces: alertSpaces,
+      contentLevels: alertLevels,
+    }),
+    makeTemplateRule(4, "tpl-alarm-strict-rule-4", {
+      severity: "report",
+      spaces: alertSpaces,
+      contentLevels: alertLevels,
+    }),
+    makeTemplateRule(5, "tpl-alarm-strict-rule-5", {
+      severity: "report",
+      spaces: alertSpaces,
+      contentLevels: alertLevels,
+      parameters: { purityThreshold: 0.2 },
+    }),
+    makeTemplateRule(7, "tpl-alarm-strict-rule-7", {
+      severity: "report",
+      spaces: alertSpaces,
+      contentLevels: alertLevels,
+      parameters: { maxBytes: 80 },
+    }),
+  ];
+
+  const terminologyRules: TemplateRule[] = [
+    makeTemplateRule(1, "tpl-terminology-rule-1", {
+      severity: "report",
+      spaces: [...ALL_SPACES],
+      contentLevels: [...ALL_CONTENT_LEVELS],
+    }),
+    makeTemplateRule(4, "tpl-terminology-rule-4", {
+      severity: "report",
+      spaces: [...ALL_SPACES],
+      contentLevels: [...ALL_CONTENT_LEVELS],
+    }),
+    makeTemplateRule(5, "tpl-terminology-rule-5", {
+      severity: "report",
+      spaces: [...ALL_SPACES],
+      contentLevels: [...ALL_CONTENT_LEVELS],
+      parameters: { purityThreshold: 0.3 },
+    }),
+    makeTemplateRule(6, "tpl-terminology-rule-6", {
+      severity: "report",
+      spaces: [...ALL_SPACES],
+      contentLevels: [...ALL_CONTENT_LEVELS],
+    }),
+  ];
+
+  const minimalRules: TemplateRule[] = [
+    makeTemplateRule(2, "tpl-minimal-rule-2", {
+      severity: "block",
+      spaces: [...ALL_SPACES],
+      contentLevels: [...ALL_CONTENT_LEVELS],
+    }),
+    makeTemplateRule(3, "tpl-minimal-rule-3", {
+      severity: "block",
+      spaces: [...ALL_SPACES],
+      contentLevels: [...ALL_CONTENT_LEVELS],
+    }),
+    makeTemplateRule(7, "tpl-minimal-rule-7", {
+      severity: "report",
+      spaces: [...ALL_SPACES],
+      contentLevels: [...ALL_CONTENT_LEVELS],
+      parameters: { maxBytes: 120 },
+    }),
+  ];
+
   return [
     {
-      id: "tpl-ui-basic",
-      name: "界面基础模板",
-      description: "覆盖界面类基础词条",
-      ruleNumbers: [0, 1],
-      rules: [
-        {
-          id: "tpl-rule-0",
-          number: 0,
-          name: "规则 0",
-          description: "界面规则",
-          enabled: true,
-          mode: "whitelist",
-          spaces: ["界面"],
-          contentLevels: ["按钮"],
-          languages: ["zh-CN"],
-        },
-      ],
+      id: "tpl-ui-baseline",
+      name: "界面文案基线",
+      description: "适用于界面、菜单与设置类文案；阻断占位符与异常字符，其余问题提示处理。",
+      ruleNumbers: buildTemplateRuleNumbers(uiBaselineRules),
+      rules: uiBaselineRules,
+    },
+    {
+      id: "tpl-alarm-strict",
+      name: "告警与错误消息（严格）",
+      description: "告警与错误消息必须完整且占位符一致；缺译、异常字符与超出长度上限均阻断。",
+      ruleNumbers: buildTemplateRuleNumbers(alarmStrictRules),
+      rules: alarmStrictRules,
+    },
+    {
+      id: "tpl-terminology",
+      name: "术语与实体消歧",
+      description: "用于术语库与翻译审查场景；重点关注缺译、翻译纯度、连续空格与词条唯一性。",
+      ruleNumbers: buildTemplateRuleNumbers(terminologyRules),
+      rules: terminologyRules,
+    },
+    {
+      id: "tpl-minimal",
+      name: "轻量发布门禁",
+      description: "仅保留占位符、异常字符与字符长度校验，适合快速迭代产品。",
+      ruleNumbers: buildTemplateRuleNumbers(minimalRules),
+      rules: minimalRules,
     },
   ];
+}
+
+export function makeNewTaskDraft(): ConfigCenterData["tasks"][number] {
+  return {
+    id: "",
+    name: "",
+    description: "",
+    enabled: true,
+    scriptId: "script-glossary-check",
+    productIds: [],
+    cadence: "daily",
+    weekday: 1,
+    monthDay: 1,
+    customSchedule: "",
+    time: "02:00",
+    timezone: DEFAULT_TIMEZONE,
+    params: [],
+  };
 }
 
 export function makeSeedTasks(): ConfigCenterData["tasks"] {
@@ -550,27 +956,65 @@ export function makeSeedTasks(): ConfigCenterData["tasks"] {
     {
       id: "task-glossary-nightly",
       name: "夜间术语检查",
-      description: "只写术语检查与索引派生状态",
+      description: "只写术语检查与索引派生状态，不改译文、不提交。",
       enabled: true,
       scriptId: "script-glossary-check",
       productIds: [],
       cadence: "daily",
+      weekday: 1,
+      monthDay: 1,
+      customSchedule: "",
       time: "02:00",
+      timezone: DEFAULT_TIMEZONE,
       params: [{ key: "batch", value: "50" }],
     },
     {
       id: "task-sync-nightly",
       name: "夜间同步兜底",
-      description: "仅对活跃产品执行同步与兜底提交",
+      description: "仅对活跃产品执行同步与兜底提交，冲突时挂起。",
       enabled: true,
       scriptId: "script-sync-fallback",
       productIds: ["prod-develop"],
       cadence: "daily",
+      weekday: 1,
+      monthDay: 1,
+      customSchedule: "",
       time: "03:00",
+      timezone: DEFAULT_TIMEZONE,
       params: [
         { key: "strategy", value: "A" },
         { key: "chunk", value: "20" },
       ],
+    },
+    {
+      id: "task-glossary-weekly",
+      name: "周一全量术语检查",
+      description: "每周一凌晨执行全量术语检查与索引刷新。",
+      enabled: true,
+      scriptId: "script-glossary-check",
+      productIds: [],
+      cadence: "weekly",
+      weekday: 1,
+      monthDay: 1,
+      customSchedule: "",
+      time: "02:30",
+      timezone: DEFAULT_TIMEZONE,
+      params: [{ key: "scope", value: "all" }],
+    },
+    {
+      id: "task-sync-monthly",
+      name: "月度同步巡检",
+      description: "每月对监控产品执行一次同步巡检与兜底提交。",
+      enabled: false,
+      scriptId: "script-sync-fallback",
+      productIds: ["prod-mon-cn-1120"],
+      cadence: "monthly",
+      weekday: 1,
+      monthDay: 1,
+      customSchedule: "",
+      time: "04:00",
+      timezone: DEFAULT_TIMEZONE,
+      params: [],
     },
   ];
 }
@@ -637,24 +1081,43 @@ export function makeSeedVectorScenes(): VectorScene[] {
   ];
 }
 
+const SAMPLE_ENTRY_TERMS = [
+  "确认修改",
+  "设备连接已断开，请检查网关状态",
+  "检测到词条基线冲突，请先合并后再提交",
+  "会话已过期，请重新登录",
+  "母线实时电压采样超过上限",
+  "启动失败，请检查配置文件",
+  "操作成功",
+  "正在同步词条",
+  "无法连接到服务器",
+  "新建模板",
+  "搜索术语",
+  "请选择目标语种",
+];
+
 export function makeSeedSampleEntries(): ConfigCenterData["sampleEntries"] {
-  const products = listProductNodes().slice(0, 6);
-  const spaces = ["界面", "告警", "设置"];
-  const contentLevels = ["按钮", "提示语", "标题"];
-  const languages = ["zh-CN", "en-US", "ja-JP", "de-DE"];
+  const products = listProductNodes();
   const entries: ConfigCenterData["sampleEntries"] = [];
-  for (const p of products) {
-    for (let i = 0; i < 12; i += 1) {
-      entries.push({
-        id: `sample-${p.id}-${i}`,
-        term: `词条 ${i}`,
-        productId: p.id,
-        space: spaces[i % spaces.length],
-        contentLevel: contentLevels[i % contentLevels.length],
-        language: languages[i % languages.length],
+  products.forEach((product, productIndex) => {
+    RULE_SPACE_OPTIONS.forEach((space, spaceIndex) => {
+      RULE_CONTENT_LEVEL_OPTIONS.forEach((contentLevel, levelIndex) => {
+        RULE_LANGUAGE_OPTIONS.forEach((language, languageIndex) => {
+          const termIndex =
+            (productIndex + spaceIndex * 3 + levelIndex * 5 + languageIndex) %
+            SAMPLE_ENTRY_TERMS.length;
+          entries.push({
+            id: `sample-${product.id}-${spaceIndex}-${levelIndex}-${languageIndex}`,
+            term: `${SAMPLE_ENTRY_TERMS[termIndex]}（${space} · ${contentLevel}）`,
+            productId: product.id,
+            space,
+            contentLevel,
+            language,
+          });
+        });
       });
-    }
-  }
+    });
+  });
   return entries;
 }
 
@@ -695,12 +1158,67 @@ export function productName(productId: string): string {
   return node?.name ?? productId;
 }
 
+export const CADENCE_OPTIONS: readonly { value: Cadence; label: string; hint: string }[] = [
+  { value: "daily", label: "每天", hint: "每日固定时间执行" },
+  { value: "weekday", label: "工作日", hint: "周一至周五执行" },
+  { value: "weekly", label: "每周", hint: "每周指定一天执行" },
+  { value: "monthly", label: "每月", hint: "每月指定日期执行" },
+  { value: "custom", label: "自定义", hint: "用文字描述执行频率" },
+];
+
+export const WEEKDAY_OPTIONS: readonly { value: number; label: string }[] = [
+  { value: 1, label: "周一" },
+  { value: 2, label: "周二" },
+  { value: 3, label: "周三" },
+  { value: 4, label: "周四" },
+  { value: 5, label: "周五" },
+  { value: 6, label: "周六" },
+  { value: 7, label: "周日" },
+];
+
+export const TIMEZONE_OPTIONS: readonly { value: string; label: string; offset: string }[] = [
+  { value: "Asia/Shanghai", label: "Asia/Shanghai", offset: "UTC+08:00" },
+  { value: "Asia/Tokyo", label: "Asia/Tokyo", offset: "UTC+09:00" },
+  { value: "UTC", label: "UTC", offset: "UTC+00:00" },
+  { value: "Europe/London", label: "Europe/London", offset: "UTC+00:00" },
+  { value: "America/New_York", label: "America/New_York", offset: "UTC-05:00" },
+];
+
 export function cadenceLabel(cadence: Cadence): string {
-  return cadence === "daily"
-    ? "每天"
-    : cadence === "weekly"
-      ? "每周"
-      : cadence === "monthly"
-        ? "每月"
-        : "一次性";
+  return CADENCE_OPTIONS.find((option) => option.value === cadence)?.label ?? cadence;
 }
+
+export function weekdayLabel(weekday: number): string {
+  return WEEKDAY_OPTIONS.find((option) => option.value === weekday)?.label ?? `周${weekday}`;
+}
+
+export function timezoneLabel(timezone: string): string {
+  const option = TIMEZONE_OPTIONS.find((item) => item.value === timezone);
+  return option ? `${option.label} (${option.offset})` : timezone;
+}
+
+export function describeSchedule(
+  task: Pick<
+    ConfigCenterData["tasks"][number],
+    "cadence" | "time" | "weekday" | "monthDay" | "customSchedule" | "timezone"
+  >
+): string {
+  const repeat =
+    task.cadence === "daily"
+      ? "每天"
+      : task.cadence === "weekday"
+        ? "工作日"
+        : task.cadence === "weekly"
+          ? `每${weekdayLabel(task.weekday ?? 1)}`
+          : task.cadence === "monthly"
+            ? `每月 ${task.monthDay ?? 1} 日`
+            : task.customSchedule?.trim() || "自定义";
+  return `${repeat} · ${task.time} · ${task.timezone}`;
+}
+
+export function ruleLanguageLabel(language: string): string {
+  const label = RULE_LANGUAGE_LABELS[language];
+  return label ? `${label} (${language})` : language;
+}
+
+export { QUALITY_RULE_DEFINITIONS, qualityRuleDefinition };

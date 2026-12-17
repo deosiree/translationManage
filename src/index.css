@@ -17,3 +17,63 @@
     @apply bg-slate-50 text-slate-900 antialiased;
   }
 }
+
+@keyframes config-popover-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes config-modal-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes config-hitstop {
+  0% {
+    opacity: 0.55;
+    transform: translateY(4px) scale(0.996);
+    filter: saturate(0.85);
+  }
+  60% {
+    opacity: 0.96;
+    transform: translateY(0) scale(1);
+    filter: saturate(1);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: saturate(1);
+  }
+}
+
+.config-popover-enter {
+  animation: config-popover-enter 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.config-modal-enter {
+  animation: config-modal-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.config-hitstop {
+  animation: config-hitstop 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .config-popover-enter,
+  .config-modal-enter,
+  .config-hitstop {
+    animation: none;
+  }
+}

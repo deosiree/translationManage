@@ -1,11 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { RotateCcw, Server, ShieldCheck, UserCog } from "lucide-react";
+import { Database, RotateCcw, Server, ShieldCheck, UserCog } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { type MockPresetAccount, useAuthStore } from "@/modules/auth";
 import { type BusinessModuleName, env, type ProviderType } from "@/shared/config/env";
 import { useRuntimeConfigStore } from "@/shared/config/runtimeConfig";
 import { listMockStores, resetAllMockStores, resetMockStoreByKey } from "@/shared/mock/storage";
 import { ensureMockStoresRegistered } from "../adapters";
+import { Badge, Button, cardClass, PageHeader, SectionHeader, tableHeadClass } from "./ConfigUi";
 
 const MODULE_LABELS: readonly { key: BusinessModuleName; label: string }[] = [
   { key: "dashboard", label: "首页" },
@@ -111,108 +112,119 @@ export function EnvironmentConfigPanel() {
     showNotice(`已切换体验身份为：${labelMap[preset]}`);
   }
 
+  const identityPresets: readonly { preset: MockPresetAccount; label: string }[] = [
+    { preset: "admin", label: "切为管理员" },
+    { preset: "reviewer", label: "切为跨部门审核员" },
+    { preset: "translator", label: "切为普通译员" },
+    { preset: "businessUser", label: "切为普通业务用户" },
+    { preset: "readOnlyAuditor", label: "切为测试科只读" },
+  ];
+
   return (
-    <div className="space-y-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1">
+      <PageHeader
+        eyebrow="开发 · 环境与数据源"
+        title="环境配置"
+        description="仅在开发环境可用；控制业务 Mock 开关、模块级数据源与本地种子数据重置。"
+        actions={
+          <Badge tone={mockEnabled ? "blue" : "amber"}>
+            {mockEnabled ? "Mock 已开启" : "已切换 Go 接口"}
+          </Badge>
+        }
+      />
+
       {notice && (
         <div
           role="status"
-          className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700"
+          className="config-popover-enter rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700"
         >
           {notice}
         </div>
       )}
 
-      <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold text-slate-900">业务 Mock 数据开关</span>
-              <span
-                className={`rounded-full px-2 py-0.5 text-[11px] font-medium border ${
-                  mockEnabled
-                    ? "bg-blue-50 text-blue-700 border-blue-200"
-                    : "bg-amber-50 text-amber-700 border-amber-200"
-                }`}
-              >
-                {mockEnabled ? "Mock 已开启" : "已切换 Go 接口"}
-              </span>
-            </div>
-            <div className="text-xs text-slate-500 flex flex-wrap items-center gap-3">
+      <section className={`${cardClass} p-4`}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1.5">
+            <SectionHeader
+              title="业务 Mock 数据开关"
+              description="关闭后所有业务模块请求将指向 Go 后端目标地址。"
+            />
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
               <span className="inline-flex items-center gap-1">
-                <ShieldCheck className="h-3.5 w-3.5" />
+                <ShieldCheck className="h-3.5 w-3.5 text-slate-400" />
                 认证模式：{env.authProvider === "go" ? "Go 接口" : "Mock"}
               </span>
               <span className="inline-flex items-center gap-1 font-mono">
-                <Server className="h-3.5 w-3.5" />
+                <Server className="h-3.5 w-3.5 text-slate-400" />
                 Go 目标地址：{goApiTarget}
               </span>
             </div>
           </div>
-
           <button
             type="button"
             role="switch"
             aria-checked={mockEnabled}
             aria-label="启用 Mock 模式"
             onClick={() => handleToggleMock(!mockEnabled)}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-              mockEnabled ? "bg-blue-600" : "bg-slate-300"
+            className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border border-transparent transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/10 ${
+              mockEnabled ? "bg-slate-900" : "bg-slate-200"
             }`}
           >
             <span
-              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                mockEnabled ? "translate-x-5" : "translate-x-0"
+              className={`pointer-events-none inline-block h-3.5 w-3.5 translate-y-[2px] transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                mockEnabled ? "translate-x-[18px]" : "translate-x-[3px]"
               }`}
             />
           </button>
         </div>
 
-        <div className="border-t border-slate-200 pt-3 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="space-y-0.5">
-              <div className="text-xs font-medium text-slate-700">Mock 登录开关</div>
-              <div className="text-[11px] text-slate-500">
-                仅开发环境生效，控制登录页快捷登录入口与 Mock 认证；不影响业务 Mock 数据开关。
-              </div>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+          <div className="space-y-0.5">
+            <div className="text-xs font-medium text-slate-700">Mock 登录开关</div>
+            <div className="text-[11px] text-slate-500">
+              仅开发环境生效，控制登录页快捷登录入口与 Mock 认证；不影响业务 Mock 数据开关。
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={mockAuthEnabled}
-              aria-label="启用 Mock 登录"
-              onClick={() => handleToggleMockAuth(!mockAuthEnabled)}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                mockAuthEnabled ? "bg-blue-600" : "bg-slate-300"
-              }`}
-            >
-              <span
-                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                  mockAuthEnabled ? "translate-x-5" : "translate-x-0"
-                }`}
-              />
-            </button>
           </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={mockAuthEnabled}
+            aria-label="启用 Mock 登录"
+            onClick={() => handleToggleMockAuth(!mockAuthEnabled)}
+            className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border border-transparent transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/10 ${
+              mockAuthEnabled ? "bg-slate-900" : "bg-slate-200"
+            }`}
+          >
+            <span
+              className={`pointer-events-none inline-block h-3.5 w-3.5 translate-y-[2px] transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                mockAuthEnabled ? "translate-x-[18px]" : "translate-x-[3px]"
+              }`}
+            />
+          </button>
         </div>
 
-        <div className="border-t border-slate-200 pt-3">
-          <div className="text-xs font-medium text-slate-700 mb-2">分模块数据源策略</div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+        <div className="mt-4 border-t border-slate-100 pt-3">
+          <SectionHeader
+            title="分模块数据源策略"
+            description="每个业务模块可独立选择 Mock 数据或 Go 接口。"
+          />
+          <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
             {MODULE_LABELS.map((item) => {
               const current = moduleProviders[item.key];
               return (
                 <div
                   key={item.key}
-                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs"
                 >
                   <span className="font-medium text-slate-700">{item.label}</span>
-                  <div className="inline-flex rounded border border-slate-200 bg-slate-50 p-0.5">
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
                     <button
                       type="button"
                       onClick={() => handleModuleProviderChange(item.key, "mock")}
-                      className={`rounded px-2 py-0.5 text-[11px] cursor-pointer ${
+                      className={`rounded-md px-2 py-0.5 text-[11px] transition-colors cursor-pointer ${
                         current === "mock"
-                          ? "bg-blue-600 text-white font-medium"
-                          : "text-slate-600 hover:text-slate-900"
+                          ? "bg-slate-900 font-medium text-white"
+                          : "text-slate-500 hover:text-slate-900"
                       }`}
                     >
                       Mock
@@ -220,10 +232,10 @@ export function EnvironmentConfigPanel() {
                     <button
                       type="button"
                       onClick={() => handleModuleProviderChange(item.key, "go")}
-                      className={`rounded px-2 py-0.5 text-[11px] cursor-pointer ${
+                      className={`rounded-md px-2 py-0.5 text-[11px] transition-colors cursor-pointer ${
                         current === "go"
-                          ? "bg-slate-800 text-white font-medium"
-                          : "text-slate-600 hover:text-slate-900"
+                          ? "bg-slate-900 font-medium text-white"
+                          : "text-slate-500 hover:text-slate-900"
                       }`}
                     >
                       Go
@@ -234,107 +246,93 @@ export function EnvironmentConfigPanel() {
             })}
           </div>
         </div>
-      </div>
+      </section>
 
       {mockEnabled ? (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleResetAllStores}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>重置全部 Mock 数据</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleResetConfig}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                <span>恢复默认环境配置</span>
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="inline-flex items-center gap-1 text-slate-500">
-                <UserCog className="h-3.5 w-3.5" />
-                当前身份：{user?.displayName || user?.username}（{user?.department || "默认部门"}）
-              </span>
-              <button
-                type="button"
-                onClick={() => handleSwitchIdentity("admin")}
-                className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                切为管理员
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchIdentity("reviewer")}
-                className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                切为跨部门审核员
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchIdentity("translator")}
-                className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                切为普通译员
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchIdentity("businessUser")}
-                className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                切为普通业务用户
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchIdentity("readOnlyAuditor")}
-                className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                切为测试科只读
-              </button>
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-slate-200 bg-white overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                  <th className="py-2.5 px-3">Mock 数据集</th>
-                  <th className="py-2.5 px-3">所属模块</th>
-                  <th className="py-2.5 px-3">存储 Key</th>
-                  <th className="py-2.5 px-3">当前记录数</th>
-                  <th className="py-2.5 px-3 text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {stores.map((item) => (
-                  <tr key={item.key} className="border-b border-slate-100">
-                    <td className="py-2.5 px-3 font-medium text-slate-800">{item.label}</td>
-                    <td className="py-2.5 px-3 font-mono text-slate-600">{item.module}</td>
-                    <td className="py-2.5 px-3 font-mono text-slate-500">{item.key}</td>
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">{item.itemCount}</td>
-                    <td className="py-2.5 px-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleResetSingleStore(item.key, item.label)}
-                        className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        重置
-                      </button>
-                    </td>
-                  </tr>
+          <section className={`${cardClass} p-4`}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="primary"
+                  icon={<RotateCcw className="h-3.5 w-3.5" />}
+                  onClick={handleResetAllStores}
+                >
+                  重置全部 Mock 数据
+                </Button>
+                <Button variant="secondary" onClick={handleResetConfig}>
+                  恢复默认环境配置
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="mr-1 inline-flex items-center gap-1 text-slate-500">
+                  <UserCog className="h-3.5 w-3.5 text-slate-400" />
+                  当前身份：{user?.displayName || user?.username}（{user?.department || "默认部门"}
+                  ）
+                </span>
+                {identityPresets.map((item) => (
+                  <Button
+                    key={item.preset}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handleSwitchIdentity(item.preset)}
+                  >
+                    {item.label}
+                  </Button>
                 ))}
-              </tbody>
-            </table>
-          </div>
+              </div>
+            </div>
+          </section>
+
+          <section className={`${cardClass} overflow-hidden`}>
+            <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
+              <Database className="h-3.5 w-3.5 text-slate-400" />
+              <SectionHeader
+                title="Mock 数据集"
+                description="本地浏览器存储中的数据集合；可整体重置或逐项恢复种子数据。"
+              />
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr>
+                    <th className={tableHeadClass}>Mock 数据集</th>
+                    <th className={tableHeadClass}>所属模块</th>
+                    <th className={tableHeadClass}>存储 Key</th>
+                    <th className={tableHeadClass}>当前记录数</th>
+                    <th className={`${tableHeadClass} text-right`}>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {stores.map((item) => (
+                    <tr
+                      key={item.key}
+                      className="border-b border-slate-100/90 transition-colors last:border-b-0 hover:bg-slate-50/70"
+                    >
+                      <td className="px-4 py-2.5 font-medium text-slate-800">{item.label}</td>
+                      <td className="px-4 py-2.5 font-mono text-slate-500">{item.module}</td>
+                      <td className="px-4 py-2.5 font-mono text-[11px] text-slate-400">
+                        {item.key}
+                      </td>
+                      <td className="px-4 py-2.5 font-semibold text-slate-900">{item.itemCount}</td>
+                      <td className="px-4 py-2.5 text-right">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleResetSingleStore(item.key, item.label)}
+                        >
+                          重置
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
       ) : (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-800">
           当前已关闭业务 Mock，所有业务模块请求将指向 Go 后端目标地址（
           <code className="font-mono">{goApiTarget}</code>
           ），可随时重新打开上方 Mock 开关恢复离线模拟。
