@@ -52,6 +52,15 @@ describe("modules/config environment tab", () => {
     fireEvent.click(mockSwitch);
     expect(mockSwitch).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("button", { name: "重置全部 Mock 数据" })).toBeInTheDocument();
+
+    const delaySelect = screen.getByLabelText("Mock 聚合加载时长") as HTMLSelectElement;
+    expect(delaySelect.value).toBe("800");
+    fireEvent.change(delaySelect, { target: { value: "1500" } });
+    expect(delaySelect.value).toBe("1500");
+    expect(window.localStorage.getItem("tm_mock_agg_switch_delay_ms")).toBe("1500");
+    fireEvent.click(screen.getByRole("button", { name: "恢复默认" }));
+    expect(delaySelect.value).toBe("800");
+    expect(window.localStorage.getItem("tm_mock_agg_switch_delay_ms")).toBeNull();
   });
 
   it("initializes the selected tab from validated route search", async () => {
