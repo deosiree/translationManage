@@ -1,3 +1,4 @@
+import { configCenterMockStore } from "@/modules/config/adapters/mockConfigAdapter";
 import {
   applyExternalEntryPatch,
   listProductEntriesMerged,
@@ -11,11 +12,8 @@ import { type CrossPageSelection, resolveSelectedIds } from "@/shared/selection/
 import {
   ARCHIVED_PRODUCT_IDS,
   normalizeGlossaryScope,
-  ORPHAN_DEFAULT_RATIO,
-  ORPHAN_DEFAULT_THRESHOLDS,
   SIMILARITY_DEFAULT_THRESHOLD,
   SIMILARITY_DEFAULT_TOP_K,
-  SIMILARITY_HIGH_THRESHOLD,
   sortAndGroupConflicts,
 } from "../domain/constants";
 import type { GlossaryPort, GlossaryScopeContext } from "../domain/port";
@@ -24,12 +22,12 @@ import {
   buildSimilarityByField,
   buildTermClusters,
   type ClusterSourceItem,
+  editSimilarity,
   entryTermPool,
   tokenTermPool,
 } from "../domain/similarityEngine";
 import type {
   AcceptClusterCandidatePayload,
-  AlertHistoryRecord,
   ClusterDiscoveryState,
   CreateTokenTermPayload,
   EntryConflictFilter,
@@ -70,6 +68,7 @@ import {
   buildMockRelations,
   getGeneratedEntryConflicts,
   getGeneratedEntryTerms,
+  getGeneratedLargeClusterFixture,
   getGeneratedOrphanTerms,
   getGeneratedTokenConflicts,
   getGeneratedTokenTerms,
@@ -111,7 +110,6 @@ export interface GlossaryPatchStoreState {
   orphanDispositions: Record<string, OrphanDisposition>;
   tokenOrphanDispositions: Record<string, OrphanDisposition>;
   clusterDispositions: Record<string, SimilarityDisposition>;
-  alertHistory: AlertHistoryRecord[];
 }
 
 function createInitialGlossaryPatchState(): GlossaryPatchStoreState {
@@ -147,7 +145,6 @@ function createInitialGlossaryPatchState(): GlossaryPatchStoreState {
     orphanDispositions: {},
     tokenOrphanDispositions: {},
     clusterDispositions: {},
-    alertHistory: [],
   };
 }
 
@@ -235,6 +232,7 @@ function buildEntryClusterPool(
       text: term.term,
       translate: term.translate,
       language: term.language,
+      comment: term.comment,
       visibleScope: term.visibleScope,
       referenceCount: deptReferenceOf(term),
     }));
@@ -246,10 +244,14 @@ function buildEntryClusterPool(
       text: seed.term,
       translate: seed.translate,
       language: seed.language,
+      comment: seed.comment,
       visibleScope: seed.visibleScope,
       referenceCount: 0,
     }));
-  return [...active, ...orphans];
+  const largeClusterFixture = getGeneratedLargeClusterFixture()
+    .filter((item) => !deleted.has(item.id))
+    .filter((item) => inDepartmentScope(item.visibleScope, scopeCtx));
+  return [...active, ...orphans, ...largeClusterFixture];
 }
 
 function buildTokenClusterPool(
@@ -263,6 +265,7 @@ function buildTokenClusterPool(
       text: term.token,
       translate: term.standardTranslate,
       language: term.language,
+      comment: term.comment,
       visibleScope: term.visibleScope,
       referenceCount: deptReferenceOf(term),
     }));
@@ -270,32 +273,37 @@ function buildTokenClusterPool(
 
 function clustersFor(
   state: GlossaryPatchStoreState,
-  params: { objectKind?: "entry" | "token"; threshold?: number; orphanRatioThreshold?: number },
-  scopeCtx: GlossaryScopeContext
+  params: { objectKind?: "entry" | "token" },
+  scopeCtx: GlossaryScopeContext,
+  forceRebuild = false
 ): { clusters: ReturnType<typeof buildTermClusters>; pool: ClusterSourceItem[] } {
   const isToken = params.objectKind === "token";
+  const settings = getGlossaryClusterSettings();
   const pool = isToken
     ? buildTokenClusterPool(state, scopeCtx)
     : buildEntryClusterPool(state, scopeCtx);
   const cached = isToken ? tokenClusterCache.get("token") : entryClusterCache.get("entry");
   let clusters: ReturnType<typeof buildTermClusters>;
   if (
+    !forceRebuild &&
     cached &&
-    cached.threshold === (params.threshold ?? SIMILARITY_HIGH_THRESHOLD) &&
-    cached.orphanRatioThreshold === (params.orphanRatioThreshold ?? ORPHAN_DEFAULT_RATIO) &&
+    cached.threshold === settings.threshold &&
+    cached.orphanRatioThreshold === settings.orphanRatioThreshold &&
+    cached.checkOptions.useComment === settings.checkOptions.useComment &&
+    cached.checkOptions.useLanguage === settings.checkOptions.useLanguage &&
+    cached.checkOptions.languages.join(",") === settings.checkOptions.languages.join(",") &&
     cached.poolSignature === poolSignature(pool)
   ) {
     clusters = cached.clusters;
   } else {
-    clusters = buildTermClusters(
-      pool,
-      params.threshold ?? SIMILARITY_HIGH_THRESHOLD,
-      params.orphanRatioThreshold ?? ORPHAN_DEFAULT_RATIO,
-      true
-    );
+    clusters = buildTermClusters(pool, settings.threshold, settings.orphanRatioThreshold, true, {
+      ...settings.checkOptions,
+      ...(forceRebuild ? { forceRebuild: true } : {}),
+    });
     const entry = {
-      threshold: params.threshold ?? SIMILARITY_HIGH_THRESHOLD,
-      orphanRatioThreshold: params.orphanRatioThreshold ?? ORPHAN_DEFAULT_RATIO,
+      threshold: settings.threshold,
+      orphanRatioThreshold: settings.orphanRatioThreshold,
+      checkOptions: settings.checkOptions,
       poolSignature: poolSignature(pool),
       clusters,
     };
@@ -305,6 +313,9 @@ function clustersFor(
   return {
     clusters: clusters.map((cluster) => ({
       ...cluster,
+      languages: [...cluster.languages],
+      members: cluster.members.map((member) => ({ ...member })),
+      ...(cluster.matchedMemberIds ? { matchedMemberIds: [...cluster.matchedMemberIds] } : {}),
       status: state.clusterDispositions[cluster.id] ?? "pending",
     })),
     pool,
@@ -316,6 +327,7 @@ const entryClusterCache = new Map<
   {
     threshold: number;
     orphanRatioThreshold: number;
+    checkOptions: ReturnType<typeof getGlossaryClusterSettings>["checkOptions"];
     poolSignature: string;
     clusters: ReturnType<typeof buildTermClusters>;
   }
@@ -325,6 +337,7 @@ const tokenClusterCache = new Map<
   {
     threshold: number;
     orphanRatioThreshold: number;
+    checkOptions: ReturnType<typeof getGlossaryClusterSettings>["checkOptions"];
     poolSignature: string;
     clusters: ReturnType<typeof buildTermClusters>;
   }
@@ -333,9 +346,49 @@ const tokenClusterCache = new Map<
 function poolSignature(pool: readonly ClusterSourceItem[]): string {
   return pool
     .map(
-      (item) => `${item.id}\u0001${item.text}\u0001${item.translate}\u0001${item.referenceCount}`
+      (item) =>
+        `${item.id}\u0001${item.text}\u0001${item.translate}\u0001${item.language}\u0001${item.comment}\u0001${item.visibleScope}\u0001${item.referenceCount}`
     )
     .join("\u0002");
+}
+
+function getGlossaryClusterSettings() {
+  const scene = configCenterMockStore
+    .get()
+    .vectorScenes.find((item) => item.key === "glossary.cluster_qc");
+  if (!scene || scene.key !== "glossary.cluster_qc") {
+    throw new Error("配置中心缺少固定场景 glossary.cluster_qc");
+  }
+  return {
+    threshold: Math.round(scene.threshold * 100),
+    orphanRatioThreshold: scene.clusterOptions.orphanRatioThreshold,
+    checkOptions: {
+      useComment: scene.clusterOptions.useComment,
+      useLanguage: scene.clusterOptions.useLanguage,
+      languages: scene.clusterOptions.languages,
+    },
+  };
+}
+
+function filterWritableProducts<T extends { productId: string }>(items: readonly T[]): T[] {
+  return items.filter((item) => !ARCHIVED_PRODUCT_IDS.has(item.productId));
+}
+
+function matchesClusterFilter(
+  member: SimilarityCluster["members"][number],
+  filter: TermClusterQueryParams["filter"]
+): boolean {
+  const keyword = filter.keyword?.trim().toLocaleLowerCase() ?? "";
+  const term = filter.term?.trim().toLocaleLowerCase() ?? "";
+  const translate = filter.translate?.trim().toLocaleLowerCase() ?? "";
+  return (
+    (!keyword ||
+      `${member.text} ${member.translate} ${member.comment}`
+        .toLocaleLowerCase()
+        .includes(keyword)) &&
+    (!term || member.text.toLocaleLowerCase().includes(term)) &&
+    (!translate || member.translate.toLocaleLowerCase().includes(translate))
+  );
 }
 
 function getMergedEntryTerms(state: GlossaryPatchStoreState): EntryTermRecord[] {
@@ -501,7 +554,13 @@ function filterTokenTerms(
     if (filter.language && item.language !== filter.language) {
       return false;
     }
-    if (filter.domain && item.domain !== filter.domain) {
+    if (filter.modules && filter.modules.length > 0 && !filter.modules.includes(item.domain)) {
+      return false;
+    }
+    if (
+      filter.comment &&
+      !item.comment.toLocaleLowerCase().includes(filter.comment.trim().toLocaleLowerCase())
+    ) {
       return false;
     }
     if (
@@ -661,32 +720,6 @@ function buildClusterState(state: GlossaryPatchStoreState): ClusterDiscoveryStat
   };
 }
 
-function normalizedText(value: string): string {
-  return value
-    .normalize("NFKC")
-    .toLocaleLowerCase()
-    .replace(/[\s\p{P}\p{S}]+/gu, "");
-}
-
-function editSimilarity(left: string, right: string): number {
-  const a = Array.from(normalizedText(left));
-  const b = Array.from(normalizedText(right));
-  if (a.length === 0 || b.length === 0) return 0;
-  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let row = 1; row <= a.length; row += 1) {
-    const current = [row];
-    for (let column = 1; column <= b.length; column += 1) {
-      current[column] = Math.min(
-        current[column - 1] + 1,
-        previous[column] + 1,
-        previous[column - 1] + (a[row - 1] === b[column - 1] ? 0 : 1)
-      );
-    }
-    previous = current;
-  }
-  return Math.round((1 - previous[b.length] / Math.max(a.length, b.length)) * 100);
-}
-
 export class MockGlossaryAdapter implements GlossaryPort {
   async getOverviewStats(scopeCtx: GlossaryScopeContext): Promise<GlossaryOverviewStats> {
     const state = glossaryMockStore.get();
@@ -730,17 +763,25 @@ export class MockGlossaryAdapter implements GlossaryPort {
     const keyword = params.keyword.trim();
     if (!keyword) return [];
     const threshold = Math.min(90, Math.max(50, params.threshold));
-    const compareByTranslation = params.field !== undefined && params.field !== "term";
+    const compareByComment = params.field === "comment";
+    const compareByTranslation =
+      params.field !== undefined && params.field !== "term" && !compareByComment;
     return filterEntryTerms(
       getMergedEntryTerms(glossaryMockStore.get()),
-      compareByTranslation ? { language: params.language } : {},
+      {
+        ...(params.language ? { language: params.language } : {}),
+        ...(params.comment !== undefined ? { comment: params.comment } : {}),
+        ...(params.visibleScope !== undefined ? { visibleScope: params.visibleScope } : {}),
+      },
       scope
     )
       .map((term) => ({
         term,
-        similarity: compareByTranslation
-          ? editSimilarity(keyword, term.translate)
-          : editSimilarity(keyword, term.term),
+        similarity: compareByComment
+          ? editSimilarity(keyword, term.comment)
+          : compareByTranslation
+            ? editSimilarity(keyword, term.translate)
+            : editSimilarity(keyword, term.term),
       }))
       .filter((result) => result.similarity >= threshold)
       .sort(
@@ -756,17 +797,26 @@ export class MockGlossaryAdapter implements GlossaryPort {
     const keyword = params.keyword.trim();
     if (!keyword) return [];
     const threshold = Math.min(90, Math.max(50, params.threshold));
-    const compareByTranslation = params.field !== undefined && params.field !== "term";
+    const compareByComment = params.field === "comment";
+    const compareByTranslation =
+      params.field !== undefined && params.field !== "term" && !compareByComment;
     return filterTokenTerms(
       getMergedTokenTerms(glossaryMockStore.get()),
-      compareByTranslation ? { language: params.language } : {},
+      {
+        ...(params.language ? { language: params.language } : {}),
+        ...(params.comment !== undefined ? { comment: params.comment } : {}),
+        ...(params.visibleScope !== undefined ? { visibleScope: params.visibleScope } : {}),
+        ...(params.modules !== undefined ? { modules: params.modules } : {}),
+      },
       scope
     )
       .map((term) => ({
         term,
-        similarity: compareByTranslation
-          ? editSimilarity(keyword, term.standardTranslate)
-          : editSimilarity(keyword, term.token),
+        similarity: compareByComment
+          ? editSimilarity(keyword, term.comment)
+          : compareByTranslation
+            ? editSimilarity(keyword, term.standardTranslate)
+            : editSimilarity(keyword, term.token),
       }))
       .filter((result) => result.similarity >= threshold)
       .sort(
@@ -846,12 +896,14 @@ export class MockGlossaryAdapter implements GlossaryPort {
           updatedAt: candidate.updatedAt,
         });
       }
-      applyExternalEntryPatch(
-        candidate.productId,
-        candidate.entryId,
-        { translateStatus: "approved" },
-        { markDirty: false }
-      );
+      if (!ARCHIVED_PRODUCT_IDS.has(candidate.productId)) {
+        applyExternalEntryPatch(
+          candidate.productId,
+          candidate.entryId,
+          { translateStatus: "approved" },
+          { markDirty: false }
+        );
+      }
       approvedCount += 1;
     }
 
@@ -960,7 +1012,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
     const state = glossaryMockStore.get();
     const filtered = filterEntryConflicts(getEntryConflictsForFilter(state, filter), filter);
     const selectedIds = new Set(resolveSelectedIds(selection, filtered));
-    const chosen = filtered.filter((item) => selectedIds.has(item.id));
+    const chosen = filterWritableProducts(filtered.filter((item) => selectedIds.has(item.id)));
     if (chosen.length === 0) {
       return { affectedCount: 0, syncedToEntriesCount: 0, productId: filter.productId };
     }
@@ -1044,7 +1096,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
     const state = glossaryMockStore.get();
     const filtered = filterEntryConflicts(getEntryConflictsForFilter(state, filter), filter);
     const selectedIds = new Set(resolveSelectedIds(selection, filtered));
-    const chosen = filtered.filter((item) => selectedIds.has(item.id));
+    const chosen = filterWritableProducts(filtered.filter((item) => selectedIds.has(item.id)));
     if (chosen.length === 0) {
       return { affectedCount: 0 };
     }
@@ -1107,6 +1159,9 @@ export class MockGlossaryAdapter implements GlossaryPort {
       if (target) break;
     }
     if (!target) {
+      return { affectedCount: 0 };
+    }
+    if (ARCHIVED_PRODUCT_IDS.has(target.productId)) {
       return { affectedCount: 0 };
     }
 
@@ -1178,6 +1233,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
       allowedVariants: [],
       language: payload.language,
       domain: payload.domain,
+      comment: payload.comment?.trim() ?? "",
       visibleScope: payload.visibleScope,
       referenceCount: 1,
       updatedAt: "2026-12-14 15:45",
@@ -1300,6 +1356,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
           allowedVariants: mergedVariants,
           language: "english",
           domain: payload.domain,
+          comment: existing?.comment ?? "",
           visibleScope: payload.visibleScope,
           referenceCount: candidate.occurrenceCount,
           updatedAt: "2026-12-14 15:50",
@@ -1314,6 +1371,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
         allowedVariants: [],
         language: "english",
         domain: payload.domain,
+        comment: "",
         visibleScope: payload.visibleScope,
         referenceCount: candidate.occurrenceCount,
         updatedAt: "2026-12-14 15:50",
@@ -1414,7 +1472,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
     const state = glossaryMockStore.get();
     const filtered = filterTokenConflicts(getTokenConflictsForFilter(state, filter), filter);
     const selectedIds = new Set(resolveSelectedIds(selection, filtered));
-    const chosen = filtered.filter((item) => selectedIds.has(item.id));
+    const chosen = filterWritableProducts(filtered.filter((item) => selectedIds.has(item.id)));
     if (chosen.length === 0) {
       return { affectedCount: 0, syncedToEntriesCount: 0, productId: filter.productId };
     }
@@ -1492,7 +1550,7 @@ export class MockGlossaryAdapter implements GlossaryPort {
     const state = glossaryMockStore.get();
     const filtered = filterTokenConflicts(getTokenConflictsForFilter(state, filter), filter);
     const selectedIds = new Set(resolveSelectedIds(selection, filtered));
-    const chosen = filtered.filter((item) => selectedIds.has(item.id));
+    const chosen = filterWritableProducts(filtered.filter((item) => selectedIds.has(item.id)));
     if (chosen.length === 0) {
       return { affectedCount: 0 };
     }
@@ -1580,9 +1638,54 @@ export class MockGlossaryAdapter implements GlossaryPort {
     scopeCtx: GlossaryScopeContext
   ): Promise<SimilarityCluster[]> {
     const state = glossaryMockStore.get();
-    return clustersFor(state, params, scopeCtx).clusters.filter(
+    const { clusters } = clustersFor(state, params, scopeCtx);
+    return clusters
+      .map((cluster) => {
+        const matchedMembers = cluster.members.filter((member) =>
+          matchesClusterFilter(member, params.filter)
+        );
+        return {
+          ...cluster,
+          matchedMemberIds: matchedMembers.map((member) => member.id),
+          matchedMemberCount: matchedMembers.length,
+        };
+      })
+      .filter(
+        (cluster) =>
+          (params.includeSingletons || cluster.members.length >= 2) &&
+          (params.filter.keyword || params.filter.term || params.filter.translate
+            ? (cluster.matchedMemberCount ?? 0) > 0
+            : true)
+      );
+  }
+
+  async reclusterTerms(
+    objectKind: SimilarityObjectKind,
+    scopeCtx: GlossaryScopeContext
+  ): Promise<SimilarityCluster[]> {
+    const state = glossaryMockStore.get();
+    return clustersFor(state, { objectKind }, scopeCtx, true).clusters.filter(
       (cluster) => cluster.members.length >= 2
     );
+  }
+
+  async resetIgnoredClusters(
+    objectKind: SimilarityObjectKind,
+    scopeCtx: GlossaryScopeContext
+  ): Promise<QaActionResult> {
+    const current = glossaryMockStore.get();
+    const clusters = clustersFor(current, { objectKind }, scopeCtx).clusters;
+    const visibleIds = new Set(clusters.map((cluster) => cluster.id));
+    const ignoredIds = Object.entries(current.clusterDispositions)
+      .filter(([id, disposition]) => visibleIds.has(id) && disposition === "ignore")
+      .map(([id]) => id);
+    if (ignoredIds.length === 0) return { affectedCount: 0 };
+    glossaryMockStore.update((state) => {
+      const clusterDispositions = { ...state.clusterDispositions };
+      for (const id of ignoredIds) delete clusterDispositions[id];
+      return { ...state, clusterDispositions };
+    });
+    return { affectedCount: ignoredIds.length };
   }
 
   async disposeCluster(
@@ -1605,13 +1708,14 @@ export class MockGlossaryAdapter implements GlossaryPort {
     const termsById = new Map(pool.map((item) => [item.id, item]));
     const dispositionMap =
       objectKind === "token" ? state.tokenOrphanDispositions : state.orphanDispositions;
-    const records = buildOrphanRecordsFromClusters(clusters, termsById, ORPHAN_DEFAULT_RATIO)
+    const orphanRatioThreshold = getGlossaryClusterSettings().orphanRatioThreshold;
+    const records = buildOrphanRecordsFromClusters(clusters, termsById, orphanRatioThreshold)
       .filter((record) => inDepartmentScope(record.visibleScope, scopeCtx))
       .map((record) => ({
         ...record,
         status: dispositionMap[record.id] ?? "pending",
       }));
-    return { items: records, thresholds: ORPHAN_DEFAULT_THRESHOLDS };
+    return { items: records, thresholds: { ratio: orphanRatioThreshold } };
   }
 
   async disposeOrphanTerm(
@@ -1638,49 +1742,5 @@ export class MockGlossaryAdapter implements GlossaryPort {
       return next;
     });
     return { affectedCount: 1 };
-  }
-
-  async queryAlertHistory(productIds: string[]): Promise<AlertHistoryRecord[]> {
-    const state = glossaryMockStore.get();
-    return state.alertHistory.filter((record) => productIds.includes(record.productId));
-  }
-
-  async resolveAlertsGlossarySide(productIds: string[]): Promise<QaActionResult> {
-    if (productIds.length === 0) return { affectedCount: 0 };
-    let affected = 0;
-    for (const productId of productIds) {
-      const state = glossaryMockStore.get();
-      const merged = getEntryConflictsForFilter(state, {
-        productId,
-        language: "english",
-        view: "pending",
-      });
-      const pending = merged.filter((item) => !item.exempt && item.language === "english");
-      if (pending.length === 0) continue;
-      affected += pending.length;
-      const productName =
-        getGlossaryProductOptions().find((item) => item.id === productId)?.name ?? productId;
-      const archived = ARCHIVED_PRODUCT_IDS.has(productId);
-      glossaryMockStore.update((cur) => ({
-        ...cur,
-        resolvedEntryConflictIds: Array.from(
-          new Set([...cur.resolvedEntryConflictIds, ...pending.map((item) => item.id)])
-        ),
-        weeklyAutoResolvedCount: cur.weeklyAutoResolvedCount + pending.length,
-        alertHistory: [
-          {
-            id: `alert-history-${productId}-${cur.alertHistory.length + 1}`,
-            productId,
-            productName,
-            archived,
-            resolvedCount: pending.length,
-            resolvedAt: "2026-12-16 10:00",
-            actor: "系统管理员",
-          },
-          ...cur.alertHistory,
-        ],
-      }));
-    }
-    return { affectedCount: affected };
   }
 }

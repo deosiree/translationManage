@@ -12,8 +12,10 @@ import {
 } from "@/shared/selection/crossPageSelection";
 import { getGlossaryPort } from "../adapters";
 import { GLOSSARY_LANGUAGES, GLOSSARY_SCOPES, LANGUAGE_LABELS } from "../domain/constants";
-import type { EntryTermFilter, GlossaryLanguage } from "../domain/types";
+import type { EntryTermFilter } from "../domain/types";
 import { GlossaryRelationModal } from "./GlossaryRelationModal";
+import { SegmentedControl } from "./SegmentedControl";
+import { SimilarityThresholdModal } from "./SimilarityThresholdModal";
 import { TermRecommendPanel } from "./TermRecommendPanel";
 
 interface EntrySedimentViewProps {
@@ -33,9 +35,10 @@ export function EntrySedimentView({
 
   const [draftFilter, setDraftFilter] = useState<EntryTermFilter>({});
   const [appliedFilter, setAppliedFilter] = useState<EntryTermFilter>({});
-  const [similarKeyword, setSimilarKeyword] = useState("");
-  const [similarLanguage, setSimilarLanguage] = useState<GlossaryLanguage>("english");
   const [similarThreshold, setSimilarThreshold] = useState(60);
+  const [queryMode, setQueryMode] = useState<"exact" | "similar">("exact");
+  const [thresholdModalOpen, setThresholdModalOpen] = useState(false);
+  const [similarFilter, setSimilarFilter] = useState<EntryTermFilter>({});
   const [similarOpen, setSimilarOpen] = useState(false);
   const [termsPage, setTermsPage] = useState(1);
   const [termsPageSize, setTermsPageSize] = useState(20);
@@ -103,6 +106,7 @@ export function EntrySedimentView({
   }
 
   function runExactQuery() {
+    setQueryMode("exact");
     setSimilarOpen(false);
     setAppliedFilter({ ...draftFilter });
     setTermsPage(1);
@@ -110,20 +114,18 @@ export function EntrySedimentView({
     setEditingId(null);
   }
 
-  function runSimilarQuery() {
-    const keyword = (draftFilter.keyword ?? "").trim();
-    if (!keyword) return;
-    setSimilarKeyword(keyword);
-    setSimilarLanguage(
-      draftFilter.language ? (draftFilter.language as GlossaryLanguage) : "english"
-    );
+  function runSimilarQuery(threshold = similarThreshold) {
+    setSimilarThreshold(threshold);
+    setSimilarFilter({ ...draftFilter });
     setSimilarOpen(true);
     setTermsSelection(createEmptySelection());
     setEditingId(null);
   }
 
   function resetQuery() {
+    setQueryMode("exact");
     setSimilarOpen(false);
+    setThresholdModalOpen(false);
     setDraftFilter({});
     setAppliedFilter({});
     setTermsPage(1);
@@ -168,92 +170,93 @@ export function EntrySedimentView({
           </button>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3">
-          <input
-            type="search"
-            aria-label="关键字"
-            placeholder="关键字："
-            value={draftFilter.keyword ?? ""}
-            onChange={(e) => setDraftFilter((f) => ({ ...f, keyword: e.target.value }))}
-            className="w-48 rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
-          />
-          <input
-            type="search"
-            aria-label="Comment"
-            placeholder="Comment："
-            value={draftFilter.comment ?? ""}
-            onChange={(e) => setDraftFilter((f) => ({ ...f, comment: e.target.value }))}
-            className="w-48 rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
-          />
-          <select
-            aria-label="语种"
-            value={draftFilter.language ?? ""}
-            onChange={(e) =>
-              setDraftFilter((f) => ({
-                ...f,
-                language: e.target.value as EntryTermFilter["language"],
-              }))
-            }
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
-          >
-            <option value="">语种：全部</option>
-            {GLOSSARY_LANGUAGES.map((lang) => (
-              <option key={lang.value} value={lang.value}>
-                {lang.label}
-              </option>
-            ))}
-          </select>
-
-          {canSwitchScope && (
+        <div className="flex shrink-0 flex-wrap items-end gap-2 border-b border-slate-100 px-4 py-3">
+          <label className="flex flex-col gap-1 text-[10px] font-medium text-slate-500">
+            关键字
+            <input
+              type="search"
+              aria-label="关键字"
+              placeholder="输入关键字"
+              value={draftFilter.keyword ?? ""}
+              onChange={(e) => setDraftFilter((f) => ({ ...f, keyword: e.target.value }))}
+              className="w-40 rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-[10px] font-medium text-slate-500">
+            Comment
+            <input
+              type="search"
+              aria-label="Comment"
+              placeholder="输入 Comment"
+              value={draftFilter.comment ?? ""}
+              onChange={(e) => setDraftFilter((f) => ({ ...f, comment: e.target.value }))}
+              className="w-40 rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-[10px] font-medium text-slate-500">
+            语种
             <select
-              aria-label="可见范围"
-              value={draftFilter.visibleScope ?? ""}
+              aria-label="语种"
+              value={draftFilter.language ?? ""}
               onChange={(e) =>
                 setDraftFilter((f) => ({
                   ...f,
-                  visibleScope: e.target.value as EntryTermFilter["visibleScope"],
+                  language: e.target.value as EntryTermFilter["language"],
                 }))
               }
-              className="rounded-lg border border-blue-300 bg-blue-50/40 px-2.5 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
             >
-              <option value="">可见范围：全部门</option>
-              {GLOSSARY_SCOPES.map((scope) => (
-                <option key={scope} value={scope}>
-                  {scope}
+              <option value="">全部</option>
+              {GLOSSARY_LANGUAGES.map((lang) => (
+                <option key={lang.value} value={lang.value}>
+                  {lang.label}
                 </option>
               ))}
             </select>
-          )}
-
-          <label className="flex items-center gap-2 text-xs text-slate-600">
-            相似度阈值 {similarThreshold}%
-            <input
-              aria-label="相似度阈值"
-              type="range"
-              min={50}
-              max={90}
-              step={5}
-              value={similarThreshold}
-              onChange={(e) => setSimilarThreshold(Number(e.target.value))}
-            />
           </label>
-
+          {canSwitchScope && (
+            <label className="flex flex-col gap-1 text-[10px] font-medium text-slate-500">
+              可见范围
+              <select
+                aria-label="可见范围"
+                value={draftFilter.visibleScope ?? ""}
+                onChange={(e) =>
+                  setDraftFilter((f) => ({
+                    ...f,
+                    visibleScope: e.target.value as EntryTermFilter["visibleScope"],
+                  }))
+                }
+                className="rounded-lg border border-blue-300 bg-blue-50/40 px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="">全部部门</option>
+                {GLOSSARY_SCOPES.map((scope) => (
+                  <option key={scope} value={scope}>
+                    {scope}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <SegmentedControl
+            label="检索方式"
+            value={queryMode}
+            options={[
+              { value: "exact", label: "常规查询" },
+              { value: "similar", label: "语义检索" },
+            ]}
+            onChange={(mode) => {
+              setQueryMode(mode);
+              if (mode === "similar") setThresholdModalOpen(true);
+              else setSimilarOpen(false);
+            }}
+          />
           <button
             type="button"
-            onClick={runExactQuery}
+            onClick={() => (queryMode === "similar" ? runSimilarQuery() : runExactQuery())}
             className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
           >
             <Search className="h-3.5 w-3.5" />
             <span>查询</span>
-          </button>
-          <button
-            type="button"
-            disabled={!(draftFilter.keyword ?? "").trim()}
-            onClick={runSimilarQuery}
-            className="inline-flex items-center gap-1 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-45 cursor-pointer"
-          >
-            <Search className="h-3.5 w-3.5" />
-            <span>相似查询</span>
           </button>
           <button
             type="button"
@@ -270,8 +273,7 @@ export function EntrySedimentView({
             kind="entry"
             userDepartment={userDepartment}
             canSwitchScope={canSwitchScope}
-            keyword={similarKeyword}
-            language={similarLanguage}
+            filter={similarFilter}
             threshold={similarThreshold}
           />
         ) : (
@@ -324,7 +326,7 @@ export function EntrySedimentView({
                     <th className="py-2.5 px-3">词条</th>
                     <th className="py-2.5 px-3">翻译</th>
                     <th className="py-2.5 px-3">Comment</th>
-                    <th className="py-2.5 px-3 w-20">翻译类型</th>
+                    <th className="py-2.5 px-3 w-20">语种</th>
                     <th className="py-2.5 px-3 w-28">可见范围</th>
                     <th className="py-2.5 px-3 w-24">词条审核员</th>
                     <th className="py-2.5 px-3 w-36 text-right">操作</th>
@@ -512,6 +514,18 @@ export function EntrySedimentView({
           </div>
         </div>
       )}
+      <SimilarityThresholdModal
+        open={thresholdModalOpen}
+        value={similarThreshold}
+        onClose={() => {
+          setThresholdModalOpen(false);
+          if (!similarOpen) setQueryMode("exact");
+        }}
+        onConfirm={(value) => {
+          setThresholdModalOpen(false);
+          runSimilarQuery(value);
+        }}
+      />
 
       <GlossaryRelationModal
         open={relationTarget !== null}

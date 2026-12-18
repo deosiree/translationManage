@@ -1,6 +1,7 @@
 import { PRODUCT_TREE_SEED } from "@/modules/entries/adapters/productTreeSeed";
 import type { ProductTreeNode } from "@/modules/entries/domain/types";
 import { GLOSSARY_SCOPES, TOKEN_DOMAINS } from "../domain/constants";
+import type { ClusterSourceItem } from "../domain/similarityEngine";
 import type {
   ClusterCandidateItem,
   EntryConflictItem,
@@ -228,10 +229,38 @@ export function getGeneratedEntryTerms(): readonly EntryTermRecord[] {
   return cachedEntryTerms;
 }
 
+const LARGE_CLUSTER_SIZE = 1001;
+const LARGE_CLUSTER_TRANSLATIONS = [
+  "ZXQ Cluster Variant Alpha",
+  "ZXQ Cluster Variant Bravo",
+  "ZXQ Cluster Variant Charlie",
+  "ZXQ Cluster Variant Delta",
+  "ZXQ Cluster Variant Noise",
+] as const;
+
+/** Dedicated review fixture: exactly 1001 clustered members without inflating the term-search table. */
+export function getGeneratedLargeClusterFixture(): readonly ClusterSourceItem[] {
+  return Array.from({ length: LARGE_CLUSTER_SIZE }, (_, index) => {
+    const sequence = String(index + 1).padStart(4, "0");
+    return {
+      id: `cluster-large-${sequence}`,
+      text: "超大簇工作台验收演示样例",
+      translate:
+        LARGE_CLUSTER_TRANSLATIONS[index % LARGE_CLUSTER_TRANSLATIONS.length] ??
+        "ZXQ Cluster Variant Alpha",
+      language: "english",
+      visibleScope: "通用平台部",
+      referenceCount: index < 14 ? 0 : 10 + (index % 31),
+      comment: index === 997 ? "" : "断路器开关控制闭锁逻辑",
+    };
+  });
+}
+
 const CONFLICT_COUNTS_BY_PRODUCT: Record<string, number> = {
   "prod-develop": 1008,
   "prod-mon-cn-1120": 120,
   "prod-mon-620": 86,
+  "prod-mon-cn-195": 12,
 };
 
 interface ConflictSeedTemplate {
@@ -518,6 +547,7 @@ export function getGeneratedTokenTerms(): readonly TokenTermRecord[] {
       allowedVariants: [],
       language: "english",
       domain: spec.domain,
+      comment: `${spec.domain}术语说明：${spec.token}`,
       visibleScope: "通用平台部",
       referenceCount: spec.refCount,
       deptReferenceCount: spec.refCount,
@@ -550,6 +580,7 @@ export function getGeneratedTokenTerms(): readonly TokenTermRecord[] {
       allowedVariants: [],
       language: i % 4 === 3 ? "russian" : "english",
       domain: TOKEN_DOMAINS[i % TOKEN_DOMAINS.length],
+      comment: `${TOKEN_DOMAINS[i % TOKEN_DOMAINS.length]}相关术语说明`,
       visibleScope: "通用平台部",
       referenceCount: 6 + (i % 20),
       deptReferenceCount: 6 + (i % 20),
@@ -571,6 +602,7 @@ export function getGeneratedTokenTerms(): readonly TokenTermRecord[] {
         allowedVariants: [],
         language: "english",
         domain: TOKEN_DOMAINS[(sIdx + j) % TOKEN_DOMAINS.length],
+        comment: `${TOKEN_DOMAINS[(sIdx + j) % TOKEN_DOMAINS.length]} · ${scope}术语说明`,
         visibleScope: scope,
         referenceCount: 4 + j,
         deptReferenceCount: 4 + j,
@@ -1009,6 +1041,7 @@ export function getGeneratedOrphanTerms(): readonly OrphanTermRecord[] {
     id: spec.id,
     term: spec.term,
     translate: spec.translate,
+    comment: spec.comment,
     language: spec.language,
     visibleScope: "通用平台部" as const,
     referenceCount: 0,

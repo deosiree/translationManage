@@ -26,10 +26,21 @@ export function normalizedText(value: string): string {
 
 const clusterCache = new Map<string, SimilarityCluster[]>();
 
+function cloneClusters(clusters: readonly SimilarityCluster[]): SimilarityCluster[] {
+  return clusters.map((cluster) => ({
+    ...cluster,
+    languages: [...cluster.languages],
+    members: cluster.members.map((member) => ({ ...member })),
+    ...(cluster.matchedMemberIds ? { matchedMemberIds: [...cluster.matchedMemberIds] } : {}),
+  }));
+}
+
 /** Levenshtein-based similarity in 0..100, deterministic. */
 export function editSimilarity(left: string, right: string): number {
-  const a = Array.from(normalizedText(left));
-  const b = Array.from(normalizedText(right));
+  return editSimilarityChars(Array.from(normalizedText(left)), Array.from(normalizedText(right)));
+}
+
+function editSimilarityChars(a: readonly string[], b: readonly string[]): number {
   if (a.length === 0 || b.length === 0) return 0;
   let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
   for (let row = 1; row <= a.length; row += 1) {
@@ -44,6 +55,18 @@ export function editSimilarity(left: string, right: string): number {
     previous = current;
   }
   return Math.round((1 - previous[b.length] / Math.max(a.length, b.length)) * 100);
+}
+
+function similarityUpperBound(left: readonly string[], right: readonly string[]): number {
+  if (left.length === 0 || right.length === 0) return 0;
+  const maxLength = Math.max(left.length, right.length);
+  return Math.round((1 - Math.abs(left.length - right.length) / maxLength) * 100);
+}
+
+// Similarity is rounded to an integer before threshold comparison, so the distance
+// limit must include values that round up to the threshold.
+function maxDistanceAtThreshold(maxLength: number, threshold: number): number {
+  return Math.floor(((201 - 2 * threshold) * maxLength) / 200);
 }
 
 export function classifySimilaritySignal(
@@ -62,6 +85,7 @@ export interface SimilarityPoolItem {
   text: string;
   translate: string;
   language: GlossaryLanguage;
+  comment?: string;
 }
 
 export interface SimilarityBuildOptions {
@@ -174,6 +198,7 @@ export function tokenTermPool(terms: readonly TokenTermRecord[]): SimilarityPool
     text: term.token,
     translate: term.standardTranslate,
     language: term.language,
+    comment: term.comment,
   }));
 }
 
@@ -186,11 +211,31 @@ export interface ClusterSourceItem {
   text: string;
   translate: string;
   language: GlossaryLanguage;
+  comment: string;
   visibleScope: GlossaryScope;
   referenceCount: number;
   /** 部门内所有产品（含归档）的引用数合计；缺省时回退到 referenceCount。 */
   deptReferenceCount?: number;
 }
+
+export interface ClusterCheckOptions {
+  useComment: boolean;
+  useLanguage: boolean;
+  languages: readonly GlossaryLanguage[];
+  forceRebuild?: boolean;
+}
+
+export interface ClusterBuildStats {
+  distanceComparisons: number;
+  cacheHit: boolean;
+  disableSameClusterSkipForBaseline?: boolean;
+}
+
+const DEFAULT_CLUSTER_CHECK_OPTIONS: ClusterCheckOptions = {
+  useComment: true,
+  useLanguage: true,
+  languages: [],
+};
 
 function compareMembers(left: SimilarityClusterMember, right: SimilarityClusterMember): number {
   return (
@@ -205,19 +250,35 @@ export function buildTermClusters(
   pool: readonly ClusterSourceItem[],
   threshold: number = SIMILARITY_HIGH_THRESHOLD,
   orphanRatioThreshold: number = ORPHAN_DEFAULT_RATIO,
-  includeSingletons = false
+  includeSingletons = false,
+  checkOptions: ClusterCheckOptions = DEFAULT_CLUSTER_CHECK_OPTIONS,
+  stats?: ClusterBuildStats
 ): SimilarityCluster[] {
-  const cacheKey = `${threshold}|${orphanRatioThreshold}|${includeSingletons}|${pool
+  if (stats) {
+    stats.distanceComparisons = 0;
+    stats.cacheHit = false;
+  }
+  const selectedLanguages = new Set(checkOptions.languages);
+  const includedPool = pool.filter(
+    (item) => selectedLanguages.size === 0 || selectedLanguages.has(item.language)
+  );
+  const cacheKey = `${threshold}|${orphanRatioThreshold}|${includeSingletons}|${checkOptions.useComment}|${checkOptions.useLanguage}|${Array.from(selectedLanguages).sort().join(",")}|${includedPool
     .map(
       (item) =>
-        `${item.id}\u0001${item.text}\u0001${item.translate}\u0001${item.language}\u0001${item.referenceCount}`
+        `${item.id}\u0001${item.text}\u0001${item.translate}\u0001${item.language}\u0001${item.comment}\u0001${item.deptReferenceCount ?? item.referenceCount}`
     )
     .join("\u0002")}`;
-  const cached = clusterCache.get(cacheKey);
-  if (cached) return cached.map((cluster) => ({ ...cluster, members: [...cluster.members] }));
-  const sorted = [...pool].sort(
+  const cached =
+    checkOptions.forceRebuild || stats?.disableSameClusterSkipForBaseline
+      ? undefined
+      : clusterCache.get(cacheKey);
+  if (cached) {
+    if (stats) stats.cacheHit = true;
+    return cloneClusters(cached);
+  }
+  const sorted = [...includedPool].sort(
     (left, right) =>
-      left.language.localeCompare(right.language) ||
+      (checkOptions.useLanguage ? left.language.localeCompare(right.language) : 0) ||
       left.text.localeCompare(right.text) ||
       left.translate.localeCompare(right.translate) ||
       left.id.localeCompare(right.id)
@@ -255,9 +316,10 @@ export function buildTermClusters(
     }
   }
   function fastSim(a: readonly string[], b: readonly string[]): number {
+    if (stats) stats.distanceComparisons += 1;
     const maxLen = Math.max(a.length, b.length);
     if (maxLen === 0) return 100;
-    const limit = Math.floor(maxLen * (1 - threshold / 100));
+    const limit = maxDistanceAtThreshold(maxLen, threshold);
     if (Math.abs(a.length - b.length) > limit) return 0;
     const INF = limit + 1;
     ensureScratch(b.length + 1);
@@ -291,6 +353,7 @@ export function buildTermClusters(
     return Math.round((1 - distance / maxLen) * 100);
   }
   const parent = Array.from({ length: sorted.length }, (_, index) => index);
+  const signalMask = new Uint8Array(sorted.length);
   const edgeTermHigh = new Array<boolean>(sorted.length).fill(false);
   const edgeTransHigh = new Array<boolean>(sorted.length).fill(false);
   function find(index: number): number {
@@ -310,8 +373,17 @@ export function buildTermClusters(
     const a = find(left);
     const b = find(right);
     if (a === b) return;
-    if (a < b) parent[b] = a;
-    else parent[a] = b;
+    if (a < b) {
+      parent[b] = a;
+      signalMask[a] = (signalMask[a] ?? 0) | (signalMask[b] ?? 0);
+      edgeTermHigh[a] = (edgeTermHigh[a] ?? false) || (edgeTermHigh[b] ?? false);
+      edgeTransHigh[a] = (edgeTransHigh[a] ?? false) || (edgeTransHigh[b] ?? false);
+    } else {
+      parent[a] = b;
+      signalMask[b] = (signalMask[a] ?? 0) | (signalMask[b] ?? 0);
+      edgeTermHigh[b] = (edgeTermHigh[a] ?? false) || (edgeTermHigh[b] ?? false);
+      edgeTransHigh[b] = (edgeTransHigh[a] ?? false) || (edgeTransHigh[b] ?? false);
+    }
   }
   // Group by language, then only compare each item with items in the same language whose
   // length is within the max edit distance allowed at `threshold`.
@@ -319,9 +391,10 @@ export function buildTermClusters(
   for (let i = 0; i < sorted.length; i += 1) {
     const item = sorted[i];
     if (!item) continue;
-    const bucket = buckets.get(item.language) ?? [];
+    const bucketKey = checkOptions.useLanguage ? item.language : "all-languages";
+    const bucket = buckets.get(bucketKey) ?? [];
     bucket.push(i);
-    buckets.set(item.language, bucket);
+    buckets.set(bucketKey, bucket);
   }
   for (const bucket of buckets.values()) {
     for (let a = 0; a < bucket.length; a += 1) {
@@ -334,21 +407,29 @@ export function buildTermClusters(
       for (let b = a + 1; b < bucket.length; b += 1) {
         const j = bucket[b];
         if (j === undefined) continue;
-        const rightLen = lengths[j] ?? 0;
-        const maxLen = Math.max(leftLen, rightLen);
-        if (maxLen === 0) {
-          union(i, j);
+        const rootBeforeCompare = find(i);
+        if (
+          !stats?.disableSameClusterSkipForBaseline &&
+          rootBeforeCompare === find(j) &&
+          ((signalMask[rootBeforeCompare] ?? 0) & 3) === 3
+        ) {
           continue;
         }
-        const limit = Math.floor(maxLen * (1 - threshold / 100));
-        if (Math.abs(rightLen - leftLen) > limit) continue;
+        const rightLen = lengths[j] ?? 0;
+        const maxLen = Math.max(leftLen, rightLen);
         const sharedText =
           leftTextCounts && charCounts[j] ? multisetIntersection(leftTextCounts, charCounts[j]) : 0;
-        if ((sharedText / maxLen) * 100 >= threshold) {
+        const termLimit = maxDistanceAtThreshold(maxLen, threshold);
+        if (
+          maxLen > 0 &&
+          Math.abs(rightLen - leftLen) <= termLimit &&
+          maxLen - sharedText <= termLimit
+        ) {
           if (fastSim(leftText, normTexts[j] ?? []) >= threshold) {
             union(i, j);
-            edgeTermHigh[i] = true;
-            edgeTermHigh[j] = true;
+            const root = find(i);
+            signalMask[root] = (signalMask[root] ?? 0) | 1;
+            edgeTermHigh[root] = true;
           }
         }
         const sharedTrans =
@@ -358,15 +439,17 @@ export function buildTermClusters(
         const transA = normTranslates[i] ?? [];
         const transB = normTranslates[j] ?? [];
         const transMaxLen = Math.max(transA.length, transB.length);
+        const transLimit = maxDistanceAtThreshold(transMaxLen, threshold);
         if (
           transMaxLen > 0 &&
-          (sharedTrans / transMaxLen) * 100 >= threshold &&
-          Math.abs(transA.length - transB.length) <= Math.floor(transMaxLen * (1 - threshold / 100))
+          transMaxLen - sharedTrans <= transLimit &&
+          Math.abs(transA.length - transB.length) <= transLimit
         ) {
           if (fastSim(transA, transB) >= threshold) {
             union(i, j);
-            edgeTransHigh[i] = true;
-            edgeTransHigh[j] = true;
+            const root = find(i);
+            signalMask[root] = (signalMask[root] ?? 0) | 2;
+            edgeTransHigh[root] = true;
           }
         }
       }
@@ -386,11 +469,12 @@ export function buildTermClusters(
       text: item.text,
       translate: item.translate,
       language: item.language,
-      referenceCount: item.referenceCount,
+      comment: item.comment,
+      referenceCount: item.deptReferenceCount ?? item.referenceCount,
     });
     grouped.set(root, members);
-    if (edgeTermHigh[i]) clusterHasTerm.set(root, true);
-    if (edgeTransHigh[i]) clusterHasTrans.set(root, true);
+    if (edgeTermHigh[root]) clusterHasTerm.set(root, true);
+    if (edgeTransHigh[root]) clusterHasTrans.set(root, true);
   }
 
   const clusters: SimilarityCluster[] = [];
@@ -402,14 +486,33 @@ export function buildTermClusters(
     const orphanRatio = orphanCount / totalCount;
     const first = sortedMembers[0];
     const language = first?.language ?? "english";
-    const signalType: SimilaritySignalType = clusterHasTrans.get(root)
-      ? "same_entity"
-      : clusterHasTerm.get(root)
-        ? "ambiguous"
-        : "unrelated";
+    let commentMismatch = false;
+    if (checkOptions.useComment && ((signalMask[root] ?? 0) & 3) === 3) {
+      const comments = Array.from(
+        new Set(
+          sortedMembers
+            .map((member) => normalizedText(member.comment))
+            .filter((comment) => comment.length > 0)
+        )
+      );
+      const representative = comments[0];
+      if (representative) {
+        commentMismatch = comments
+          .slice(1)
+          .some((comment) => fastSim(Array.from(representative), Array.from(comment)) < threshold);
+      }
+    }
+    const signalType: SimilaritySignalType = commentMismatch
+      ? "ambiguous"
+      : clusterHasTrans.get(root)
+        ? "same_entity"
+        : clusterHasTerm.get(root)
+          ? "ambiguous"
+          : "unrelated";
     clusters.push({
       id: `cluster:${language}:${sortedMembers.map((member) => member.id).join("|")}`,
       language,
+      languages: Array.from(new Set(sortedMembers.map((member) => member.language))).sort(),
       members: sortedMembers,
       signalType,
       orphanCount,
@@ -433,7 +536,7 @@ export function buildTermClusters(
     const firstKey = clusterCache.keys().next().value;
     if (firstKey !== undefined) clusterCache.delete(firstKey);
   }
-  return clusters;
+  return cloneClusters(clusters);
 }
 
 export function buildOrphanRecordsFromClusters(
@@ -441,31 +544,90 @@ export function buildOrphanRecordsFromClusters(
   termsById: ReadonlyMap<string, ClusterSourceItem>,
   ratioThreshold: number = ORPHAN_DEFAULT_RATIO
 ): OrphanTermRecord[] {
+  const resultLimit = 5;
   const records: OrphanTermRecord[] = [];
   for (const cluster of clusters) {
     if (cluster.orphanCount === 0) continue;
+    const candidateMembers = cluster.members.map((member) => ({
+      member,
+      textChars: Array.from(normalizedText(member.text)),
+      translateChars: Array.from(normalizedText(member.translate)),
+    }));
+    const candidatesById = new Map(
+      candidateMembers.map((candidate) => [candidate.member.id, candidate])
+    );
     for (const member of cluster.members) {
       if (member.referenceCount !== 0) continue;
       const source = termsById.get(member.id);
       if (!source) continue;
-      const similarTerms = cluster.members
-        .filter((other) => other.id !== member.id)
-        .map((other) => ({
-          id: other.id,
-          term: other.text,
-          translate: other.translate,
-          similarity: Math.max(
-            editSimilarity(member.text, other.text),
-            editSimilarity(member.translate, other.translate)
+      const sourceChars = candidatesById.get(member.id);
+      if (!sourceChars) continue;
+
+      const orderedCandidates = candidateMembers
+        .filter((candidate) => candidate.member.id !== member.id)
+        .map((candidate) => ({
+          ...candidate,
+          upperBound: Math.max(
+            similarityUpperBound(sourceChars.textChars, candidate.textChars),
+            similarityUpperBound(sourceChars.translateChars, candidate.translateChars)
           ),
         }))
         .sort(
-          (left, right) => right.similarity - left.similarity || left.term.localeCompare(right.term)
+          (left, right) =>
+            right.upperBound - left.upperBound ||
+            left.member.text.localeCompare(right.member.text) ||
+            left.member.id.localeCompare(right.member.id)
         );
+      const nearestCandidates: Array<{
+        member: SimilarityCluster["members"][number];
+        similarity: number;
+      }> = [];
+      for (const candidate of orderedCandidates) {
+        const worst = nearestCandidates[resultLimit - 1];
+        if (worst) {
+          if (candidate.upperBound < worst.similarity) break;
+          if (
+            candidate.upperBound === worst.similarity &&
+            (candidate.member.text.localeCompare(worst.member.text) > 0 ||
+              (candidate.member.text === worst.member.text &&
+                candidate.member.id.localeCompare(worst.member.id) >= 0))
+          ) {
+            break;
+          }
+        }
+
+        const similarity = Math.max(
+          editSimilarityChars(sourceChars.textChars, candidate.textChars),
+          editSimilarityChars(sourceChars.translateChars, candidate.translateChars)
+        );
+        const next = { member: candidate.member, similarity };
+        let index = 0;
+        while (index < nearestCandidates.length) {
+          const current = nearestCandidates[index];
+          if (!current) break;
+          const nextRanksBeforeCurrent =
+            similarity > current.similarity ||
+            (similarity === current.similarity &&
+              (candidate.member.text.localeCompare(current.member.text) < 0 ||
+                (candidate.member.text === current.member.text &&
+                  candidate.member.id.localeCompare(current.member.id) < 0)));
+          if (nextRanksBeforeCurrent) break;
+          index += 1;
+        }
+        nearestCandidates.splice(index, 0, next);
+        if (nearestCandidates.length > resultLimit) nearestCandidates.pop();
+      }
+      const similarTerms = nearestCandidates.map(({ member: other, similarity }) => ({
+        id: other.id,
+        term: other.text,
+        translate: other.translate,
+        similarity,
+      }));
       records.push({
         id: member.id,
         term: member.text,
         translate: member.translate,
+        comment: member.comment,
         language: member.language,
         visibleScope: source.visibleScope,
         referenceCount: 0,

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Search, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   type CascadeTreeNode,
   getCascadeCheckState,
@@ -29,6 +29,20 @@ function collectModules(nodes: readonly QaScopeNode[], selected: ReadonlySet<str
   ]);
 }
 
+function collectProducts(nodes: readonly QaScopeNode[], selected: ReadonlySet<string>): string[] {
+  return nodes.flatMap((node) => [
+    ...(node.kind === "product" && selected.has(node.id) ? [node.id] : []),
+    ...collectProducts(node.children ?? [], selected),
+  ]);
+}
+
+function collectProductIds(nodes: readonly QaScopeNode[], selected: ReadonlySet<string>): string[] {
+  const moduleIds = collectModules(nodes, selected);
+  const selectedProducts = collectProducts(nodes, selected);
+  const productsFromModules = moduleIds.map((id) => id.slice(0, id.lastIndexOf(":")));
+  return Array.from(new Set([...selectedProducts, ...productsFromModules]));
+}
+
 interface QaScopePickerModalProps {
   open: boolean;
   onClose: () => void;
@@ -45,6 +59,15 @@ export function QaScopePickerModal({ open, onClose, onConfirm }: QaScopePickerMo
   });
   const filteredTree = useMemo(() => filterNodes(data, keyword), [data, keyword]);
   const treeNodes = data as readonly CascadeTreeNode[];
+
+  useEffect(() => {
+    if (!open) return;
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -80,7 +103,7 @@ export function QaScopePickerModal({ open, onClose, onConfirm }: QaScopePickerMo
 
   function confirm() {
     const moduleIds = collectModules(data, selected);
-    const productIds = Array.from(new Set(moduleIds.map((id) => id.slice(0, id.lastIndexOf(":")))));
+    const productIds = collectProductIds(data, selected);
     onConfirm(productIds, moduleIds);
     setSelected(new Set());
     onClose();
@@ -91,9 +114,12 @@ export function QaScopePickerModal({ open, onClose, onConfirm }: QaScopePickerMo
       role="dialog"
       aria-modal="true"
       aria-label="质检范围选择"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+      className="absolute inset-0 z-40 flex items-center justify-center bg-slate-900/40 p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
     >
-      <div className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+      <div className="flex max-h-full w-full max-w-xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
           <h3 className="text-sm font-semibold">选择质检范围</h3>
           <button
@@ -106,21 +132,22 @@ export function QaScopePickerModal({ open, onClose, onConfirm }: QaScopePickerMo
           </button>
         </div>
         <div className="border-b border-slate-100 p-3">
-          <div className="flex items-center gap-2 rounded-lg border border-slate-300 px-2.5 py-1.5">
+          <label className="flex items-center gap-2 rounded-lg border border-slate-300 px-2.5 py-1.5">
             <Search className="h-3.5 w-3.5 text-slate-400" />
             <input
               aria-label="搜索质检范围"
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
-              placeholder="搜索公司、部门、产品或模块..."
+              placeholder="输入名称"
               className="w-full text-xs outline-none"
             />
-          </div>
+          </label>
         </div>
         <div className="min-h-0 flex-1 overflow-auto p-3">{render(filteredTree)}</div>
         <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3">
           <span className="text-xs text-slate-500">
-            已选 {collectModules(data, selected).length} 个模块
+            已选 {collectProductIds(data, selected).length} 个产品 ·{" "}
+            {collectModules(data, selected).length} 个模块
           </span>
           <div className="flex gap-2">
             <button
@@ -132,11 +159,11 @@ export function QaScopePickerModal({ open, onClose, onConfirm }: QaScopePickerMo
             </button>
             <button
               type="button"
-              disabled={collectModules(data, selected).length === 0}
+              disabled={collectProductIds(data, selected).length === 0}
               onClick={confirm}
               className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-45"
             >
-              运行质检
+              应用范围
             </button>
           </div>
         </div>

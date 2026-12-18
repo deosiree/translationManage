@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { configCenterMockStore } from "@/modules/config/adapters/mockConfigAdapter";
 import { entriesMockStore } from "@/modules/entries/adapters/mockEntriesAdapter";
 import { MockGlossaryAdapter } from "@/modules/glossary/adapters/mockGlossaryAdapter";
 import { resetAllMockStores } from "@/shared/mock/storage";
@@ -40,6 +41,113 @@ describe("modules/glossary MockGlossaryAdapter", () => {
       canSwitchScope: true,
     });
     expect(switchedRes.total).toBe(30);
+  });
+
+  it("stores token comments and applies the Comment filter against real term data", async () => {
+    const result = await adapter.queryTokenTerms({
+      filter: { comment: "开关控制术语说明" },
+      page: 1,
+      pageSize: 100,
+      userDepartment: "通用平台部",
+      canSwitchScope: false,
+    });
+    expect(result.total).toBeGreaterThan(0);
+    expect(result.items.every((term) => term.comment.includes("开关控制术语说明"))).toBe(true);
+    expect(result.items.some((term) => term.id === "tok-0001")).toBe(true);
+
+    const created = await adapter.createTokenTerm({
+      token: "测试 Comment 词元",
+      standardTranslate: "Comment Test Token",
+      forbiddenTranslates: [],
+      language: "english",
+      domain: "开关控制",
+      comment: "用于验证词元 Comment 写入",
+      visibleScope: "通用平台部",
+    });
+    expect(created.comment).toBe("用于验证词元 Comment 写入");
+  });
+
+  it("includes singleton clusters only when requested for orphan details", async () => {
+    const normalClusters = await adapter.queryTermClusters(
+      { objectKind: "entry", filter: {} },
+      {
+        userDepartment: "通用平台部",
+        canSwitchScope: true,
+      }
+    );
+    const orphanClusters = await adapter.queryTermClusters(
+      { objectKind: "entry", filter: {}, includeSingletons: true },
+      { userDepartment: "通用平台部", canSwitchScope: true }
+    );
+
+    expect(
+      normalClusters.some((cluster) => cluster.members.some((member) => member.id === "orphan-09"))
+    ).toBe(false);
+    expect(
+      orphanClusters.find((cluster) => cluster.members.some((member) => member.id === "orphan-09"))
+        ?.members
+    ).toHaveLength(1);
+  });
+
+  it("rounds the configured clustering threshold to an integer percentage", async () => {
+    configCenterMockStore.update((current) => ({
+      ...current,
+      vectorScenes: current.vectorScenes.map((scene) =>
+        scene.key === "glossary.cluster_qc" ? { ...scene, threshold: 0.55 } : scene
+      ),
+    }));
+    await adapter.createTokenTerm({
+      token: "abcdefghijklmnopqrst",
+      standardTranslate: "01234567890123456789",
+      forbiddenTranslates: [],
+      language: "english",
+      domain: "测试",
+      visibleScope: "通用平台部",
+    });
+    await adapter.createTokenTerm({
+      token: "abcdefghijkXXXXXXXXX",
+      standardTranslate: "abcdefghijzzzzzzzzzz",
+      forbiddenTranslates: [],
+      language: "english",
+      domain: "测试",
+      visibleScope: "通用平台部",
+    });
+
+    const clusters = await adapter.reclusterTerms("token", {
+      userDepartment: "通用平台部",
+      canSwitchScope: true,
+    });
+
+    expect(
+      clusters.some(
+        (cluster) =>
+          cluster.members.some((member) => member.text === "abcdefghijklmnopqrst") &&
+          cluster.members.some((member) => member.text === "abcdefghijkXXXXXXXXX")
+      )
+    ).toBe(true);
+  });
+
+  it("does not expose cached cluster member or language references", async () => {
+    const scope = { userDepartment: "通用平台部", canSwitchScope: true };
+    const first = await adapter.queryTermClusters({ objectKind: "entry", filter: {} }, scope);
+    expect(first.length).toBeGreaterThan(0);
+    const firstCluster = first[0];
+    if (!firstCluster) throw new Error("Expected an entry cluster");
+    const firstMember = firstCluster.members[0];
+    if (!firstMember) throw new Error("Expected a member in the entry cluster");
+    const originalLanguages = [...firstCluster.languages];
+    firstMember.text = "被外部修改";
+    firstCluster.languages.push("russian");
+
+    const second = await adapter.queryTermClusters({ objectKind: "entry", filter: {} }, scope);
+
+    expect(second.length).toBeGreaterThan(0);
+    const secondCluster = second[0];
+    if (!secondCluster) throw new Error("Expected a cached entry cluster");
+    const secondMember = secondCluster.members[0];
+    if (!secondMember) throw new Error("Expected a cached member in the entry cluster");
+    expect(secondMember.text).not.toBe("被外部修改");
+    expect(secondCluster.languages).toEqual(originalLanguages);
   });
 
   it("approves conflict-free entry translations and returns QA row IDs for glossary conflicts", async () => {
@@ -344,5 +452,149 @@ describe("modules/glossary MockGlossaryAdapter", () => {
       canSwitchScope: false,
     });
     expect(restored.total).toBe(1001);
+  });
+
+  it("keeps glossary writes available while blocking entries writes for archived QA products", async () => {
+    const entryFilter = {
+      productId: "prod-mon-cn-195",
+      language: "english" as const,
+      view: "pending" as const,
+    };
+    const entryPage = await adapter.queryEntryConflicts({
+      filter: entryFilter,
+      page: 1,
+      pageSize: 20,
+    });
+    const entryConflict = entryPage.items[0];
+    if (!entryConflict) throw new Error("Expected an archived entry conflict");
+
+    const tokenFilter = {
+      productId: "prod-mon-cn-195",
+      language: "english" as const,
+      view: "pending" as const,
+    };
+    const tokenPage = await adapter.queryTokenConflicts({
+      filter: tokenFilter,
+      page: 1,
+      pageSize: 20,
+    });
+    const tokenConflict = tokenPage.items[0];
+    if (!tokenConflict) throw new Error("Expected an archived token conflict");
+
+    const entriesBefore = JSON.stringify(entriesMockStore.get());
+    const archivedTerm = "归档产品术语库写入验证";
+    const approval = await adapter.approveEntryTranslations([
+      {
+        productId: entryConflict.productId,
+        entryId: entryConflict.entryId,
+        term: archivedTerm,
+        language: entryConflict.language,
+        translation: "archived glossary only",
+        comment: entryConflict.comment,
+        source: entryConflict.source,
+        updater: "测试",
+        updatedAt: "2026-12-17 00:00",
+      },
+    ]);
+    const aligned = await adapter.alignEntryConflictsToStandard(
+      { mode: "include", ids: new Set([entryConflict.id]) },
+      entryFilter
+    );
+    const rejectedEntry = await adapter.rejectEntryConflicts(
+      { mode: "include", ids: new Set([entryConflict.id]) },
+      entryFilter
+    );
+    const tweaked = await adapter.tweakEntryConflict(entryConflict.id, "改写后翻译");
+    const calibrated = await adapter.calibrateTokenConflicts(
+      { mode: "include", ids: new Set([tokenConflict.id]) },
+      tokenFilter
+    );
+    const rejectedToken = await adapter.rejectTokenConflicts(
+      { mode: "include", ids: new Set([tokenConflict.id]) },
+      tokenFilter
+    );
+
+    expect(approval.approvedCount).toBe(1);
+    const archivedTermResult = await adapter.queryEntryTerms({
+      filter: { keyword: archivedTerm },
+      page: 1,
+      pageSize: 10,
+      userDepartment: "通用平台部",
+      canSwitchScope: true,
+    });
+    expect(archivedTermResult.items).toHaveLength(1);
+    expect(archivedTermResult.items[0]?.translate).toBe("archived glossary only");
+    expect(aligned.affectedCount).toBe(0);
+    expect(rejectedEntry.affectedCount).toBe(0);
+    expect(tweaked.affectedCount).toBe(0);
+    expect(calibrated.affectedCount).toBe(0);
+    expect(rejectedToken.affectedCount).toBe(0);
+    expect(JSON.stringify(entriesMockStore.get())).toBe(entriesBefore);
+  });
+
+  it("returns the active configured orphan ratio", async () => {
+    const configuredRatio = 0.63;
+    configCenterMockStore.update((current) => ({
+      ...current,
+      vectorScenes: current.vectorScenes.map((scene) =>
+        scene.key === "glossary.cluster_qc"
+          ? {
+              ...scene,
+              clusterOptions: {
+                ...scene.clusterOptions,
+                orphanRatioThreshold: configuredRatio,
+              },
+            }
+          : scene
+      ),
+    }));
+
+    const result = await adapter.queryOrphanCleanup({
+      userDepartment: "通用平台部",
+      canSwitchScope: false,
+    });
+
+    expect(result.thresholds.ratio).toBe(configuredRatio);
+  });
+
+  it("keeps Comment-only semantic results across all selected languages while honoring other filters", async () => {
+    const entries = await adapter.querySimilarEntryTerms(
+      {
+        keyword: "通道通讯状态",
+        language: "",
+        threshold: 100,
+        field: "comment",
+        visibleScope: "通用平台部",
+      },
+      { userDepartment: "通用平台部", canSwitchScope: false }
+    );
+    const russianEntries = await adapter.querySimilarEntryTerms(
+      {
+        keyword: "通道通讯状态",
+        language: "russian",
+        threshold: 100,
+        field: "comment",
+        visibleScope: "通用平台部",
+      },
+      { userDepartment: "通用平台部", canSwitchScope: false }
+    );
+    const tokens = await adapter.querySimilarTokenTerms(
+      {
+        keyword: "自动控制相关术语说明",
+        language: "",
+        threshold: 100,
+        field: "comment",
+        visibleScope: "通用平台部",
+        modules: ["自动控制"],
+      },
+      { userDepartment: "通用平台部", canSwitchScope: false }
+    );
+
+    expect(entries.some(({ term }) => term.language === "russian")).toBe(true);
+    expect(russianEntries.length).toBeGreaterThan(0);
+    expect(russianEntries.every(({ term }) => term.language === "russian")).toBe(true);
+    expect(tokens.some(({ term }) => term.language === "russian")).toBe(true);
+    expect(tokens.every(({ term }) => term.visibleScope === "通用平台部")).toBe(true);
+    expect(tokens.every(({ term }) => term.domain === "自动控制")).toBe(true);
   });
 });

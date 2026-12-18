@@ -90,9 +90,40 @@ describe("shared/contracts/configCenter", () => {
       "glossary.cluster_qc",
       "dashboard.ci_guard_disambiguation",
     ]);
-    const scene = makeSeedConfigCenterData().vectorScenes[0];
+    const seed = makeSeedConfigCenterData();
+    const scene = seed.vectorScenes[0];
     expect(VectorSceneSchema.safeParse(scene).success).toBe(true);
     expect(VectorSceneSchema.safeParse({ ...scene, threshold: 1.5 }).success).toBe(false);
+    const clusterScene = seed.vectorScenes.find((item) => item.key === "glossary.cluster_qc");
+    if (!clusterScene || clusterScene.key !== "glossary.cluster_qc")
+      throw new Error("cluster scene missing");
+    expect(clusterScene.clusterOptions).toEqual({
+      useComment: true,
+      useLanguage: true,
+      languages: [],
+      orphanRatioThreshold: 0.5,
+    });
+    expect(
+      VectorSceneSchema.safeParse({
+        ...clusterScene,
+        clusterOptions: { ...clusterScene.clusterOptions, languages: ["klingon"] },
+      }).success
+    ).toBe(false);
+    const nonClusterScene = seed.vectorScenes.find(
+      (item) => item.key === "glossary.search_recommend"
+    );
+    expect(nonClusterScene).toBeDefined();
+    expect(
+      VectorSceneSchema.safeParse({
+        ...nonClusterScene,
+        clusterOptions: {
+          useComment: true,
+          useLanguage: true,
+          languages: [],
+          orphanRatioThreshold: 0.5,
+        },
+      }).success
+    ).toBe(false);
   });
 
   it("validates automation cadence, time and params", () => {

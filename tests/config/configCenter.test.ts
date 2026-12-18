@@ -41,6 +41,14 @@ describe("config center mock store v3", () => {
     expect(seed.departments.length).toBe(8);
     expect(seed.users.length).toBe(4);
     expect(seed.vectorScenes.length).toBe(4);
+    expect(
+      seed.vectorScenes.find((scene) => scene.key === "glossary.cluster_qc")?.clusterOptions
+    ).toEqual({
+      useComment: true,
+      useLanguage: true,
+      languages: [],
+      orphanRatioThreshold: 0.5,
+    });
     expect(seed.archivedProductIds.length).toBeGreaterThan(0);
     window.localStorage.setItem("tm_config_v1_test_v3", JSON.stringify({ version: 2, data: {} }));
     expect(store.get().departments.length).toBe(8);
@@ -246,7 +254,7 @@ describe("INV-21..24 vectors", () => {
     expect(grouped.entries.length).toBe(1);
     expect(grouped.glossary.length).toBe(2);
     expect(grouped.review.length).toBe(1);
-    const custom = { ...scenes[0], key: "custom.entries.1" };
+    const custom = { ...scenes[0], key: "custom.entries.1" as const };
     expect(canDeleteVectorScene(custom)).toBe(true);
   });
 

@@ -2,17 +2,15 @@ import { useQuery } from "@tanstack/react-query";
 import { Copy } from "lucide-react";
 import { useState } from "react";
 import { getGlossaryPort } from "../adapters";
-import type { GlossaryLanguage } from "../domain/types";
+import type { EntryTermFilter, TokenTermFilter } from "../domain/types";
 import { GlossaryRelationModal } from "./GlossaryRelationModal";
 
 interface TermRecommendPanelProps {
   kind: "entry" | "token";
   userDepartment: string;
   canSwitchScope: boolean;
-  /** 查询关键词（来自父级查询区，与普通查询共用）。 */
-  keyword: string;
-  /** 对比语种（来自父级查询区）。 */
-  language: GlossaryLanguage;
+  /** 当前查询区条件；语义检索保留关键字、Comment、语种、范围和模块。 */
+  filter: EntryTermFilter | TokenTermFilter;
   /** 相似度阈值（来自父级查询区）。 */
   threshold: number;
 }
@@ -29,14 +27,25 @@ export function TermRecommendPanel({
   kind,
   userDepartment,
   canSwitchScope,
-  keyword,
-  language,
+  filter,
   threshold,
 }: TermRecommendPanelProps) {
   const [relationTarget, setRelationTarget] = useState<{ id: string; label: string } | null>(null);
   const [notice, setNotice] = useState("");
-  const field = "term" as const;
-  const params = { keyword, language, threshold, field };
+  const termKeyword = (filter.keyword ?? "").trim();
+  const commentKeyword = (filter.comment ?? "").trim();
+  const field = termKeyword ? ("term" as const) : ("comment" as const);
+  const keyword = termKeyword || commentKeyword;
+  const language = filter.language ?? "";
+  const params = {
+    keyword,
+    language,
+    threshold,
+    field,
+    ...(termKeyword && filter.comment ? { comment: filter.comment } : {}),
+    visibleScope: filter.visibleScope || undefined,
+    modules: "modules" in filter ? filter.modules : undefined,
+  };
   const scope = { userDepartment, canSwitchScope };
   const entryQuery = useQuery({
     queryKey: [
@@ -46,6 +55,9 @@ export function TermRecommendPanel({
       language,
       threshold,
       field,
+      termKeyword ? filter.comment : undefined,
+      filter.visibleScope,
+      "modules" in filter ? filter.modules : undefined,
       userDepartment,
       canSwitchScope,
     ],
@@ -60,6 +72,9 @@ export function TermRecommendPanel({
       language,
       threshold,
       field,
+      termKeyword ? filter.comment : undefined,
+      filter.visibleScope,
+      "modules" in filter ? filter.modules : undefined,
       userDepartment,
       canSwitchScope,
     ],
@@ -97,7 +112,7 @@ export function TermRecommendPanel({
       )}
       {!keyword && (
         <div className="rounded-lg border border-dashed border-slate-200 py-10 text-center text-xs text-slate-400">
-          输入关键字或 Comment 后点击「相似查询」
+          输入关键字按词条检索；只填 Comment 时按 Comment 检索
         </div>
       )}
       {keyword && (
