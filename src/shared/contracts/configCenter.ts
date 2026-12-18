@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GlossaryLanguageKeySchema } from "./glossary";
 
 export const MENU_IDS = ["dashboard", "sync", "entries", "glossary", "config"] as const;
 export const MenuIdSchema = z.enum(MENU_IDS);
@@ -374,7 +375,7 @@ export const VectorBaseSchema = z
   });
 export type VectorBase = z.infer<typeof VectorBaseSchema>;
 
-export const VectorSceneSchema = z.object({
+const VectorSceneFields = {
   key: VectorSceneKeySchema,
   label: z.string().min(1),
   description: z.string().default(""),
@@ -385,7 +386,48 @@ export const VectorSceneSchema = z.object({
   indexState: VectorIndexStateSchema,
   group: VectorGroupSchema,
   productId: z.string().optional(),
+};
+
+export const GLOSSARY_CLUSTER_OPTIONS_DEFAULT = {
+  useComment: true,
+  useLanguage: true,
+  languages: [],
+  orphanRatioThreshold: 0.5,
+};
+
+export const GlossaryClusterOptionsSchema = z.object({
+  useComment: z.boolean().default(GLOSSARY_CLUSTER_OPTIONS_DEFAULT.useComment),
+  useLanguage: z.boolean().default(GLOSSARY_CLUSTER_OPTIONS_DEFAULT.useLanguage),
+  languages: z.array(GlossaryLanguageKeySchema).default([]),
+  orphanRatioThreshold: z.number().min(0).max(1).default(0.5),
 });
+export type GlossaryClusterOptions = z.infer<typeof GlossaryClusterOptionsSchema>;
+
+const GlossaryClusterQcSceneSchema = z
+  .object({
+    ...VectorSceneFields,
+    key: z.literal("glossary.cluster_qc"),
+    clusterOptions: GlossaryClusterOptionsSchema.default(GLOSSARY_CLUSTER_OPTIONS_DEFAULT),
+  })
+  .strict();
+
+const OtherVectorSceneSchema = z
+  .object({
+    ...VectorSceneFields,
+    key: z.union([
+      z.literal("entry.search_recommend"),
+      z.literal("glossary.search_recommend"),
+      z.literal("dashboard.ci_guard_disambiguation"),
+      z.custom<`custom.${string}`>(
+        (value): value is `custom.${string}` =>
+          typeof value === "string" && value.startsWith("custom."),
+        { message: "自定义向量场景 key 必须以 custom. 开头" }
+      ),
+    ]),
+  })
+  .strict();
+
+export const VectorSceneSchema = z.union([GlossaryClusterQcSceneSchema, OtherVectorSceneSchema]);
 export type VectorScene = z.infer<typeof VectorSceneSchema>;
 
 export const ConfigTabsSchema = z.enum([

@@ -13,7 +13,12 @@ import {
   toggleSelectAll,
 } from "@/shared/selection/crossPageSelection";
 import { getGlossaryPort } from "../adapters";
-import { computeWordDiff, GLOSSARY_QA_LANGUAGES } from "../domain/constants";
+import {
+  ARCHIVED_PRODUCT_IDS,
+  computeWordDiff,
+  GLOSSARY_ARCHIVED_TOOLTIP,
+  GLOSSARY_QA_LANGUAGES,
+} from "../domain/constants";
 import type {
   EntryConflictFilter,
   GlossaryProductOption,
@@ -21,7 +26,6 @@ import type {
   GlossaryQaTab,
   GroupedEntryConflictItem,
 } from "../domain/types";
-import { AlertResolutionPanel } from "./AlertResolutionPanel";
 import { OrphanCleanupView } from "./OrphanCleanupView";
 import { QaScopePickerModal } from "./QaScopePickerModal";
 import { QaVariantDetailModal } from "./QaVariantDetailModal";
@@ -38,7 +42,6 @@ interface EntryQaViewProps {
 }
 
 export function EntryQaView({
-  productOptions,
   userDepartment,
   canSwitchScope,
   initialSelectedIds = [],
@@ -49,7 +52,6 @@ export function EntryQaView({
   const [qaTab, setQaTab] = useState<GlossaryQaTab>("conflicts");
   const [productId, setProductId] = useState(initialProductIds[0] ?? "prod-develop");
   const [productPicking, setProductPicking] = useState(initialProductIds.length === 0);
-  const [draftProductId, setDraftProductId] = useState(initialProductIds[0] ?? "prod-develop");
   const [scopeProductIds, setScopeProductIds] = useState<string[]>(initialProductIds);
   const [scopeModuleIds, setScopeModuleIds] = useState<string[]>([]);
   const [scopeModalOpen, setScopeModalOpen] = useState(false);
@@ -114,7 +116,7 @@ export function EntryQaView({
 
   const qaQuery = useQuery({
     queryKey: ["glossary", "entry-qa", appliedFilter, page, pageSize],
-    enabled: !productPicking,
+    enabled: !productPicking && scopeProductIds.length > 0,
     placeholderData: keepPreviousData,
     queryFn: () =>
       getGlossaryPort().queryEntryConflicts({
@@ -131,6 +133,7 @@ export function EntryQaView({
   const exemptCount = data?.exemptCount ?? 0;
   const weeklyAutoResolved = data?.weeklyAutoResolvedCount ?? 0;
   const syncedCount = data?.syncedToEntriesCount ?? 0;
+  const hasArchivedProduct = scopeProductIds.some((id) => ARCHIVED_PRODUCT_IDS.has(id));
   const selectedCount = onlySelected ? total : getSelectedCount(selection, total);
   const headerState = onlySelected
     ? total > 0
@@ -274,7 +277,7 @@ export function EntryQaView({
         {(
           [
             ["conflicts", "异译冲突"],
-            ["similarity", "相似检查"],
+            ["similarity", "聚类查重"],
             ["orphan", "空挂清理"],
           ] as const
         ).map(([key, label]) => (
@@ -305,50 +308,23 @@ export function EntryQaView({
       ) : (
         <>
           {productPicking ? (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="选择质检产品"
-              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
-            >
-              <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-5 shadow-xl text-xs space-y-4">
-                <h3 className="text-sm font-semibold text-slate-900">选择质检产品</h3>
-                <label className="flex flex-col gap-1">
-                  <span className="font-medium text-slate-700">产品</span>
-                  <select
-                    aria-label="质检产品"
-                    value={draftProductId}
-                    onChange={(e) => setDraftProductId(e.target.value)}
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                  >
-                    {productOptions.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.path}（{opt.entryCount} 条）
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProductId(draftProductId);
-                      setScopeProductIds([draftProductId]);
-                      setProductPicking(false);
-                      setPage(1);
-                      setSelection(createEmptySelection());
-                    }}
-                    className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
-                  >
-                    开始质检
-                  </button>
-                </div>
-              </div>
+            <div className="relative min-h-0 flex-1">
+              <QaScopePickerModal
+                open
+                onClose={() => setProductPicking(false)}
+                onConfirm={(products, modules) => {
+                  setScopeProductIds(products);
+                  setScopeModuleIds(modules);
+                  setProductId(products[0] ?? productId);
+                  setProductPicking(false);
+                  setPage(1);
+                  setSelection(createEmptySelection());
+                }}
+              />
             </div>
           ) : (
             <>
-              <AlertResolutionPanel productOptions={productOptions} />
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
+              <div className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
                 {notice && (
                   <div
                     role="status"
@@ -369,45 +345,45 @@ export function EntryQaView({
                 <div className="flex min-h-0 flex-1 flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 overflow-hidden">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800">
-                        {productOptions.find((opt) => opt.id === productId)?.path ?? productId}
-                      </span>
                       <button
                         type="button"
-                        onClick={() => {
-                          setDraftProductId(productId);
-                          setProductPicking(true);
-                        }}
+                        onClick={() => setScopeModalOpen(true)}
                         className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
                       >
-                        重新选择产品
+                        选择质检产品（{scopeProductIds.length}）
                       </button>
 
-                      <select
-                        aria-label="质检语种"
-                        value={language}
-                        onChange={(e) => {
-                          setLanguage(e.target.value as GlossaryQaLanguage);
-                          setPage(1);
-                          setSelection(createEmptySelection());
-                        }}
-                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                      >
-                        {GLOSSARY_QA_LANGUAGES.map((lang) => (
-                          <option key={lang.value} value={lang.value}>
-                            {lang.label}
-                          </option>
-                        ))}
-                      </select>
+                      <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                        <span>语种</span>
+                        <select
+                          aria-label="质检语种"
+                          value={language}
+                          onChange={(e) => {
+                            setLanguage(e.target.value as GlossaryQaLanguage);
+                            setPage(1);
+                            setSelection(createEmptySelection());
+                          }}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        >
+                          {GLOSSARY_QA_LANGUAGES.map((lang) => (
+                            <option key={lang.value} value={lang.value}>
+                              {lang.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
 
-                      <input
-                        type="search"
-                        aria-label="搜索冲突词条或翻译"
-                        placeholder="搜索词条、Comment 或翻译..."
-                        value={draftKeyword}
-                        onChange={(e) => setDraftKeyword(e.target.value)}
-                        className="w-52 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-                      />
+                      <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                        <span>关键字</span>
+                        <input
+                          type="search"
+                          aria-label="搜索冲突词条或翻译"
+                          placeholder="搜索词条、Comment 或翻译..."
+                          value={draftKeyword}
+                          onChange={(e) => setDraftKeyword(e.target.value)}
+                          className="w-52 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                        />
+                      </label>
                       <button
                         type="button"
                         onClick={() => {
@@ -436,13 +412,6 @@ export function EntryQaView({
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setScopeModalOpen(true)}
-                        className="rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700"
-                      >
-                        ▶ 运行质检
-                      </button>
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-semibold text-emerald-700">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         本周自动消警：{weeklyAutoResolved}
@@ -551,7 +520,9 @@ export function EntryQaView({
                             </button>
                             <button
                               type="button"
-                              disabled={selectedCount === 0 || anyBusy}
+                              disabled={selectedCount === 0 || anyBusy || hasArchivedProduct}
+                              title={hasArchivedProduct ? GLOSSARY_ARCHIVED_TOOLTIP : undefined}
+                              aria-disabled={hasArchivedProduct}
                               onClick={() => alignMutation.mutate(undefined)}
                               className="rounded-lg bg-amber-600 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
                             >
@@ -560,7 +531,9 @@ export function EntryQaView({
                           </span>
                           <button
                             type="button"
-                            disabled={selectedCount === 0 || anyBusy}
+                            disabled={selectedCount === 0 || anyBusy || hasArchivedProduct}
+                            title={hasArchivedProduct ? GLOSSARY_ARCHIVED_TOOLTIP : undefined}
+                            aria-disabled={hasArchivedProduct}
                             onClick={() => rejectMutation.mutate(undefined)}
                             className="rounded-lg border border-red-200 bg-red-50 px-3 py-1 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
                           >
@@ -613,9 +586,11 @@ export function EntryQaView({
                         {items.length === 0 ? (
                           <tr>
                             <td colSpan={5} className="py-10 text-center text-slate-400">
-                              {view === "pending"
-                                ? "当前产品该语种暂无待消警冲突（已对齐与一致项自动消警）"
-                                : "当前产品暂无已豁免记录"}
+                              {scopeProductIds.length === 0
+                                ? "请先选择质检产品以查看异译冲突"
+                                : view === "pending"
+                                  ? "当前产品该语种暂无待消警冲突（已对齐与一致项自动消警）"
+                                  : "当前产品暂无已豁免记录"}
                             </td>
                           </tr>
                         ) : (
@@ -699,6 +674,11 @@ export function EntryQaView({
                                 <td className="px-3 py-2.5 text-right whitespace-nowrap space-x-3">
                                   <button
                                     type="button"
+                                    disabled={hasArchivedProduct}
+                                    title={
+                                      hasArchivedProduct ? GLOSSARY_ARCHIVED_TOOLTIP : undefined
+                                    }
+                                    aria-disabled={hasArchivedProduct}
                                     onClick={() =>
                                       rejectMutation.mutate({
                                         mode: "include",
@@ -711,6 +691,10 @@ export function EntryQaView({
                                   </button>
                                   <button
                                     type="button"
+                                    disabled={hasArchivedProduct}
+                                    title={
+                                      hasArchivedProduct ? GLOSSARY_ARCHIVED_TOOLTIP : undefined
+                                    }
                                     onClick={modify}
                                     className="text-slate-700 hover:text-blue-600"
                                   >
@@ -809,6 +793,12 @@ export function EntryQaView({
                                               </button>
                                               <button
                                                 type="button"
+                                                disabled={hasArchivedProduct}
+                                                title={
+                                                  hasArchivedProduct
+                                                    ? GLOSSARY_ARCHIVED_TOOLTIP
+                                                    : undefined
+                                                }
                                                 onClick={() =>
                                                   alignMutation.mutate({
                                                     mode: "include",
@@ -822,6 +812,12 @@ export function EntryQaView({
                                             </span>
                                             <button
                                               type="button"
+                                              disabled={hasArchivedProduct}
+                                              title={
+                                                hasArchivedProduct
+                                                  ? GLOSSARY_ARCHIVED_TOOLTIP
+                                                  : undefined
+                                              }
                                               onClick={modify}
                                               className="text-slate-700 hover:underline"
                                             >
@@ -829,6 +825,13 @@ export function EntryQaView({
                                             </button>
                                             <button
                                               type="button"
+                                              disabled={hasArchivedProduct}
+                                              title={
+                                                hasArchivedProduct
+                                                  ? GLOSSARY_ARCHIVED_TOOLTIP
+                                                  : undefined
+                                              }
+                                              aria-disabled={hasArchivedProduct}
                                               onClick={() =>
                                                 rejectMutation.mutate({
                                                   mode: "include",

@@ -19,13 +19,11 @@ import {
   normalizeGlossaryScope,
   TOKEN_DOMAINS,
 } from "../domain/constants";
-import type {
-  ClusterCandidateItem,
-  GlossaryLanguage,
-  GlossaryQaLanguage,
-  TokenTermFilter,
-} from "../domain/types";
+import type { ClusterCandidateItem, GlossaryQaLanguage, TokenTermFilter } from "../domain/types";
+import { GlossaryMultiSelect } from "./GlossaryMultiSelect";
 import { GlossaryRelationModal } from "./GlossaryRelationModal";
+import { SegmentedControl } from "./SegmentedControl";
+import { SimilarityThresholdModal } from "./SimilarityThresholdModal";
 import { TermRecommendPanel } from "./TermRecommendPanel";
 
 interface TokenSedimentViewProps {
@@ -49,9 +47,10 @@ export function TokenSedimentView({
 
   const [draftFilter, setDraftFilter] = useState<TokenTermFilter>({});
   const [appliedFilter, setAppliedFilter] = useState<TokenTermFilter>({});
-  const [similarKeyword, setSimilarKeyword] = useState("");
-  const [similarLanguage, setSimilarLanguage] = useState<GlossaryLanguage>("english");
   const [similarThreshold, setSimilarThreshold] = useState(60);
+  const [queryMode, setQueryMode] = useState<"exact" | "similar">("exact");
+  const [thresholdModalOpen, setThresholdModalOpen] = useState(false);
+  const [similarFilter, setSimilarFilter] = useState<TokenTermFilter>({});
   const [similarOpen, setSimilarOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -157,7 +156,7 @@ export function TokenSedimentView({
   });
 
   const runClusterMutation = useMutation({
-    mutationFn: () => getGlossaryPort().runClusterDiscovery([], minFrequency),
+    mutationFn: () => getGlossaryPort().runClusterDiscovery([discoveryProductId], minFrequency),
     onSuccess: async (res) => {
       await onMutated();
       setNotice(`聚类分析完成，当前共有 ${res.snapshot.pendingCandidateCount} 个待评估推荐词元。`);
@@ -225,6 +224,7 @@ export function TokenSedimentView({
   });
 
   function runExactQuery() {
+    setQueryMode("exact");
     setActiveTab("tokens");
     setSimilarOpen(false);
     setAppliedFilter({ ...draftFilter });
@@ -232,21 +232,20 @@ export function TokenSedimentView({
     setSelection(createEmptySelection());
   }
 
-  function runSimilarQuery() {
-    const keyword = (draftFilter.keyword ?? "").trim();
-    if (!keyword) return;
+  function runSimilarQuery(threshold = similarThreshold) {
     setActiveTab("tokens");
-    setSimilarKeyword(keyword);
-    setSimilarLanguage(
-      draftFilter.language ? (draftFilter.language as GlossaryLanguage) : "english"
-    );
+    setQueryMode("similar");
+    setSimilarThreshold(threshold);
+    setSimilarFilter({ ...draftFilter });
     setSimilarOpen(true);
     setSelection(createEmptySelection());
   }
 
   function resetQuery() {
+    setQueryMode("exact");
     setActiveTab("tokens");
     setSimilarOpen(false);
+    setThresholdModalOpen(false);
     setDraftFilter({});
     setAppliedFilter({});
     setPage(1);
@@ -310,105 +309,101 @@ export function TokenSedimentView({
         </div>
 
         {activeTab === "tokens" && (
-          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3">
-            <input
-              type="search"
-              aria-label="关键字"
-              placeholder="关键字："
-              value={draftFilter.keyword ?? ""}
-              onChange={(e) => setDraftFilter((f) => ({ ...f, keyword: e.target.value }))}
-              className="w-48 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-            />
-            <input
-              type="search"
-              aria-label="Comment"
-              placeholder="Comment："
-              value={draftFilter.comment ?? ""}
-              onChange={(e) => setDraftFilter((f) => ({ ...f, comment: e.target.value }))}
-              className="w-48 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-            />
-            <select
-              aria-label="语种"
-              value={draftFilter.language ?? ""}
-              onChange={(e) =>
-                setDraftFilter((f) => ({
-                  ...f,
-                  language: e.target.value as TokenTermFilter["language"],
-                }))
-              }
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-            >
-              <option value="">语种：全部</option>
-              {GLOSSARY_LANGUAGES.map((l) => (
-                <option key={l.value} value={l.value}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="词元领域"
-              value={draftFilter.domain ?? ""}
-              onChange={(e) => setDraftFilter((f) => ({ ...f, domain: e.target.value }))}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-            >
-              <option value="">领域：全部</option>
-              {TOKEN_DOMAINS.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-
-            {canSwitchScope && (
+          <div className="flex shrink-0 flex-wrap items-end gap-2 border-b border-slate-100 px-4 py-3">
+            <label className="flex flex-col gap-1 text-[10px] font-medium text-slate-500">
+              关键字
+              <input
+                type="search"
+                aria-label="关键字"
+                placeholder="输入关键字"
+                value={draftFilter.keyword ?? ""}
+                onChange={(e) => setDraftFilter((f) => ({ ...f, keyword: e.target.value }))}
+                className="w-40 rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[10px] font-medium text-slate-500">
+              Comment
+              <input
+                type="search"
+                aria-label="Comment"
+                placeholder="输入 Comment"
+                value={draftFilter.comment ?? ""}
+                onChange={(e) => setDraftFilter((f) => ({ ...f, comment: e.target.value }))}
+                className="w-40 rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[10px] font-medium text-slate-500">
+              语种
               <select
-                aria-label="可见范围"
-                value={draftFilter.visibleScope ?? ""}
+                aria-label="语种"
+                value={draftFilter.language ?? ""}
                 onChange={(e) =>
                   setDraftFilter((f) => ({
                     ...f,
-                    visibleScope: e.target.value as TokenTermFilter["visibleScope"],
+                    language: e.target.value as TokenTermFilter["language"],
                   }))
                 }
-                className="rounded-lg border border-blue-300 bg-blue-50/40 px-2.5 py-1.5 text-xs"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
               >
-                <option value="">可见范围：全部门</option>
-                {GLOSSARY_SCOPES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
+                <option value="">全部</option>
+                {GLOSSARY_LANGUAGES.map((l) => (
+                  <option key={l.value} value={l.value}>
+                    {l.label}
                   </option>
                 ))}
               </select>
-            )}
-
-            <label className="flex items-center gap-2 text-xs text-slate-600">
-              相似度阈值 {similarThreshold}%
-              <input
-                aria-label="相似度阈值"
-                type="range"
-                min={50}
-                max={90}
-                step={5}
-                value={similarThreshold}
-                onChange={(e) => setSimilarThreshold(Number(e.target.value))}
-              />
             </label>
-
+            <GlossaryMultiSelect
+              label="模块"
+              ariaLabel="词元模块"
+              options={TOKEN_DOMAINS.map((domain) => ({ value: domain, label: domain }))}
+              value={draftFilter.modules ?? []}
+              onChange={(modules) => setDraftFilter((filter) => ({ ...filter, modules }))}
+              searchable
+            />
+            {canSwitchScope && (
+              <label className="flex flex-col gap-1 text-[10px] font-medium text-slate-500">
+                可见范围
+                <select
+                  aria-label="可见范围"
+                  value={draftFilter.visibleScope ?? ""}
+                  onChange={(e) =>
+                    setDraftFilter((f) => ({
+                      ...f,
+                      visibleScope: e.target.value as TokenTermFilter["visibleScope"],
+                    }))
+                  }
+                  className="rounded-lg border border-blue-300 bg-blue-50/40 px-2.5 py-1.5 text-xs text-slate-800"
+                >
+                  <option value="">全部部门</option>
+                  {GLOSSARY_SCOPES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <SegmentedControl
+              label="检索方式"
+              value={queryMode}
+              options={[
+                { value: "exact", label: "常规查询" },
+                { value: "similar", label: "语义检索" },
+              ]}
+              onChange={(mode) => {
+                setQueryMode(mode);
+                if (mode === "similar") setThresholdModalOpen(true);
+                else setSimilarOpen(false);
+              }}
+            />
             <button
               type="button"
-              onClick={runExactQuery}
+              onClick={() => (queryMode === "similar" ? runSimilarQuery() : runExactQuery())}
               className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer"
             >
               <Search className="h-3.5 w-3.5" />
               <span>查询</span>
-            </button>
-            <button
-              type="button"
-              disabled={!(draftFilter.keyword ?? "").trim()}
-              onClick={runSimilarQuery}
-              className="inline-flex items-center gap-1 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-45 cursor-pointer"
-            >
-              <Search className="h-3.5 w-3.5" />
-              <span>相似查询</span>
             </button>
             <button
               type="button"
@@ -424,36 +419,41 @@ export function TokenSedimentView({
         {activeTab === "discovery" ? (
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <select
-                aria-label="候选挖掘产品"
-                value={discoveryProductId}
-                onChange={(e) => setDiscoveryProductId(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
-              >
-                {discoveryProducts.map((product) => (
-                  <option key={product.id} value={product.id}>
-                    {product.path}（{product.entryCount} 条）
-                  </option>
-                ))}
-              </select>
+              <label className="flex flex-col gap-1 text-[10px] font-medium text-slate-500">
+                产品
+                <select
+                  aria-label="候选挖掘产品"
+                  value={discoveryProductId}
+                  onChange={(e) => setDiscoveryProductId(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
+                >
+                  {discoveryProducts.map((product) => (
+                    <option key={product.id} value={product.id}>
+                      {product.path}（{product.entryCount} 条）
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label className="flex items-center gap-2 text-slate-600">
-                频次：
-                <input
-                  type="number"
-                  aria-label="频次"
-                  min={2}
-                  max={999999}
-                  value={frequencyDraft}
-                  onChange={(e) => {
-                    const value = e.target.value;
-                    setFrequencyDraft(value);
-                    const parsed = Number(value);
-                    if (Number.isInteger(parsed) && parsed >= 2 && parsed <= 999999) {
-                      setMinFrequency(parsed);
-                    }
-                  }}
-                  className="w-28 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                />
+                <span className="flex flex-col gap-1 text-[10px] font-medium text-slate-500">
+                  最低频次
+                  <input
+                    type="number"
+                    aria-label="频次"
+                    min={2}
+                    max={999999}
+                    value={frequencyDraft}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      setFrequencyDraft(value);
+                      const parsed = Number(value);
+                      if (Number.isInteger(parsed) && parsed >= 2 && parsed <= 999999) {
+                        setMinFrequency(parsed);
+                      }
+                    }}
+                    className="w-28 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  />
+                </span>
               </label>
               <button
                 type="button"
@@ -534,8 +534,7 @@ export function TokenSedimentView({
             kind="token"
             userDepartment={userDepartment}
             canSwitchScope={canSwitchScope}
-            keyword={similarKeyword}
-            language={similarLanguage}
+            filter={similarFilter}
             threshold={similarThreshold}
           />
         ) : (
@@ -576,7 +575,8 @@ export function TokenSedimentView({
                     <th className="py-2.5 px-3">标准翻译</th>
                     <th className="py-2.5 px-3">禁译词</th>
                     <th className="py-2.5 px-3 w-20">语种</th>
-                    <th className="py-2.5 px-3 w-24">领域</th>
+                    <th className="py-2.5 px-3 w-32">Comment</th>
+                    <th className="py-2.5 px-3 w-24">模块</th>
                     <th className="py-2.5 px-3 w-28">可见范围</th>
                     <th className="py-2.5 px-3 w-36 text-right">操作</th>
                   </tr>
@@ -584,7 +584,7 @@ export function TokenSedimentView({
                 <tbody>
                   {tokenItems.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-10 text-center text-slate-400">
+                      <td colSpan={10} className="py-10 text-center text-slate-400">
                         暂无匹配的词元术语
                       </td>
                     </tr>
@@ -662,6 +662,7 @@ export function TokenSedimentView({
                           <td className="py-2.5 px-3 text-slate-600">
                             {LANGUAGE_LABELS[row.language]}
                           </td>
+                          <td className="py-2.5 px-3 text-slate-600">{row.comment}</td>
                           <td className="py-2.5 px-3 text-slate-700">{row.domain}</td>
                           <td className="py-2.5 px-3">
                             <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">
@@ -787,9 +788,9 @@ export function TokenSedimentView({
             </div>
 
             <label className="flex flex-col gap-1">
-              <span className="font-medium text-slate-700">归属领域</span>
+              <span className="font-medium text-slate-700">归属模块</span>
               <select
-                aria-label="归属领域"
+                aria-label="归属模块"
                 value={discoveryDomain}
                 onChange={(e) => setDiscoveryDomain(e.target.value)}
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
@@ -949,6 +950,18 @@ export function TokenSedimentView({
         </div>
       )}
 
+      <SimilarityThresholdModal
+        open={thresholdModalOpen}
+        value={similarThreshold}
+        onClose={() => {
+          setThresholdModalOpen(false);
+          if (!similarOpen) setQueryMode("exact");
+        }}
+        onConfirm={(value) => {
+          setThresholdModalOpen(false);
+          runSimilarQuery(value);
+        }}
+      />
       <GlossaryRelationModal
         open={relationTarget !== null}
         termId={relationTarget?.id ?? null}

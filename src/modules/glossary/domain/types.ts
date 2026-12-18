@@ -1,10 +1,12 @@
+import type { GlossaryLanguageKey } from "@/shared/contracts/glossary";
+
 export type GlossaryViewMode =
   "overview" | "entry-sediment" | "entry-qa" | "token-sediment" | "token-qa";
 
 export type GlossaryQaTab = "conflicts" | "similarity" | "orphan";
 export type SedimentQueryMode = "exact" | "similar";
 
-export type GlossaryLanguage = "english" | "russian" | "spanish" | "french" | "chinese";
+export type GlossaryLanguage = GlossaryLanguageKey;
 export type GlossaryQaLanguage = "english" | "russian" | "spanish" | "french";
 
 export type GlossaryScope =
@@ -64,10 +66,14 @@ export interface EntryTermQueryParams {
 
 export interface SimilarTermQueryParams {
   keyword: string;
-  language: GlossaryLanguage;
+  /** 查询语种范围；空字符串表示全部语种。 */
+  language: GlossaryLanguage | "";
   threshold: number;
-  /** 对比字段：缺省按词条原文，或按指定语种的翻译文本。 */
-  field?: SimilarityField;
+  comment?: string;
+  visibleScope?: GlossaryScopeFilter;
+  modules?: string[];
+  /** 对比字段：词条原文、Comment，或指定语种的翻译文本。 */
+  field?: SimilarTermQueryField;
 }
 
 export interface SimilarTermResult<T> {
@@ -157,6 +163,7 @@ export interface TokenTermRecord {
   allowedVariants: string[];
   language: GlossaryLanguage;
   domain: string;
+  comment: string;
   visibleScope: GlossaryScope;
   referenceCount: number;
   deptReferenceCount?: number;
@@ -167,7 +174,7 @@ export interface TokenTermFilter {
   keyword?: string;
   comment?: string;
   language?: GlossaryLanguage | "";
-  domain?: string;
+  modules?: string[];
   visibleScope?: GlossaryScopeFilter;
 }
 
@@ -185,6 +192,7 @@ export interface CreateTokenTermPayload {
   forbiddenTranslates: string[];
   language: GlossaryLanguage;
   domain: string;
+  comment?: string;
   visibleScope: GlossaryScope;
 }
 
@@ -318,8 +326,9 @@ export interface QaActionResult {
 
 export type SimilarityScene = "glossary.search_recommend" | "glossary.cluster_qc";
 export type SimilarityObjectKind = "entry" | "token";
-/** 词条文本，或某一目标语种的翻译文本。 */
+/** 词条原文、Comment，或某一目标语种的翻译文本。 */
 export type SimilarityField = "term" | GlossaryLanguage;
+export type SimilarTermQueryField = "term" | "comment" | GlossaryLanguage;
 export type SimilaritySignalType = "same_entity" | "ambiguous" | "unrelated";
 export type SimilarityDisposition = "merge" | "distinguish" | "ignore";
 
@@ -360,6 +369,7 @@ export interface OrphanTermRecord {
   id: string;
   term: string;
   translate: string;
+  comment: string;
   language: GlossaryLanguage;
   visibleScope: GlossaryScope;
   referenceCount: number;
@@ -384,12 +394,14 @@ export interface SimilarityClusterMember {
   text: string;
   translate: string;
   language: GlossaryLanguage;
+  comment: string;
   referenceCount: number;
 }
 
 export interface SimilarityCluster {
   id: string;
   language: GlossaryLanguage;
+  languages: GlossaryLanguage[];
   members: SimilarityClusterMember[];
   signalType: SimilaritySignalType;
   orphanCount: number;
@@ -397,39 +409,21 @@ export interface SimilarityCluster {
   orphanRatio: number;
   suggestion: OrphanSuggestion | null;
   status: "pending" | SimilarityDisposition;
+  /** IDs of members matching the latest result filter; full cluster membership is preserved. */
+  matchedMemberIds?: string[];
+  matchedMemberCount?: number;
 }
 
 export interface TermClusterQueryParams {
   objectKind: SimilarityObjectKind;
-  /** 聚类相似度阈值，默认 70。 */
-  threshold?: number;
-  /** 空挂占簇比例阈值，默认 0.5。 */
-  orphanRatioThreshold?: number;
-}
-
-export type AlertActionKey =
-  | "product_to_glossary"
-  | "view_history"
-  | "resolve_glossary_side"
-  | "standard_to_entries"
-  | "edit_entry"
-  | "trigger_sync";
-
-export interface AlertActionPolicy {
-  key: AlertActionKey;
-  label: string;
-  enabled: boolean;
-  tooltip?: string;
-}
-
-export interface AlertHistoryRecord {
-  id: string;
-  productId: string;
-  productName: string;
-  archived: boolean;
-  resolvedCount: number;
-  resolvedAt: string;
-  actor: string;
+  /** Filters the already built clusters; it never changes cluster membership. */
+  filter: {
+    keyword?: string;
+    term?: string;
+    translate?: string;
+  };
+  /** Includes singleton clusters for orphan detail views; normal cluster lists omit them. */
+  includeSingletons?: boolean;
 }
 
 export interface ArchivedProductInfo {

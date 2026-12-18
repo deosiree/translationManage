@@ -5,7 +5,6 @@ import type {
 import type { CrossPageSelection } from "@/shared/selection/crossPageSelection";
 import type {
   AcceptClusterCandidatePayload,
-  AlertHistoryRecord,
   ClusterDiscoveryState,
   CreateTokenTermPayload,
   EntryConflictFilter,
@@ -136,6 +135,16 @@ export interface GlossaryPort {
     params: TermClusterQueryParams,
     scopeCtx: GlossaryScopeContext
   ): Promise<SimilarityCluster[]>;
+  /** Force a fresh full-library cluster build using the current configuration scene. */
+  reclusterTerms(
+    objectKind: SimilarityObjectKind,
+    scopeCtx: GlossaryScopeContext
+  ): Promise<SimilarityCluster[]>;
+  /** Reset ignored cluster dispositions within the selected object kind and visible department. */
+  resetIgnoredClusters(
+    objectKind: SimilarityObjectKind,
+    scopeCtx: GlossaryScopeContext
+  ): Promise<QaActionResult>;
   queryOrphanCleanup(
     scopeCtx: GlossaryScopeContext,
     objectKind?: SimilarityObjectKind
@@ -146,6 +155,4 @@ export interface GlossaryPort {
     objectKind?: SimilarityObjectKind
   ): Promise<QaActionResult>;
   disposeCluster(clusterId: string, disposition: SimilarityDisposition): Promise<QaActionResult>;
-  queryAlertHistory(productIds: string[]): Promise<AlertHistoryRecord[]>;
-  resolveAlertsGlossarySide(productIds: string[]): Promise<QaActionResult>;
 }

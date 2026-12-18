@@ -1,10 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { configCenterMockStore } from "@/modules/config/adapters/mockConfigAdapter";
 import { entriesMockStore } from "@/modules/entries/adapters/mockEntriesAdapter";
+import { getGeneratedLargeClusterFixture } from "@/modules/glossary/adapters/glossaryGenerator";
 import { MockGlossaryAdapter } from "@/modules/glossary/adapters/mockGlossaryAdapter";
 import {
-  ARCHIVED_PRODUCT_IDS,
-  buildAlertActionPolicy,
-  GLOSSARY_ARCHIVED_TOOLTIP,
   GLOSSARY_SIMILARITY_SCENE_KEYS,
   ORPHAN_DEFAULT_RATIO,
   ORPHAN_DEFAULT_THRESHOLDS,
@@ -19,11 +18,54 @@ import {
   editSimilarity,
   isOrphan,
 } from "@/modules/glossary/domain/similarityEngine";
+import type { SimilarityCluster } from "@/modules/glossary/domain/types";
 import { resetAllMockStores } from "@/shared/mock/storage";
 
 const scope = { userDepartment: "通用平台部", canSwitchScope: false };
 
-describe("glossary v0.5 相似检查 / 空挂清理 / 销警边界", () => {
+function makeOrphanCluster(members: SimilarityCluster["members"]): SimilarityCluster {
+  const orphanCount = members.filter((member) => member.referenceCount === 0).length;
+  return {
+    id: "cluster:orphan-ranking",
+    language: "english",
+    languages: ["english"],
+    members,
+    signalType: "same_entity",
+    orphanCount,
+    totalCount: members.length,
+    orphanRatio: orphanCount / members.length,
+    suggestion: "delete_suggested",
+    status: "pending",
+  };
+}
+
+function getFullRankedSimilarTerms(
+  cluster: SimilarityCluster,
+  sourceId: string
+): Array<{ id: string; term: string; translate: string; similarity: number }> {
+  const source = cluster.members.find((member) => member.id === sourceId);
+  if (!source) throw new Error("Expected the source orphan member");
+  return cluster.members
+    .filter((member) => member.id !== sourceId)
+    .map((member) => ({
+      id: member.id,
+      term: member.text,
+      translate: member.translate,
+      similarity: Math.max(
+        editSimilarity(source.text, member.text),
+        editSimilarity(source.translate, member.translate)
+      ),
+    }))
+    .sort(
+      (left, right) =>
+        right.similarity - left.similarity ||
+        left.term.localeCompare(right.term) ||
+        left.id.localeCompare(right.id)
+    )
+    .slice(0, 5);
+}
+
+describe("glossary v0.6 聚类规则与空挂边界", () => {
   const adapter = new MockGlossaryAdapter();
 
   beforeEach(() => {
@@ -48,6 +90,82 @@ describe("glossary v0.5 相似检查 / 空挂清理 / 销警边界", () => {
     expect(editSimilarity("断路器分闸闭锁", "断路器分闸闭锁")).toBe(100);
   });
 
+  it.each([
+    { threshold: 80, left: "abcde", right: "abcdx", similarity: 80 },
+    { threshold: 90, left: "abcdefghij", right: "abcdefghiX", similarity: 90 },
+  ])(
+    "keeps exact rounded threshold matches at $threshold percent",
+    ({ threshold, left, right, similarity }) => {
+      expect(editSimilarity(left, right)).toBe(similarity);
+      const clusters = buildTermClusters(
+        [left, right].map((text, index) => ({
+          id: `rounded-boundary-${threshold}-${index}`,
+          text,
+          translate: index === 0 ? "x" : "yyyy",
+          language: "english" as const,
+          comment: "",
+          visibleScope: "通用平台部" as const,
+          referenceCount: 1,
+        })),
+        threshold,
+        0,
+        false,
+        { useComment: false, useLanguage: true, languages: [], forceRebuild: true }
+      );
+      expect(clusters).toHaveLength(1);
+      expect(clusters[0]?.members).toHaveLength(2);
+    }
+  );
+
+  it.each([
+    { threshold: 70, shared: 139, distance: 61, maxLength: 200, similarity: 70 },
+    { threshold: 80, shared: 39, distance: 10, maxLength: 49, similarity: 80 },
+    { threshold: 90, shared: 26, distance: 3, maxLength: 29, similarity: 90 },
+  ])(
+    "keeps rounded $threshold percent boundary clusters for term and translation signals",
+    ({ threshold, shared, distance, maxLength, similarity }) => {
+      const matchingLeft = `${"a".repeat(shared)}${"b".repeat(distance)}`;
+      const matchingRight = `${"a".repeat(shared)}${"c".repeat(distance)}`;
+      const unrelatedLeft = "x".repeat(maxLength);
+      const unrelatedRight = "y".repeat(maxLength);
+      expect(maxLength).toBe(shared + distance);
+
+      for (const matchingField of ["term", "translation"] as const) {
+        const left = matchingField === "term" ? matchingLeft : unrelatedLeft;
+        const right = matchingField === "term" ? matchingRight : unrelatedRight;
+        const leftTranslate = matchingField === "translation" ? matchingLeft : unrelatedLeft;
+        const rightTranslate = matchingField === "translation" ? matchingRight : unrelatedRight;
+        const matchingLeftText = matchingField === "term" ? left : leftTranslate;
+        const matchingRightText = matchingField === "term" ? right : rightTranslate;
+        const unrelatedLeftText = matchingField === "term" ? leftTranslate : left;
+        const unrelatedRightText = matchingField === "term" ? rightTranslate : right;
+        expect(editSimilarity(matchingLeftText, matchingRightText)).toBe(similarity);
+        expect(editSimilarity(unrelatedLeftText, unrelatedRightText)).toBe(0);
+
+        const clusters = buildTermClusters(
+          [
+            { text: left, translate: leftTranslate },
+            { text: right, translate: rightTranslate },
+          ].map((item, index) => ({
+            id: `rounded-multiset-${matchingField}-${threshold}-${index}`,
+            ...item,
+            language: "english" as const,
+            comment: "",
+            visibleScope: "通用平台部" as const,
+            referenceCount: 1,
+          })),
+          threshold,
+          0,
+          false,
+          { useComment: false, useLanguage: true, languages: [], forceRebuild: true }
+        );
+
+        expect(clusters).toHaveLength(1);
+        expect(clusters[0]?.members).toHaveLength(2);
+      }
+    }
+  );
+
   it("T3 whole-library clusters are permutation invariant and drop singletons", () => {
     const pool = [
       {
@@ -55,6 +173,7 @@ describe("glossary v0.5 相似检查 / 空挂清理 / 销警边界", () => {
         text: "Breaker Interlock",
         translate: "分闸闭锁",
         language: "english" as const,
+        comment: "breaker interlock",
         visibleScope: "通用平台部" as const,
         referenceCount: 3,
       },
@@ -63,6 +182,7 @@ describe("glossary v0.5 相似检查 / 空挂清理 / 销警边界", () => {
         text: "Breaker Interlocks",
         translate: "分闸闭锁",
         language: "english" as const,
+        comment: "breaker interlock",
         visibleScope: "通用平台部" as const,
         referenceCount: 0,
       },
@@ -71,6 +191,7 @@ describe("glossary v0.5 相似检查 / 空挂清理 / 销警边界", () => {
         text: "Breaker Interlock",
         translate: "分闸闭锁",
         language: "russian" as const,
+        comment: "breaker interlock",
         visibleScope: "通用平台部" as const,
         referenceCount: 2,
       },
@@ -79,6 +200,7 @@ describe("glossary v0.5 相似检查 / 空挂清理 / 销警边界", () => {
         text: "Totally Different",
         translate: "完全不同",
         language: "english" as const,
+        comment: "unrelated",
         visibleScope: "通用平台部" as const,
         referenceCount: 1,
       },
@@ -93,6 +215,94 @@ describe("glossary v0.5 相似检查 / 空挂清理 / 销警边界", () => {
     // 阈值 100：只有完全一致才算簇；b 的词条与翻译均差一字符 -> 不再成簇
     const strictPool = [pool[0], { ...pool[1], translate: "分闸闭锁X" }, pool[2], pool[3]];
     expect(buildTermClusters(strictPool, 100)).toHaveLength(0);
+  });
+
+  it("uses non-empty Comment only as context after both primary signals qualify", () => {
+    const pool = [
+      {
+        id: "comment-a",
+        text: "Breaker Interlock",
+        translate: "分闸闭锁",
+        language: "english" as const,
+        comment: "开关控制逻辑",
+        visibleScope: "通用平台部" as const,
+        referenceCount: 1,
+      },
+      {
+        id: "comment-b",
+        text: "Breaker Interlock",
+        translate: "分闸闭锁",
+        language: "english" as const,
+        comment: "保护装置告警信号",
+        visibleScope: "通用平台部" as const,
+        referenceCount: 1,
+      },
+    ];
+    const enabled = buildTermClusters(pool, 70, 0.5, false, {
+      useComment: true,
+      useLanguage: true,
+      languages: [],
+      forceRebuild: true,
+    });
+    const disabled = buildTermClusters(pool, 70, 0.5, false, {
+      useComment: false,
+      useLanguage: true,
+      languages: [],
+      forceRebuild: true,
+    });
+    expect(enabled[0]?.signalType).toBe("ambiguous");
+    expect(disabled[0]?.signalType).toBe("same_entity");
+    expect(
+      buildTermClusters(
+        [
+          { ...pool[0], comment: "" },
+          { ...pool[1], comment: "" },
+        ],
+        70,
+        0.5,
+        false,
+        { useComment: true, useLanguage: true, languages: [], forceRebuild: true }
+      )[0]?.signalType
+    ).toBe("same_entity");
+  });
+
+  it("compares across languages only when the configured language rule is disabled", () => {
+    const pool = [
+      {
+        id: "lang-en",
+        text: "Breaker Interlock",
+        translate: "Interlock",
+        language: "english" as const,
+        comment: "breaker",
+        visibleScope: "通用平台部" as const,
+        referenceCount: 1,
+      },
+      {
+        id: "lang-ru",
+        text: "Breaker Interlock",
+        translate: "Interlock",
+        language: "russian" as const,
+        comment: "breaker",
+        visibleScope: "通用平台部" as const,
+        referenceCount: 1,
+      },
+    ];
+    expect(
+      buildTermClusters(pool, 70, 0.5, false, {
+        useComment: true,
+        useLanguage: true,
+        languages: [],
+        forceRebuild: true,
+      })
+    ).toHaveLength(0);
+    const crossLanguage = buildTermClusters(pool, 70, 0.5, false, {
+      useComment: true,
+      useLanguage: false,
+      languages: [],
+      forceRebuild: true,
+    });
+    expect(crossLanguage).toHaveLength(1);
+    expect(crossLanguage[0]?.languages).toEqual(["english", "russian"]);
   });
 
   it("T4 orphan ratio two-tier rule and boundary 0.49/0.5/0.51/1.0", () => {
@@ -142,6 +352,7 @@ describe("glossary v0.5 相似检查 / 空挂清理 / 销警边界", () => {
         text: "断路器分闸闭锁",
         translate: "Breaker Opening Interlock",
         language: "english" as const,
+        comment: "Breaker Interlock",
         visibleScope: "通用平台部" as const,
         referenceCount: 27,
       },
@@ -150,6 +361,7 @@ describe("glossary v0.5 相似检查 / 空挂清理 / 销警边界", () => {
         text: "断路器分闸闭锁（旧）",
         translate: "Breaker Open Interlock",
         language: "english" as const,
+        comment: "Breaker Interlock",
         visibleScope: "通用平台部" as const,
         referenceCount: 0,
       },
@@ -165,6 +377,193 @@ describe("glossary v0.5 相似检查 / 空挂清理 / 销警边界", () => {
     expect(records[0]?.suggestion).toBe("keep_suggested");
   });
 
+  it("ranks exact full-set orphan similarities when one signal has a long length gap", () => {
+    const members: SimilarityCluster["members"] = [
+      {
+        id: "orphan-skewed-source",
+        text: "target",
+        translate: "A",
+        language: "english",
+        comment: "",
+        referenceCount: 0,
+      },
+      ...Array.from({ length: 30 }, (_, index) => ({
+        id: `a-decoy-${String(index).padStart(2, "0")}`,
+        text: "xxxxxxx",
+        translate: "B",
+        language: "english" as const,
+        comment: "",
+        referenceCount: 1,
+      })),
+      {
+        id: "z-best-term-signal",
+        text: "target",
+        translate: "Z".repeat(30),
+        language: "english",
+        comment: "",
+        referenceCount: 1,
+      },
+    ];
+    const cluster = makeOrphanCluster(members);
+    const byId = new Map(
+      members.map((member) => [member.id, { ...member, visibleScope: "通用平台部" as const }])
+    );
+    const records = buildOrphanRecordsFromClusters([cluster], byId);
+    const orphan = records.find((record) => record.id === "orphan-skewed-source");
+
+    expect(orphan?.similarTerms).toEqual(
+      getFullRankedSimilarTerms(cluster, "orphan-skewed-source")
+    );
+    expect(orphan?.similarTerms[0]?.id).toBe("z-best-term-signal");
+  });
+
+  it("keeps exact ranking with more than 24 tied length bounds and member permutations", () => {
+    const members: SimilarityCluster["members"] = [
+      {
+        id: "orphan-tied-source",
+        text: "aaa",
+        translate: "bbb",
+        language: "english",
+        comment: "",
+        referenceCount: 0,
+      },
+      ...Array.from({ length: 30 }, (_, index) => ({
+        id: `a-tied-decoy-${String(index).padStart(2, "0")}`,
+        text: "qqq",
+        translate: "xxx",
+        language: "english" as const,
+        comment: "",
+        referenceCount: 1,
+      })),
+      {
+        id: "z-exact-term-match",
+        text: "aaa",
+        translate: "zzz",
+        language: "english",
+        comment: "",
+        referenceCount: 1,
+      },
+    ];
+    const cluster = makeOrphanCluster(members);
+    const permutedCluster = makeOrphanCluster([...members].reverse());
+    const buildRecords = (candidateCluster: SimilarityCluster) => {
+      const byId = new Map(
+        candidateCluster.members.map((member) => [
+          member.id,
+          { ...member, visibleScope: "通用平台部" as const },
+        ])
+      );
+      return buildOrphanRecordsFromClusters([candidateCluster], byId).find(
+        (record) => record.id === "orphan-tied-source"
+      );
+    };
+    const first = buildRecords(cluster);
+    const permuted = buildRecords(permutedCluster);
+
+    expect(first?.similarTerms).toEqual(getFullRankedSimilarTerms(cluster, "orphan-tied-source"));
+    expect(permuted?.similarTerms).toEqual(first?.similarTerms);
+    expect(first?.similarTerms[0]?.id).toBe("z-exact-term-match");
+  });
+
+  it("uses department reference counts in clusters and isolates returned cache values", () => {
+    const pool = [
+      {
+        id: "dept-reference-active-unique",
+        text: "相同词条 A",
+        translate: "Same Translation A",
+        language: "english" as const,
+        comment: "",
+        visibleScope: "通用平台部" as const,
+        referenceCount: 0,
+        deptReferenceCount: 9,
+      },
+      {
+        id: "dept-reference-orphan-unique",
+        text: "相同词条 A",
+        translate: "Same Translation A",
+        language: "english" as const,
+        comment: "",
+        visibleScope: "通用平台部" as const,
+        referenceCount: 7,
+        deptReferenceCount: 2,
+      },
+    ];
+    const activeCluster = buildTermClusters(pool, 100).find(
+      (cluster) => cluster.members.length === 2
+    );
+    expect(activeCluster?.orphanCount).toBe(0);
+    expect(activeCluster?.members.map((member) => member.referenceCount)).toEqual([9, 2]);
+
+    const changedPool = pool.map((item) =>
+      item.id === "dept-reference-orphan-unique" ? { ...item, deptReferenceCount: 0 } : item
+    );
+    const orphanCluster = buildTermClusters(changedPool, 100).find(
+      (cluster) => cluster.members.length === 2
+    );
+    expect(orphanCluster?.orphanCount).toBe(1);
+    if (!orphanCluster) throw new Error("Expected the rebuilt two-member cluster");
+    const missResultMember = orphanCluster.members[0];
+    if (!missResultMember) throw new Error("Expected a cluster member after cache miss");
+    const originalText = missResultMember.text;
+    missResultMember.text = "mutated cache-miss result";
+
+    const cachedCluster = buildTermClusters(changedPool, 100).find(
+      (cluster) => cluster.members.length === 2
+    );
+    if (!cachedCluster) throw new Error("Expected the cached two-member cluster");
+    const hitResultMember = cachedCluster.members[0];
+    if (!hitResultMember) throw new Error("Expected a cluster member after cache hit");
+    expect(hitResultMember.text).toBe(originalText);
+    hitResultMember.text = "mutated cache-hit result";
+    const afterMutation = buildTermClusters(changedPool, 100).find(
+      (cluster) => cluster.members.length === 2
+    );
+
+    expect(afterMutation?.members[0]?.text).toBe(originalText);
+    expect(afterMutation?.members[0]).not.toBe(hitResultMember);
+  });
+
+  it("can query comment similarity without also filtering to an exact comment substring", async () => {
+    const results = await adapter.querySimilarEntryTerms(
+      {
+        keyword: "开关控制闭锁逻辑",
+        language: "english",
+        threshold: 100,
+        field: "comment",
+      },
+      scope
+    );
+
+    expect(results.some(({ term }) => term.term === "断路器分闸闭锁")).toBe(true);
+    expect(results.every(({ similarity }) => similarity === 100)).toBe(true);
+  });
+
+  it("preserves the selected language filter for Comment-only semantic retrieval", async () => {
+    const entryResults = await adapter.querySimilarEntryTerms(
+      {
+        keyword: "主变非电量保护",
+        language: "russian",
+        threshold: 100,
+        field: "comment",
+      },
+      scope
+    );
+    const tokenResults = await adapter.querySimilarTokenTerms(
+      {
+        keyword: "自动控制相关术语说明",
+        language: "russian",
+        threshold: 50,
+        field: "comment",
+      },
+      scope
+    );
+
+    expect(entryResults.length).toBeGreaterThan(0);
+    expect(entryResults.every(({ term }) => term.language === "russian")).toBe(true);
+    expect(tokenResults.length).toBeGreaterThan(0);
+    expect(tokenResults.every(({ term }) => term.language === "russian")).toBe(true);
+  });
+
   it("T7 orphan disposition only writes glossary store, entries snapshot unchanged", async () => {
     const entriesBefore = JSON.stringify(entriesMockStore.get());
     const before = await adapter.queryOrphanCleanup(scope);
@@ -177,35 +576,8 @@ describe("glossary v0.5 相似检查 / 空挂清理 / 销警边界", () => {
     expect(JSON.stringify(entriesMockStore.get())).toBe(entriesBefore);
   });
 
-  it("T8/T9/T10 multi-product alert merge, archived read-only policy, disabled tooltip", async () => {
-    expect(ARCHIVED_PRODUCT_IDS.has("prod-mon-cn-195")).toBe(true);
-    const historyBefore = await adapter.queryAlertHistory(["prod-develop", "prod-mon-cn-1120"]);
-    expect(historyBefore).toEqual([]);
-
-    const result = await adapter.resolveAlertsGlossarySide(["prod-develop", "prod-mon-cn-1120"]);
-    expect(result.affectedCount).toBeGreaterThan(0);
-    const history = await adapter.queryAlertHistory(["prod-develop", "prod-mon-cn-1120"]);
-    expect(history.length).toBe(2);
-
-    const archivedHistory = await adapter.resolveAlertsGlossarySide(["prod-mon-cn-195"]);
-    expect(archivedHistory.affectedCount).toBe(0);
-
-    const policy = buildAlertActionPolicy(true);
-    const byKey = Object.fromEntries(policy.map((item) => [item.key, item]));
-    expect(byKey.product_to_glossary?.enabled).toBe(true);
-    expect(byKey.view_history?.enabled).toBe(true);
-    expect(byKey.resolve_glossary_side?.enabled).toBe(true);
-    expect(byKey.standard_to_entries?.enabled).toBe(false);
-    expect(byKey.edit_entry?.enabled).toBe(false);
-    expect(byKey.trigger_sync?.enabled).toBe(false);
-    expect(byKey.standard_to_entries?.tooltip).toBe(GLOSSARY_ARCHIVED_TOOLTIP);
-  });
-
   it("T11 similarity clusters are exposed for similarity check and exclude singletons", async () => {
-    const clusters = await adapter.queryTermClusters(
-      { objectKind: "entry", threshold: 70, orphanRatioThreshold: 0.5 },
-      scope
-    );
+    const clusters = await adapter.queryTermClusters({ objectKind: "entry", filter: {} }, scope);
     expect(clusters.length).toBeGreaterThan(0);
     expect(clusters.every((cluster) => cluster.members.length >= 2)).toBe(true);
     expect(clusters.every((cluster) => cluster.signalType !== "unrelated")).toBe(true);
@@ -213,10 +585,102 @@ describe("glossary v0.5 相似检查 / 空挂清理 / 销警边界", () => {
     const first = clusters[0];
     if (!first) throw new Error("expected cluster");
     await adapter.disposeCluster(first.id, "merge");
-    const again = await adapter.queryTermClusters(
-      { objectKind: "entry", threshold: 70, orphanRatioThreshold: 0.5 },
+    const again = await adapter.queryTermClusters({ objectKind: "entry", filter: {} }, scope);
+    expect(again.find((cluster) => cluster.id === first.id)?.status).toBe("merge");
+  });
+
+  it("filters the full cluster snapshot without splitting its members", async () => {
+    const all = await adapter.queryTermClusters(
+      { objectKind: "entry", filter: { keyword: "超大簇工作台验收演示样例" } },
       scope
     );
-    expect(again.find((cluster) => cluster.id === first.id)?.status).toBe("merge");
+    const large = all.find((cluster) => cluster.members.length === 1001);
+    expect(large).toBeDefined();
+    if (!large) throw new Error("expected the 1001 member fixture cluster");
+    const filtered = await adapter.queryTermClusters(
+      { objectKind: "entry", filter: { translate: "ZXQ Cluster Variant Noise" } },
+      scope
+    );
+    const selected = filtered.find((cluster) => cluster.id === large.id);
+    expect(selected?.totalCount).toBe(1001);
+    expect(selected?.matchedMemberCount).toBe(200);
+    expect(selected?.members).toHaveLength(1001);
+  });
+
+  it("recluster reads current config, while reset ignored preserves other dispositions", async () => {
+    const configBefore = configCenterMockStore.get();
+    const currentScene = configBefore.vectorScenes.find(
+      (item) => item.key === "glossary.cluster_qc"
+    );
+    if (currentScene?.key !== "glossary.cluster_qc") throw new Error("cluster scene missing");
+    configCenterMockStore.update((current) => ({
+      ...current,
+      vectorScenes: current.vectorScenes.map((scene) =>
+        scene.key === "glossary.cluster_qc"
+          ? { ...scene, clusterOptions: { ...scene.clusterOptions, orphanRatioThreshold: 0 } }
+          : scene
+      ),
+    }));
+    const strict = await adapter.reclusterTerms("entry", scope);
+    expect(strict.find((cluster) => cluster.members.length === 1001)?.suggestion).toBe(
+      "keep_suggested"
+    );
+    configCenterMockStore.set(configBefore);
+    const clusters = await adapter.reclusterTerms("entry", scope);
+    const ignored = clusters.find((cluster) => cluster.members.length === 1001);
+    const merge = clusters.find((cluster) => cluster.id !== ignored?.id);
+    const distinguish = clusters.find(
+      (cluster) => cluster.id !== ignored?.id && cluster.id !== merge?.id
+    );
+    expect(ignored).toBeDefined();
+    expect(merge).toBeDefined();
+    expect(distinguish).toBeDefined();
+    if (!ignored || !merge || !distinguish) throw new Error("expected three distinct clusters");
+    await adapter.disposeCluster(ignored.id, "ignore");
+    await adapter.disposeCluster(merge.id, "merge");
+    await adapter.disposeCluster(distinguish.id, "distinguish");
+    const reclustered = await adapter.reclusterTerms("entry", scope);
+    expect(reclustered.find((cluster) => cluster.id === ignored.id)?.status).toBe("ignore");
+    expect(reclustered.find((cluster) => cluster.id === merge.id)?.status).toBe("merge");
+    expect(reclustered.find((cluster) => cluster.id === distinguish.id)?.status).toBe(
+      "distinguish"
+    );
+    const reset = await adapter.resetIgnoredClusters("entry", scope);
+    expect(reset.affectedCount).toBe(1);
+    const afterReset = await adapter.queryTermClusters({ objectKind: "entry", filter: {} }, scope);
+    expect(afterReset.find((cluster) => cluster.id === ignored.id)?.status).toBe("pending");
+    expect(afterReset.find((cluster) => cluster.id === merge.id)?.status).toBe("merge");
+    expect(afterReset.find((cluster) => cluster.id === distinguish.id)?.status).toBe("distinguish");
+  });
+
+  it("reduces edit distance calls for the fixed 1001 member cluster", () => {
+    const fixture = getGeneratedLargeClusterFixture();
+    expect(fixture).toHaveLength(1001);
+    const baselineStats = {
+      distanceComparisons: 0,
+      cacheHit: false,
+      disableSameClusterSkipForBaseline: true,
+    };
+    const optimizedStats = { distanceComparisons: 0, cacheHit: false };
+    const baseline = buildTermClusters(
+      fixture,
+      70,
+      0.5,
+      false,
+      { useComment: true, useLanguage: true, languages: [], forceRebuild: true },
+      baselineStats
+    );
+    const optimized = buildTermClusters(
+      fixture,
+      70,
+      0.5,
+      false,
+      { useComment: true, useLanguage: true, languages: [], forceRebuild: true },
+      optimizedStats
+    );
+    expect(baseline).toEqual(optimized);
+    expect(baseline[0]?.members).toHaveLength(1001);
+    expect(optimizedStats.distanceComparisons).toBeLessThan(baselineStats.distanceComparisons);
+    expect(optimizedStats.distanceComparisons).toBeLessThanOrEqual(2000);
   });
 });

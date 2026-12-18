@@ -1,10 +1,11 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { queryClient } from "@/app/queryClient";
 import { createAppRouter } from "@/app/router";
 import { useAuthStore } from "@/modules/auth";
+import { configCenterMockStore } from "@/modules/config/adapters/mockConfigAdapter";
 
 function renderApp(initialEntry: string) {
   const router = createAppRouter(createMemoryHistory({ initialEntries: [initialEntry] }));
@@ -20,6 +21,7 @@ describe("config center v2 six tabs", () => {
   afterEach(() => {
     useAuthStore.getState().clearSession();
     queryClient.clear();
+    configCenterMockStore.reset();
   });
 
   it("renders five business tabs plus environment for super admin under 超管 group", async () => {
@@ -142,6 +144,98 @@ describe("config center v2 six tabs", () => {
     expect(screen.getByRole("tab", { name: "向量化词条" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "向量化术语库" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "向量化翻译审查" })).toBeInTheDocument();
+  });
+
+  it("edits, saves, and reloads glossary cluster rules in the glossary.cluster_qc scene", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    const { router } = renderApp("/config?tab=vectors&id=scene%3Aglossary.cluster_qc&mode=edit");
+
+    expect(
+      await screen.findByRole("heading", { name: "向量化场景 · 术语聚类质检" })
+    ).toBeInTheDocument();
+    expect(screen.getByRole("spinbutton", { name: "最低相似度" })).toHaveValue(70);
+    expect(screen.getByRole("spinbutton", { name: "空挂术语占比" })).toHaveValue(50);
+    expect(screen.getByRole("switch", { name: "使用 Comment 上下文判别" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "按语种限制聚类" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "参与语种 英语" })).toBeInTheDocument();
+    expect(screen.queryByRole("spinbutton", { name: "场景语义权重" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("spinbutton", { name: "场景关键词权重" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("spinbutton", { name: "场景TopK" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("spinbutton", { name: "场景阈值" })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("spinbutton", { name: "最低相似度" }), {
+      target: { value: "82" },
+    });
+    fireEvent.change(screen.getByRole("spinbutton", { name: "空挂术语占比" }), {
+      target: { value: "60" },
+    });
+    fireEvent.click(screen.getByRole("switch", { name: "使用 Comment 上下文判别" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "参与语种 英语" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    const unsavedDialog = await screen.findByRole("dialog", { name: "未保存确认" });
+    fireEvent.click(within(unsavedDialog).getByRole("button", { name: "保存" }));
+
+    await waitFor(() => {
+      expect(router.state.location.search.id).toBeUndefined();
+      const savedScene = configCenterMockStore
+        .get()
+        .vectorScenes.find((scene) => scene.key === "glossary.cluster_qc");
+      expect(savedScene).toMatchObject({
+        threshold: 0.82,
+        clusterOptions: {
+          useComment: false,
+          useLanguage: true,
+          languages: ["english"],
+          orphanRatioThreshold: 0.6,
+        },
+      });
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "向量化术语库" }));
+    const glossaryClusterRow = await screen.findByRole("row", { name: /术语聚类质检/ });
+    fireEvent.click(within(glossaryClusterRow).getByRole("button", { name: "编辑" }));
+    expect(await screen.findByRole("spinbutton", { name: "最低相似度" })).toHaveValue(82);
+    expect(screen.getByRole("spinbutton", { name: "空挂术语占比" })).toHaveValue(60);
+    expect(screen.getByRole("switch", { name: "使用 Comment 上下文判别" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "参与语种 英语" })).toBeChecked();
+  });
+
+  it("copies the glossary cluster scene to a valid custom scene without cluster-only options", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    renderApp("/config?tab=vectors");
+    fireEvent.click(await screen.findByRole("tab", { name: "向量化术语库" }));
+    const sourceRow = await screen.findByRole("row", { name: /术语聚类质检/ });
+    const originalOptions = structuredClone(
+      configCenterMockStore.get().vectorScenes.find((scene) => scene.key === "glossary.cluster_qc")
+        ?.clusterOptions
+    );
+
+    fireEvent.click(within(sourceRow).getByRole("checkbox", { name: "选择 术语聚类质检" }));
+    fireEvent.click(screen.getByRole("button", { name: "拷贝" }));
+
+    await waitFor(() => {
+      const scenes = configCenterMockStore.get().vectorScenes;
+      const source = scenes.find((scene) => scene.key === "glossary.cluster_qc");
+      const copy = scenes.find((scene) => scene.key.startsWith("custom.copy.glossary.cluster_qc."));
+      expect(copy).toBeDefined();
+      expect(copy).not.toHaveProperty("clusterOptions");
+      expect(source?.clusterOptions).toEqual(originalOptions);
+    });
+  });
+
+  it("keeps generic retrieval parameters for non-cluster vector scenes", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    renderApp("/config?tab=vectors&id=scene%3Aglossary.search_recommend&mode=edit");
+
+    expect(
+      await screen.findByRole("heading", { name: "向量化场景 · 术语相似推荐" })
+    ).toBeInTheDocument();
+    expect(screen.getByRole("spinbutton", { name: "场景语义权重" })).toBeInTheDocument();
+    expect(screen.getByRole("spinbutton", { name: "场景关键词权重" })).toBeInTheDocument();
+    expect(screen.getByRole("spinbutton", { name: "场景TopK" })).toBeInTheDocument();
+    expect(screen.getByRole("spinbutton", { name: "场景阈值" })).toBeInTheDocument();
+    expect(screen.queryByRole("spinbutton", { name: "最低相似度" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "按语种限制聚类" })).not.toBeInTheDocument();
   });
 
   it("opens the create-task subpage immediately without persisting a blank task", async () => {

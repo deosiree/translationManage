@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Undo2, X } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { getGlossaryPort } from "../adapters";
 import { GLOSSARY_LANGUAGES, LANGUAGE_LABELS } from "../domain/constants";
 import type {
@@ -10,6 +10,7 @@ import type {
   SimilarityCluster,
   SimilarityObjectKind,
 } from "../domain/types";
+import { GlossaryMultiSelect } from "./GlossaryMultiSelect";
 
 const SUGGESTION_LABELS: Record<OrphanSuggestion, string> = {
   delete_suggested: "建议删除",
@@ -41,10 +42,8 @@ export function OrphanCleanupView({
   const [termKeyword, setTermKeyword] = useState("");
   const [translateKeyword, setTranslateKeyword] = useState("");
   const [languages, setLanguages] = useState<GlossaryLanguage[]>([]);
-  const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
   const [ratioInput, setRatioInput] = useState("");
   const [suggestionFilter, setSuggestionFilter] = useState<"" | OrphanSuggestion>("");
-  const languageMenuRef = useRef<HTMLDivElement>(null);
 
   const scopeCtx = useMemo(
     () => ({ userDepartment, canSwitchScope }),
@@ -60,7 +59,7 @@ export function OrphanCleanupView({
     queryKey: ["glossary", "clusters-for-orphan", objectKind, scopeCtx],
     queryFn: () =>
       getGlossaryPort().queryTermClusters(
-        { objectKind, threshold: 70, orphanRatioThreshold: 0.5 },
+        { objectKind, filter: {}, includeSingletons: true },
         scopeCtx
       ),
   });
@@ -103,12 +102,6 @@ export function OrphanCleanupView({
     ? ((clustersQuery.data ?? []).find((cluster) => cluster.id === detailClusterId) ?? null)
     : null;
 
-  function toggleLanguage(value: GlossaryLanguage) {
-    setLanguages((current) =>
-      current.includes(value) ? current.filter((item) => item !== value) : [...current, value]
-    );
-  }
-
   function resetQuery() {
     setTermKeyword("");
     setTranslateKeyword("");
@@ -130,76 +123,66 @@ export function OrphanCleanupView({
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <input
-            type="search"
-            aria-label="词条"
-            placeholder="词条"
-            value={termKeyword}
-            onChange={(e) => setTermKeyword(e.target.value)}
-            className="w-40 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+          <label className="flex flex-col gap-1 text-[10px] font-medium text-slate-500">
+            词条
+            <input
+              type="search"
+              aria-label="词条"
+              placeholder="输入词条"
+              value={termKeyword}
+              onChange={(e) => setTermKeyword(e.target.value)}
+              className="w-40 rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800"
+            />
+          </label>
+          <GlossaryMultiSelect
+            label="语种"
+            options={GLOSSARY_LANGUAGES.map((language) => ({
+              value: language.value,
+              label: language.label,
+            }))}
+            value={languages}
+            onChange={(values) => setLanguages(values as GlossaryLanguage[])}
           />
-          <div className="relative" ref={languageMenuRef}>
-            <button
-              type="button"
-              aria-label="语种"
-              aria-expanded={languageMenuOpen}
-              onClick={() => setLanguageMenuOpen((v) => !v)}
+          <label className="flex flex-col gap-1 text-[10px] font-medium text-slate-500">
+            翻译
+            <input
+              type="search"
+              aria-label="翻译"
+              placeholder="输入翻译"
+              value={translateKeyword}
+              onChange={(e) => setTranslateKeyword(e.target.value)}
+              className="w-40 rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-[10px] font-medium text-slate-500">
+            空挂比例 ≥
+            <span className="flex items-center gap-1">
+              <input
+                type="number"
+                aria-label="占簇比例"
+                min={0}
+                max={100}
+                value={ratioInput}
+                onChange={(e) => setRatioInput(e.target.value)}
+                placeholder="0 至 100"
+                className="w-16 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+              />
+              <span aria-hidden="true">%</span>
+            </span>
+          </label>
+          <label className="flex flex-col gap-1 text-[10px] font-medium text-slate-500">
+            建议
+            <select
+              aria-label="建议"
+              value={suggestionFilter}
+              onChange={(e) => setSuggestionFilter(e.target.value as "" | OrphanSuggestion)}
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
             >
-              {languages.length === 0
-                ? "语种：全部"
-                : `语种：${languages.map((lang) => LANGUAGE_LABELS[lang]).join("、")}`}
-            </button>
-            {languageMenuOpen && (
-              <div className="absolute left-0 top-full z-20 mt-1 w-40 rounded-lg border border-slate-200 bg-white p-1.5 shadow-lg">
-                {GLOSSARY_LANGUAGES.map((lang) => (
-                  <label
-                    key={lang.value}
-                    className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs hover:bg-slate-50"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={languages.includes(lang.value)}
-                      onChange={() => toggleLanguage(lang.value)}
-                    />
-                    <span>{lang.label}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-          <input
-            type="search"
-            aria-label="翻译"
-            placeholder="翻译"
-            value={translateKeyword}
-            onChange={(e) => setTranslateKeyword(e.target.value)}
-            className="w-40 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-          />
-          <label className="flex items-center gap-2 text-slate-600">
-            占簇比例：
-            <input
-              type="number"
-              aria-label="占簇比例"
-              min={0}
-              max={100}
-              value={ratioInput}
-              onChange={(e) => setRatioInput(e.target.value)}
-              placeholder="0"
-              className="w-16 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
-            />
-            %
+              <option value="">全部</option>
+              <option value="delete_suggested">建议删除</option>
+              <option value="keep_suggested">建议保留</option>
+            </select>
           </label>
-          <select
-            aria-label="建议"
-            value={suggestionFilter}
-            onChange={(e) => setSuggestionFilter(e.target.value as "" | OrphanSuggestion)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-          >
-            <option value="">建议：全部</option>
-            <option value="delete_suggested">建议删除</option>
-            <option value="keep_suggested">建议保留</option>
-          </select>
           <button
             type="button"
             onClick={resetQuery}
@@ -295,7 +278,13 @@ export function OrphanCleanupView({
             </div>
             <div className="flex items-center justify-between">
               <span className="text-slate-500">
-                语种：{LANGUAGE_LABELS[detailCluster.language]}
+                语种：
+                {(detailCluster.languages.length > 0
+                  ? detailCluster.languages
+                  : [detailCluster.language]
+                )
+                  .map((language) => LANGUAGE_LABELS[language])
+                  .join("、")}
               </span>
               <button
                 type="button"
