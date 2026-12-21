@@ -61,6 +61,26 @@ describe("app/router guards", () => {
     expect(breadcrumb).toHaveTextContent("首页");
     const navLinks = screen.getByLabelText("主功能导航").querySelectorAll("a");
     expect(navLinks[0]?.textContent).toBe("首页");
-    expect(navLinks[1]?.textContent).toBe("同步管理");
+    expect(navLinks[1]?.textContent).toBe("词条管理");
+    expect(screen.queryByRole("link", { name: "同步管理" })).not.toBeInTheDocument();
+  });
+
+  it("redirects legacy /sync and /sync/conflict/:taskId to /entries", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    const router = createAppRouter(
+      createMemoryHistory({ initialEntries: ["/sync?product=prod-develop"] })
+    );
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText(/共 1001 条/, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/entries");
+
+    await router.navigate({ to: "/sync/conflict/$taskId", params: { taskId: "sync-1067" } });
+    expect(await screen.findByRole("region", { name: "冲突解决视图" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/entries");
   });
 });

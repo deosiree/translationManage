@@ -147,12 +147,24 @@ const syncRoute = createRoute({
   validateSearch: (search: Record<string, unknown>): { product?: string } => ({
     product: nonEmptyString(search.product),
   }),
+  beforeLoad: ({ search }) => {
+    throw redirect({
+      to: "/entries",
+      search: search.product ? { product: search.product } : {},
+    });
+  },
   component: lazyRouteComponent(() => import("@/modules/sync/pages/SyncPage"), "SyncPage"),
 });
 
 const syncConflictRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/sync/conflict/$taskId",
+  beforeLoad: () => {
+    throw redirect({
+      to: "/entries",
+      search: { entriesView: "conflict" },
+    });
+  },
   component: lazyRouteComponent(
     () => import("@/modules/sync/pages/SyncConflictPage"),
     "SyncConflictPage"
@@ -186,6 +198,14 @@ const entriesRoute = createRoute({
           : undefined,
       from: search.from === "sync" || search.from === "dashboard" ? search.from : undefined,
       filterSummary: nonEmptyString(search.filterSummary),
+      entriesView:
+        search.entriesView === "conflict" ||
+        search.entriesView === "history" ||
+        search.entriesView === "table"
+          ? search.entriesView
+          : search.view === "conflict" || search.view === "history" || search.view === "table"
+            ? search.view
+            : undefined,
     };
   },
   component: lazyRouteComponent(() => import("@/modules/entries/pages/EntriesPage"), "EntriesPage"),

@@ -56,7 +56,7 @@ describe("modules/auth", () => {
 
     const adminSession = await adapter.login({ username: "admin", password: "123" });
     expect(adminSession.user.isAdmin).toBe(true);
-    expect(adminSession.menus.length).toBe(5);
+    expect(adminSession.menus.length).toBe(4);
     expect(adminSession.user.permissions).toContain("entries:review");
 
     const reviewerSession = await adapter.quickLogin("reviewer");
@@ -113,6 +113,7 @@ describe("modules/auth", () => {
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
 
     expect(resolveSafeRedirect("/entries")).toBe("/entries");
+    expect(resolveSafeRedirect("/sync")).toBe("/entries");
     expect(resolveSafeRedirect("//evil.com")).toBe("/dashboard");
     expect(resolveSafeRedirect("/login")).toBe("/dashboard");
   });

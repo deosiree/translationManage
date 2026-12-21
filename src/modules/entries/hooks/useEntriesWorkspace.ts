@@ -4,8 +4,10 @@ import { hasPermission, useAuthStore } from "@/modules/auth";
 import type { AggregateGroup } from "@/shared/aggregate";
 import { groupRows } from "@/shared/aggregate";
 import { readAggregateSwitchDelayMs } from "@/shared/config/mockLatency";
+import type { ConflictResolution as SharedConflictResolution } from "@/shared/contracts/workspace";
 import { getEntriesPort } from "../adapters";
 import type { PreTranslateConflictItem } from "../components/PreTranslateModal";
+import type { TreeNodeModalState } from "../components/ProductTreeNodeModal";
 import { getEntriesConfigView, isMissingTranslationBlocking } from "../domain/configConsume";
 import {
   DEFAULT_VISIBLE_COLUMN_KEYS,
@@ -33,8 +35,8 @@ import type {
   ReviewStatus,
 } from "../domain/types";
 
-const FILTER_PREF_KEY = "tm_entries_filter_prefs_v2";
-const COLUMN_PREF_KEY = "tm_entries_col_prefs_v2";
+const FILTER_PREF_KEY = "tm_entries_filter_prefs_v3";
+const COLUMN_PREF_KEY = "tm_entries_col_prefs_v4";
 
 function readStoredKeys<T extends string>(
   storageKey: string,
@@ -74,7 +76,9 @@ function findProductNode(nodes: readonly ProductTreeNode[], id: string): Product
 
 function collectProducts(nodes: readonly ProductTreeNode[]): ProductTreeNode[] {
   return nodes.flatMap((node) =>
-    node.kind === "product" ? [node] : collectProducts(node.children ?? [])
+    node.kind === "product" || node.type === "product"
+      ? [node]
+      : collectProducts(node.children ?? [])
   );
 }
 
@@ -90,6 +94,7 @@ const ALL_FILTER_KEYS: readonly FilterConditionKey[] = [
   "reviewStatus",
   "translate",
   "entryStatus",
+  "onlyModified",
   "tag",
   "entrySource",
   "maxByteLimit",
@@ -100,9 +105,8 @@ const ALL_FILTER_KEYS: readonly FilterConditionKey[] = [
 
 const ALL_COLUMN_KEYS: readonly EntryColumnKey[] = [
   "index",
-  "source",
-  "entry",
   "comment",
+  "entry",
   "english",
   "review:english",
   "russian",
@@ -130,6 +134,8 @@ export interface EntriesBanner {
 
 export type PreTranslateTarget = { mode: "batch" } | { mode: "single"; entry: EntryRecord } | null;
 
+export type EntriesWorkspaceViewMode = "table" | "conflict" | "history";
+
 export interface EntriesWorkspaceInitialOptions {
   productId?: string;
   entryIds?: readonly string[];
@@ -137,6 +143,7 @@ export interface EntriesWorkspaceInitialOptions {
   fromDashboard?: boolean;
   fromSync?: boolean;
   filterSummary?: string;
+  view?: EntriesWorkspaceViewMode;
 }
 
 export interface GroupDetailState {
@@ -201,6 +208,12 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   } | null>(null);
   const lastAppliedJumpRef = useRef<string | null>(null);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<EntriesWorkspaceViewMode>(
+    initialOptions.view ?? "table"
+  );
+  const [treeModalState, setTreeModalState] = useState<TreeNodeModalState>(null);
+  const [commitModalOpen, setCommitModalOpen] = useState(false);
+  const [selectedCommitHash, setSelectedCommitHash] = useState<string | undefined>(undefined);
   const [preTranslateTarget, setPreTranslateTarget] = useState<PreTranslateTarget>(null);
   const [preTranslateStage, setPreTranslateStage] = useState<"form" | "preview">("form");
   const [preTranslateConflicts, setPreTranslateConflicts] = useState<PreTranslateConflictItem[]>(
@@ -541,6 +554,12 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     [allFilteredItems, selectionByProduct]
   );
 
+  useEffect(() => {
+    if (initialOptions.view) {
+      setViewMode(initialOptions.view);
+    }
+  }, [initialOptions.view]);
+
   const invalidate = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: ["entries"] });
   }, [queryClient]);
@@ -551,7 +570,7 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     onSuccess: async () => {
       setEditingEntryId(null);
       await invalidate();
-      setBanner({ text: "翻译修改已保存（计入未提交改动）。", showSyncLink: true });
+      setBanner({ text: "翻译修改已保存（已高亮标记，可在 Git 组提交）。", showSyncLink: false });
     },
     onError: (error) => {
       setBanner({
@@ -867,10 +886,28 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   );
 
   const applySearch = useCallback(() => {
-    setAppliedFilter({ ...draftFilter });
+    setAppliedFilter({ ...draftFilter, similarQuery: false });
     setPage(1);
     setEditingEntryId(null);
   }, [draftFilter]);
+
+  const applySimilarSearch = useCallback(() => {
+    const nextDraft = { ...draftFilter, similarQuery: true };
+    setDraftFilter(nextDraft);
+    setAppliedFilter(nextDraft);
+    setPage(1);
+    setEditingEntryId(null);
+  }, [draftFilter]);
+
+  const toggleOnlyModified = useCallback(
+    (checked: boolean) => {
+      const nextDraft = { ...draftFilter, onlyModified: checked || undefined };
+      setDraftFilter(nextDraft);
+      setAppliedFilter((prev) => ({ ...prev, onlyModified: checked || undefined }));
+      setPage(1);
+    },
+    [draftFilter]
+  );
 
   const resetSearch = useCallback(() => {
     setDraftFilter({});
@@ -884,6 +921,219 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     [treeQuery.data, selectedProductId]
   );
   const selectedModuleName = selectedModuleByProduct.get(selectedProductId) ?? null;
+
+  const allProductConflictsQuery = useQuery({
+    queryKey: ["entries", "conflicts-all", selectedProductId],
+    enabled: canRead,
+    queryFn: () => getEntriesPort().getConflictGroups(selectedProductId),
+  });
+
+  const conflictGroups = useMemo(() => {
+    const all = allProductConflictsQuery.data ?? [];
+    if (!selectedModuleName) return all;
+    return all.filter((group) => group.moduleName === selectedModuleName);
+  }, [allProductConflictsQuery.data, selectedModuleName]);
+
+  const historyDiffQuery = useQuery({
+    queryKey: ["entries", "history", selectedProductId, selectedCommitHash, selectedModuleName],
+    enabled: canRead && viewMode === "history",
+    queryFn: () =>
+      getEntriesPort().getHistoryDiff(
+        selectedProductId,
+        selectedCommitHash,
+        selectedModuleName ?? undefined
+      ),
+  });
+
+  const modifiedCount = useMemo(
+    () => allFilteredItems.filter((item) => item.isModified || item.isDirty).length,
+    [allFilteredItems]
+  );
+
+  const conflictCount = useMemo(
+    () =>
+      (allProductConflictsQuery.data ?? []).reduce((sum, group) => sum + group.unresolvedCount, 0),
+    [allProductConflictsQuery.data]
+  );
+
+  const isGitBound = selectedProduct?.isGitBound ?? true;
+
+  const gitSyncStateQuery = useQuery({
+    queryKey: ["entries", "git-sync-state", selectedProductId],
+    enabled: canRead,
+    queryFn: () => getEntriesPort().getGitSyncState(selectedProductId),
+  });
+
+  const aheadCount = gitSyncStateQuery.data?.aheadCount ?? 0;
+  const behindCount = gitSyncStateQuery.data?.behindCount ?? 0;
+  const hasLocalChanges =
+    (gitSyncStateQuery.data?.modifiedCount ?? modifiedCount) > 0 || dirtyCount > 0;
+
+  const createDirectoryMutation = useMutation({
+    mutationFn: ({ parentId, name }: { parentId: string; name: string }) =>
+      getEntriesPort().createDirectoryNode(parentId, name),
+    onSuccess: async (_tree, vars) => {
+      await invalidate();
+      setBanner({ text: `已创建目录「${vars.name}」。`, showSyncLink: false });
+    },
+  });
+
+  const createProductMutation = useMutation({
+    mutationFn: ({
+      parentId,
+      name,
+      isGitBound: bound,
+      meta,
+    }: {
+      parentId: string;
+      name: string;
+      isGitBound: boolean;
+      meta?: Parameters<ReturnType<typeof getEntriesPort>["createProductNode"]>[3];
+    }) => getEntriesPort().createProductNode(parentId, name, bound, meta),
+    onSuccess: async (res, vars) => {
+      await invalidate();
+      setSelectedProductId(res.createdProductId);
+      setTreeSelectedIds([]);
+      setBanner({
+        text: `已创建产品「${vars.name}」（${vars.isGitBound ? "已绑定 Git" : "未绑定 Git"}）。`,
+        showSyncLink: false,
+      });
+    },
+  });
+
+  const editTreeNodeMutation = useMutation({
+    mutationFn: ({
+      nodeId,
+      name,
+      isGitBound: bound,
+      meta,
+    }: {
+      nodeId: string;
+      name: string;
+      isGitBound?: boolean;
+      meta?: Parameters<ReturnType<typeof getEntriesPort>["createProductNode"]>[3];
+    }) => getEntriesPort().editTreeNode(nodeId, { name, isGitBound: bound, ...meta }),
+    onSuccess: async (_tree, vars) => {
+      await invalidate();
+      setBanner({ text: `已更新节点「${vars.name}」。`, showSyncLink: false });
+    },
+  });
+
+  const pullGitMutation = useMutation({
+    mutationFn: () => getEntriesPort().pullFromGit(selectedProductId),
+    onSuccess: async (res) => {
+      await invalidate();
+      setBanner({ text: res.message, showSyncLink: false });
+    },
+    onError: (err) => {
+      setBanner({
+        text: err instanceof Error ? err.message : "拉取失败",
+        showSyncLink: false,
+        tone: "error",
+      });
+    },
+  });
+
+  const commitGitMutation = useMutation({
+    mutationFn: (message: string) =>
+      getEntriesPort().commitToGit(
+        selectedProductId,
+        message,
+        user?.displayName || user?.username || "当前用户"
+      ),
+    onSuccess: async (commit) => {
+      await invalidate();
+      setBanner({
+        text: `已提交本地修改（${commit.shortHash}：${commit.message}）。`,
+        showSyncLink: false,
+      });
+    },
+    onError: (err) => {
+      setBanner({
+        text: err instanceof Error ? err.message : "提交失败",
+        showSyncLink: false,
+        tone: "error",
+      });
+    },
+  });
+
+  const pushGitMutation = useMutation({
+    mutationFn: () => getEntriesPort().pushToGit(selectedProductId),
+    onSuccess: async (res) => {
+      await invalidate();
+      setBanner({ text: res.message, showSyncLink: false });
+    },
+    onError: (err) => {
+      setBanner({
+        text: err instanceof Error ? err.message : "推送失败",
+        showSyncLink: false,
+        tone: "error",
+      });
+    },
+  });
+
+  const syncGitMutation = useMutation({
+    mutationFn: () => getEntriesPort().syncWithGit(selectedProductId),
+    onSuccess: async (res) => {
+      await invalidate();
+      setBanner({
+        text: res.message,
+        showSyncLink: false,
+        tone: res.hasConflicts ? "error" : "success",
+      });
+    },
+    onError: (err) => {
+      setBanner({
+        text: err instanceof Error ? err.message : "同步失败",
+        showSyncLink: false,
+        tone: "error",
+      });
+    },
+  });
+
+  const resolveConflictItemMutation = useMutation({
+    mutationFn: ({
+      fileId,
+      entryId,
+      lang,
+      resolution,
+    }: {
+      fileId: string;
+      entryId: string;
+      lang: string;
+      resolution: Exclude<SharedConflictResolution, "unresolved">;
+    }) =>
+      getEntriesPort().resolveConflictItem(selectedProductId, fileId, entryId, lang, resolution),
+    onSuccess: async () => {
+      await invalidate();
+    },
+  });
+
+  const resolveConflictFileMutation = useMutation({
+    mutationFn: ({
+      fileId,
+      resolution,
+    }: {
+      fileId: string;
+      resolution: Exclude<SharedConflictResolution, "unresolved">;
+    }) => getEntriesPort().resolveConflictFile(selectedProductId, fileId, resolution),
+    onSuccess: async () => {
+      await invalidate();
+    },
+  });
+
+  const resolveConflictItemsMutation = useMutation({
+    mutationFn: ({
+      targets,
+      resolution,
+    }: {
+      targets: readonly { fileId: string; entryId: string; lang: string }[];
+      resolution: Exclude<SharedConflictResolution, "unresolved">;
+    }) => getEntriesPort().resolveConflictItems(selectedProductId, targets, resolution),
+    onSuccess: async () => {
+      await invalidate();
+    },
+  });
 
   const actionScope: ActionScope = useMemo(
     () =>
@@ -924,7 +1174,78 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     setDraftFilter,
     appliedFilter,
     applySearch,
+    applySimilarSearch,
+    toggleOnlyModified,
     resetSearch,
+    viewMode,
+    setViewMode,
+    treeModalState,
+    setTreeModalState,
+    commitModalOpen,
+    setCommitModalOpen,
+    selectedCommitHash,
+    setSelectedCommitHash,
+    isGitBound,
+    modifiedCount,
+    hasLocalChanges,
+    aheadCount,
+    behindCount,
+    conflictCount,
+    conflictGroups,
+    loadingConflicts: allProductConflictsQuery.isLoading,
+    historyDiff: historyDiffQuery.data ?? null,
+    loadingHistoryDiff: historyDiffQuery.isLoading,
+    createDirectory: (parentId: string, name: string) =>
+      createDirectoryMutation.mutateAsync({ parentId, name }).then(() => undefined),
+    createProduct: (
+      parentId: string,
+      name: string,
+      bound: boolean,
+      meta?: Parameters<ReturnType<typeof getEntriesPort>["createProductNode"]>[3]
+    ) =>
+      createProductMutation
+        .mutateAsync({ parentId, name, isGitBound: bound, meta })
+        .then(() => undefined),
+    editTreeNode: (
+      nodeId: string,
+      name: string,
+      bound?: boolean,
+      meta?: Parameters<ReturnType<typeof getEntriesPort>["createProductNode"]>[3]
+    ) =>
+      editTreeNodeMutation
+        .mutateAsync({ nodeId, name, isGitBound: bound, meta })
+        .then(() => undefined),
+    submittingTreeNode:
+      createDirectoryMutation.isPending ||
+      createProductMutation.isPending ||
+      editTreeNodeMutation.isPending,
+    pullGit: () => pullGitMutation.mutateAsync(),
+    commitGit: (message: string) => commitGitMutation.mutateAsync(message).then(() => undefined),
+    pushGit: () => pushGitMutation.mutateAsync(),
+    syncGit: () => syncGitMutation.mutateAsync(),
+    gitBusy:
+      pullGitMutation.isPending ||
+      commitGitMutation.isPending ||
+      pushGitMutation.isPending ||
+      syncGitMutation.isPending,
+    resolveConflictItem: (
+      fileId: string,
+      entryId: string,
+      lang: string,
+      resolution: Exclude<SharedConflictResolution, "unresolved">
+    ) => resolveConflictItemMutation.mutateAsync({ fileId, entryId, lang, resolution }),
+    resolveConflictFile: (
+      fileId: string,
+      resolution: Exclude<SharedConflictResolution, "unresolved">
+    ) => resolveConflictFileMutation.mutateAsync({ fileId, resolution }),
+    resolveConflictItems: (
+      targets: readonly { fileId: string; entryId: string; lang: string }[],
+      resolution: Exclude<SharedConflictResolution, "unresolved">
+    ) => resolveConflictItemsMutation.mutateAsync({ targets, resolution }),
+    resolvingConflict:
+      resolveConflictItemMutation.isPending ||
+      resolveConflictFileMutation.isPending ||
+      resolveConflictItemsMutation.isPending,
     page,
     pageSize,
     changePage: (next: number) => setPage(Math.max(1, next)),

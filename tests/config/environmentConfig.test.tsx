@@ -101,7 +101,7 @@ describe("modules/config environment tab", () => {
     fireEvent.click(screen.getByRole("link", { name: "返回同步管理" }));
 
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe("/sync");
+      expect(router.state.location.pathname).toBe("/entries");
       expect(router.state.location.search).toMatchObject({ product: "develop" });
     });
   });

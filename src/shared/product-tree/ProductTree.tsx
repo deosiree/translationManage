@@ -1,15 +1,23 @@
 import {
+  AlertCircle,
   Building2,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  CircleDot,
+  Edit3,
+  FolderPlus,
   FolderTree,
+  MoreHorizontal,
   Package,
+  PackagePlus,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  Unlink,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { ProductTreeNode } from "./types";
+import { type MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import type { GitSyncStatus, ProductTreeNode } from "./types";
 
 export interface ProductTreeProps {
   tree: readonly ProductTreeNode[];
@@ -27,12 +35,41 @@ export interface ProductTreeProps {
   isProductCheckDisabled?: (productId: string) => boolean;
   onToggleProductCheck?: (productId: string) => void;
   onClearProductChecks?: () => void;
+  /** 是否在产品与模块节点展示 Git/模块状态标识（Issue #26）。 */
+  showGitStatus?: boolean;
+  /** 冲突解决或历史版本比对模式下禁用树节点右键增删改。 */
+  contextMenuDisabled?: boolean;
+  onCreateDirectory?: (parentNode: ProductTreeNode) => void;
+  onCreateProduct?: (parentNode: ProductTreeNode) => void;
+  onEditNode?: (node: ProductTreeNode) => void;
+}
+
+interface ContextMenuState {
+  node: ProductTreeNode;
+  x: number;
+  y: number;
+}
+
+function isProductNode(node: ProductTreeNode): boolean {
+  return node.type === "product" || node.kind === "product";
+}
+
+function isModuleNode(node: ProductTreeNode): boolean {
+  return node.type === "module" || node.kind === "module";
+}
+
+function isDirectoryNode(node: ProductTreeNode): boolean {
+  return node.type === "directory" || node.kind === "department";
+}
+
+function isCompanyNode(node: ProductTreeNode): boolean {
+  return node.type === "company" || node.kind === "company";
 }
 
 function collectProductIds(nodes: readonly ProductTreeNode[]): string[] {
   const ids: string[] = [];
   for (const node of nodes) {
-    if (node.kind === "product") ids.push(node.id);
+    if (isProductNode(node)) ids.push(node.id);
     if (node.children && node.children.length > 0) {
       ids.push(...collectProductIds(node.children));
     }
@@ -68,6 +105,49 @@ function collectExpandableIds(nodes: readonly ProductTreeNode[]): string[] {
     }
   }
   return ids;
+}
+
+function gitStatusMeta(status: GitSyncStatus | undefined): {
+  resolvedStatus: GitSyncStatus;
+  label: string;
+  iconClass: string;
+  selectedIconClass: string;
+  Icon: typeof CheckCircle2;
+} {
+  switch (status) {
+    case "conflict":
+      return {
+        resolvedStatus: "conflict",
+        label: "冲突",
+        iconClass: "text-red-500",
+        selectedIconClass: "text-white",
+        Icon: AlertCircle,
+      };
+    case "modified":
+      return {
+        resolvedStatus: "modified",
+        label: "已修改",
+        iconClass: "text-amber-500",
+        selectedIconClass: "text-white",
+        Icon: CircleDot,
+      };
+    case "unbound":
+      return {
+        resolvedStatus: "unbound",
+        label: "未绑定 Git",
+        iconClass: "text-slate-400",
+        selectedIconClass: "text-white/80",
+        Icon: Unlink,
+      };
+    default:
+      return {
+        resolvedStatus: "synced",
+        label: "已同步",
+        iconClass: "text-emerald-500",
+        selectedIconClass: "text-white",
+        Icon: CheckCircle2,
+      };
+  }
 }
 
 function TreeCheckbox({
@@ -117,12 +197,46 @@ export function ProductTree({
   isProductCheckDisabled,
   onToggleProductCheck,
   onClearProductChecks,
+  showGitStatus = false,
+  contextMenuDisabled = false,
+  onCreateDirectory,
+  onCreateProduct,
+  onEditNode,
 }: ProductTreeProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [keyword, setKeyword] = useState("");
   const [manualCollapsedIds, setManualCollapsedIds] = useState<ReadonlySet<string>>(
     () => new Set()
   );
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+
+  const supportsContextActions = Boolean(
+    !contextMenuDisabled && !checkable && (onCreateDirectory || onCreateProduct || onEditNode)
+  );
+
+  useEffect(() => {
+    if (contextMenuDisabled) {
+      setContextMenu(null);
+    }
+  }, [contextMenuDisabled]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    function handleWindowClose() {
+      setContextMenu(null);
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setContextMenu(null);
+      }
+    }
+    window.addEventListener("click", handleWindowClose);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("click", handleWindowClose);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [contextMenu]);
 
   const filteredTree = useMemo(() => filterTree(tree, keyword), [tree, keyword]);
   const allExpandableIds = useMemo(
@@ -143,20 +257,38 @@ export function ProductTree({
     });
   }
 
+  function openNodeMenu(node: ProductTreeNode, event: ReactMouseEvent<HTMLElement>) {
+    if (!supportsContextActions || isModuleNode(node)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const x = Math.min(
+      event.clientX || 120,
+      typeof window !== "undefined" ? window.innerWidth - 180 : 120
+    );
+    const y = Math.min(
+      event.clientY || 120,
+      typeof window !== "undefined" ? window.innerHeight - 160 : 120
+    );
+    setContextMenu({ node, x: Math.max(12, x), y: Math.max(12, y) });
+  }
+
   function renderNodes(nodes: readonly ProductTreeNode[], depth = 0, parentProductId?: string) {
     return nodes.map((node) => {
       const hasChildren = Boolean(node.children && node.children.length > 0);
       const isExpanded =
         keyword.trim().length > 0 ||
         (allExpandableIds.has(node.id) && !manualCollapsedIds.has(node.id));
-      const isProduct = node.kind === "product";
-      const isModule = node.kind === "module";
+      const isProduct = isProductNode(node);
+      const isModule = isModuleNode(node);
+      const isDirectory = isDirectoryNode(node);
+      const isCompany = isCompanyNode(node);
       const moduleProductId = isProduct ? node.id : parentProductId;
+      const resolvedModuleName = node.moduleName ?? node.name;
       const isSelected = isProduct
         ? node.id === selectedProductId && selectedModuleName === null
         : isModule &&
           moduleProductId === selectedProductId &&
-          node.moduleName === selectedModuleName;
+          resolvedModuleName === selectedModuleName;
       const moduleLabel =
         isModule && selectedProductIds.length > 1 && moduleProductId
           ? `${findProductName(tree, moduleProductId)}/${node.name}`
@@ -184,9 +316,12 @@ export function ProductTree({
           ? "text-slate-700 hover:bg-slate-100"
           : "text-slate-800 hover:bg-slate-100/70 font-medium";
 
+      const statusMeta = showGitStatus ? gitStatusMeta(node.gitStatus) : null;
+      const canContextOnNode = supportsContextActions && !isModule;
+
       return (
         <div key={node.id} className="space-y-0.5">
-          <div className="flex items-center gap-1">
+          <div className="group flex items-center gap-1">
             {hasChildren ? (
               <button
                 type="button"
@@ -225,6 +360,7 @@ export function ProductTree({
             )}
             <button
               type="button"
+              onContextMenu={(event) => openNodeMenu(node, event)}
               onClick={() => {
                 if (checkable) {
                   if (isProduct) {
@@ -238,23 +374,19 @@ export function ProductTree({
                 }
                 if (isProduct) {
                   onSelectProduct(node.id);
-                } else if (isModule && moduleProductId && node.moduleName) {
-                  onSelectModule(moduleProductId, node.moduleName);
+                } else if (isModule && moduleProductId && resolvedModuleName) {
+                  onSelectModule(moduleProductId, resolvedModuleName);
                 } else if (hasChildren) {
                   toggleExpand(node.id);
                 }
               }}
               className={`min-w-0 flex-1 flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-left text-xs cursor-pointer transition-colors ${stateClass}`}
-              aria-label={node.kind === "module" ? `模块 ${moduleLabel}` : node.name}
+              aria-label={isModule ? `模块 ${moduleLabel}` : node.name}
             >
               <span className="flex items-center gap-1.5 min-w-0">
-                {node.kind === "company" && (
-                  <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                )}
-                {node.kind === "department" && (
-                  <FolderTree className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                )}
-                {node.kind === "product" && (
+                {isCompany && <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-500" />}
+                {isDirectory && <FolderTree className="h-3.5 w-3.5 shrink-0 text-amber-600" />}
+                {isProduct && (
                   <Package
                     className={`h-3.5 w-3.5 shrink-0 ${
                       isSelected
@@ -275,20 +407,57 @@ export function ProductTree({
                 </span>
               </span>
 
-              {isProduct && (
-                <span
-                  className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono ${
-                    isSelected
-                      ? "bg-blue-500 text-white"
-                      : node.entryCount > 0
-                        ? "bg-emerald-50 text-emerald-700"
-                        : "bg-slate-100 text-slate-400"
-                  }`}
-                >
-                  {node.entryCount}
-                </span>
-              )}
+              <span className="flex items-center gap-1 shrink-0">
+                {(isProduct || isModule) &&
+                  statusMeta &&
+                  (() => {
+                    const StatusIcon = statusMeta.Icon;
+                    return (
+                      <span
+                        role="img"
+                        data-testid={
+                          isProduct ? `product-status-${node.id}` : `module-status-${node.id}`
+                        }
+                        data-git-status={statusMeta.resolvedStatus}
+                        title={statusMeta.label}
+                        aria-label={statusMeta.label}
+                        className="inline-flex items-center justify-center shrink-0"
+                      >
+                        <StatusIcon
+                          aria-hidden="true"
+                          className={`h-3.5 w-3.5 ${
+                            isSelected ? statusMeta.selectedIconClass : statusMeta.iconClass
+                          }`}
+                        />
+                      </span>
+                    );
+                  })()}
+                {isProduct && !showGitStatus && (
+                  <span
+                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono ${
+                      isSelected
+                        ? "bg-blue-500 text-white"
+                        : node.entryCount > 0
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-slate-100 text-slate-400"
+                    }`}
+                  >
+                    {node.entryCount}
+                  </span>
+                )}
+              </span>
             </button>
+            {canContextOnNode && (
+              <button
+                type="button"
+                aria-label="更多操作"
+                title="右键或点击操作节点"
+                onClick={(event) => openNodeMenu(node, event)}
+                className="opacity-0 group-hover:opacity-100 focus:opacity-100 shrink-0 rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer transition-opacity"
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           {hasChildren && isExpanded && node.children && (
@@ -319,7 +488,7 @@ export function ProductTree({
 
   return (
     <aside
-      className={`${className ?? "w-64 shrink-0"} rounded-xl border border-slate-200 bg-white p-3 flex flex-col gap-3`}
+      className={`${className ?? "w-68 shrink-0"} rounded-xl border border-slate-200 bg-white p-3 flex flex-col gap-2.5 relative`}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-slate-800">产品状态树</span>
@@ -336,18 +505,15 @@ export function ProductTree({
         )}
       </div>
 
-      {!checkable && (onToggleProductCheck || onClearProductChecks) && (
-        <div className="flex items-center justify-between gap-1.5 px-1 text-[11px] text-slate-500">
-          <span>产品树多选</span>
-          {selectedProductIds.length > 0 && onClearProductChecks && (
-            <button
-              type="button"
-              onClick={onClearProductChecks}
-              className="text-blue-600 hover:underline cursor-pointer"
-            >
-              清空多选（{selectedProductIds.length}）
-            </button>
-          )}
+      {!checkable && selectedProductIds.length > 0 && onClearProductChecks && (
+        <div className="flex items-center justify-end px-1 text-[11px]">
+          <button
+            type="button"
+            onClick={onClearProductChecks}
+            className="text-blue-600 hover:underline cursor-pointer"
+          >
+            清空多选（{selectedProductIds.length}）
+          </button>
         </div>
       )}
 
@@ -356,7 +522,7 @@ export function ProductTree({
         <input
           type="search"
           aria-label="搜索产品树"
-          placeholder="关键字搜索公司/部门/产品"
+          placeholder="关键字搜索目录/产品"
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
           className="w-full rounded-lg border border-slate-300 pl-8 pr-2.5 py-1.5 text-xs focus:border-blue-600 focus:outline-none"
@@ -372,6 +538,68 @@ export function ProductTree({
           renderNodes(filteredTree)
         )}
       </div>
+
+      {contextMenu && supportsContextActions && (
+        <div
+          role="menu"
+          tabIndex={-1}
+          aria-label={`节点菜单 ${contextMenu.node.name}`}
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              setContextMenu(null);
+            }
+          }}
+          className="fixed z-50 w-40 rounded-lg border border-slate-200 bg-white py-1 shadow-xl text-xs text-slate-700"
+        >
+          {!isProductNode(contextMenu.node) && onCreateDirectory && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = contextMenu.node;
+                setContextMenu(null);
+                onCreateDirectory(target);
+              }}
+              className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100 cursor-pointer"
+            >
+              <FolderPlus className="h-3.5 w-3.5 text-amber-600" />
+              <span>创建目录</span>
+            </button>
+          )}
+          {!isProductNode(contextMenu.node) && onCreateProduct && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = contextMenu.node;
+                setContextMenu(null);
+                onCreateProduct(target);
+              }}
+              className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100 cursor-pointer"
+            >
+              <PackagePlus className="h-3.5 w-3.5 text-emerald-600" />
+              <span>创建产品</span>
+            </button>
+          )}
+          {onEditNode && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = contextMenu.node;
+                setContextMenu(null);
+                onEditNode(target);
+              }}
+              className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-100 cursor-pointer"
+            >
+              <Edit3 className="h-3.5 w-3.5 text-blue-600" />
+              <span>编辑</span>
+            </button>
+          )}
+        </div>
+      )}
     </aside>
   );
 }

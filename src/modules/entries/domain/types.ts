@@ -1,6 +1,12 @@
 import type { EntryReviewLanguage } from "@/shared/contracts/entryReview";
+import { ENTRY_TO_SHORT_LANG, type TranslationEntry } from "@/shared/contracts/workspace";
+import type { TextSearchOptions } from "@/shared/utils/textPatternMatch";
 
-export type { ProductTreeNode, ProductTreeNodeKind } from "@/shared/product-tree";
+export type {
+  ProductTreeNode,
+  ProductTreeNodeKind,
+  ProductTreeNodeType,
+} from "@/shared/product-tree";
 
 export type EntryLanguageCode = EntryReviewLanguage;
 
@@ -32,8 +38,34 @@ export interface EntryRecord {
   updatedAt: string;
   translations: Record<EntryLanguageCode, string>;
   isDirty?: boolean;
+  /** 本地已修改的语种列表（用于单元格高亮与“是否修改”筛选）。 */
+  modifiedLangs?: readonly EntryLanguageCode[];
+  /** 是否存在本地修改。 */
+  isModified?: boolean;
+  /** 是否存在未解决冲突。 */
+  hasConflict?: boolean;
+  /** 近似查询相似度得分（0 - 1），仅近似查询视图态携带。 */
+  similarityScore?: number;
   /** 合并表格来源节点 id（产品树多选时用于行来源与分组）。 */
   sourceProductPath?: string;
+}
+
+export function toTranslationEntry(record: EntryRecord): TranslationEntry {
+  const translations: Record<string, string> = {};
+  for (const [lang, value] of Object.entries(record.translations)) {
+    const short = ENTRY_TO_SHORT_LANG[lang as EntryLanguageCode] ?? lang;
+    translations[short] = value;
+  }
+  return {
+    id: record.id,
+    key: record.key,
+    moduleId: `${record.productId}:module:${record.entrySource || record.diFileName || "default"}`,
+    fileName: record.entrySource || record.diFileName,
+    translations,
+    modifiedLangs: (record.modifiedLangs ?? []).map((lang) => ENTRY_TO_SHORT_LANG[lang] ?? lang),
+    isModified: Boolean(record.isModified),
+    hasConflict: Boolean(record.hasConflict),
+  };
 }
 
 /** 内容补丁：只允许 translations（INV-04 写白名单）。 */
@@ -48,15 +80,22 @@ export interface EntryEditablePatch {
   tag?: string;
 }
 
+export type EntryTextFilterField =
+  "entry" | "translate" | "tag" | "entrySource" | "comment" | "diFileName" | "updater";
+
 export interface EntryQueryFilter {
   includeIds?: readonly string[];
   entry?: string;
   language?: EntryLanguageCode | "";
+  languages?: readonly EntryLanguageCode[];
   translateStatus?: TranslateStatus | "";
   reviewStatus?: ReviewStatus | "";
+  reviewStatuses?: readonly ReviewStatus[];
   translate?: string;
   completeness?: "complete" | "missing" | "";
+  completenessList?: readonly ("complete" | "missing")[];
   entryStatus?: EntryStatus | "";
+  entryStatuses?: readonly EntryStatus[];
   tag?: string;
   entrySource?: string;
   maxByteLimit?: number | null;
@@ -65,6 +104,12 @@ export interface EntryQueryFilter {
   moduleNames?: readonly string[];
   updater?: string;
   exactMatch?: boolean;
+  caseSensitive?: boolean;
+  wholeWord?: boolean;
+  useRegex?: boolean;
+  fieldSearchOptions?: Partial<Record<EntryTextFilterField, TextSearchOptions>>;
+  onlyModified?: boolean;
+  similarQuery?: boolean;
 }
 
 export interface EntryQueryParams {
