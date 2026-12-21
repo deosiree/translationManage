@@ -3,7 +3,15 @@ import type {
   EntryReviewApprovalResult,
   EntryReviewCandidate,
 } from "@/shared/contracts/entryReview";
+import type {
+  CommitOption,
+  ConflictEntryItem,
+  ConflictFileGroup,
+  ConflictResolution,
+} from "@/shared/contracts/workspace";
 import { createMockStore } from "@/shared/mock/storage";
+import { findProductById } from "@/shared/product-tree";
+import { matchTextPattern, type TextSearchOptions } from "@/shared/utils/textPatternMatch";
 import { getEntriesConfigView } from "../domain/configConsume";
 import {
   buildImportTargetIndex,
@@ -12,12 +20,15 @@ import {
 } from "../domain/csvExchange";
 import { entryKeyOf } from "../domain/identity";
 import type {
+  EntriesHistoryDiffResult,
   EntriesPort,
   ImportPreviewRow,
   ImportResult,
   ImportRow,
   PreTranslateOutcome,
   PreTranslateRequest,
+  ProductGitSyncState,
+  ProductNodeMeta,
 } from "../domain/port";
 import {
   applyConflictResolutions,
@@ -27,6 +38,7 @@ import {
 } from "../domain/pretranslate";
 import { evaluateQualityRules, firstBlockingMessage } from "../domain/qualityRules";
 import { afterContentEdit, deriveLegacyStatus, emptyReviewMap } from "../domain/reviewStatus";
+import { editSimilarity } from "../domain/similarity";
 import { buildRebaselineResult, createSnapshot } from "../domain/snapshot";
 import type {
   EntryContentSnapshot,
@@ -36,12 +48,34 @@ import type {
   EntryQueryFilter,
   EntryQueryParams,
   EntryRecord,
+  EntryStatus,
+  EntryTextFilterField,
   PreTranslateConfig,
   ProductTreeNode,
   ReviewStatus,
   SnapshotRebaselineResult,
 } from "../domain/types";
 import { getGeneratedProductEntries } from "./entryGenerator";
+import {
+  buildEffectiveProductTree,
+  buildHistoryDiffInStore,
+  buildProductNameMap,
+  commitProductChangesInStore,
+  createDirectoryNodeInStore,
+  createProductNodeInStore,
+  editTreeNodeInStore,
+  getConflictGroupsForProduct,
+  getProductGitSnapshot,
+  getProductGitSyncCounts,
+  pullProductFromGitInStore,
+  pushProductToGitInStore,
+  recordModifiedLanguages,
+  resolveConflictEntryInStore,
+  resolveConflictFileInStore,
+  resolveConflictItemsInStore,
+  shortLangToEntryLang,
+  syncProductWithGitInStore,
+} from "./mockGitWorkspaceStore";
 import { PRODUCT_TREE_SEED } from "./productTreeSeed";
 
 export interface EntriesPatchState {
@@ -103,74 +137,135 @@ function getEntryModuleName(record: EntryRecord): string {
   return moduleNameOf(record.entrySource, record.diFileName);
 }
 
-function addProductModules(nodes: readonly ProductTreeNode[]): ProductTreeNode[] {
-  return nodes.map((node) => {
-    if (node.kind === "product") {
-      const counts = new Map<string, number>();
-      for (const entry of listProductEntriesMerged(node.id)) {
-        const moduleName = getEntryModuleName(entry);
-        counts.set(moduleName, (counts.get(moduleName) ?? 0) + 1);
-      }
-      const modules: ProductTreeNode[] = [...counts]
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([moduleName, entryCount]) => ({
-          id: `${node.id}:module:${moduleName}`,
-          name: moduleName,
-          kind: "module",
-          moduleName,
-          path: `${node.path} / ${moduleName}`,
-          entryCount,
-        }));
-      return { ...node, children: modules };
-    }
-    return node.children ? { ...node, children: addProductModules(node.children) } : node;
-  });
+const ALL_ENTRY_LANGUAGES: readonly EntryLanguageCode[] = [
+  "english",
+  "russian",
+  "spanish",
+  "french",
+  "chinese",
+];
+
+function resolveLanguages(filter: EntryQueryFilter): readonly EntryLanguageCode[] {
+  if (filter.languages && filter.languages.length > 0) return filter.languages;
+  return filter.language ? [filter.language] : [];
 }
 
-function matchText(actual: string, expected: string | undefined, exactMatch: boolean): boolean {
-  const query = expected?.trim() ?? "";
-  if (!query) {
-    return true;
+function resolveCompleteness(filter: EntryQueryFilter): readonly ("complete" | "missing")[] {
+  if (filter.completenessList && filter.completenessList.length > 0) {
+    return filter.completenessList;
   }
-  if (exactMatch) {
-    return actual === query;
+  return filter.completeness ? [filter.completeness] : [];
+}
+
+function resolveReviewStatuses(filter: EntryQueryFilter): readonly ReviewStatus[] {
+  if (filter.reviewStatuses && filter.reviewStatuses.length > 0) return filter.reviewStatuses;
+  return filter.reviewStatus ? [filter.reviewStatus] : [];
+}
+
+function resolveEntryStatuses(filter: EntryQueryFilter): readonly EntryStatus[] {
+  if (filter.entryStatuses && filter.entryStatuses.length > 0) return filter.entryStatuses;
+  return filter.entryStatus ? [filter.entryStatus] : [];
+}
+
+function computeEntrySimilarityScore(
+  record: EntryRecord,
+  rawQuery: string,
+  languages: readonly EntryLanguageCode[] = []
+): number {
+  const query = rawQuery.trim().toLowerCase();
+  if (!query) return 0;
+  const candidates: string[] = [record.entry, record.key];
+  if (languages.length > 0) {
+    for (const lang of languages) {
+      candidates.push(record.translations[lang] ?? "");
+    }
+  } else {
+    candidates.push(...Object.values(record.translations));
   }
-  return actual.toLowerCase().includes(query.toLowerCase());
+  let best = 0;
+  for (const raw of candidates) {
+    const candidate = raw.trim().toLowerCase();
+    if (!candidate) continue;
+    if (candidate === query) return 1;
+    if (candidate.includes(query) || query.includes(candidate)) {
+      const ratio =
+        Math.min(query.length, candidate.length) / Math.max(query.length, candidate.length);
+      best = Math.max(best, 0.72 + 0.28 * ratio);
+    } else {
+      best = Math.max(best, editSimilarity(query, candidate));
+    }
+  }
+  return Number(best.toFixed(2));
+}
+
+function resolveFieldSearchOptions(
+  filter: EntryQueryFilter,
+  field: EntryTextFilterField
+): TextSearchOptions {
+  const fieldOpts = filter.fieldSearchOptions?.[field];
+  return {
+    caseSensitive: fieldOpts?.caseSensitive ?? filter.caseSensitive,
+    wholeWord: fieldOpts?.wholeWord ?? filter.wholeWord,
+    useRegex: fieldOpts?.useRegex ?? filter.useRegex,
+    exactMatch: fieldOpts?.exactMatch ?? filter.exactMatch,
+  };
 }
 
 function matchesFilter(record: EntryRecord, filter: EntryQueryFilter): boolean {
   if (filter.includeIds !== undefined && !filter.includeIds.includes(record.id)) {
     return false;
   }
-  const exact = Boolean(filter.exactMatch);
+  if (filter.onlyModified && !record.isModified) {
+    return false;
+  }
 
+  const entryOptions = resolveFieldSearchOptions(filter, "entry");
   if (
-    filter.entry?.trim() &&
-    !matchText(record.entry, filter.entry, exact) &&
-    !matchText(record.key, filter.entry, exact)
+    filter.entry &&
+    (entryOptions.useRegex || filter.entry.trim().length > 0) &&
+    !matchTextPattern(record.entry, filter.entry, entryOptions) &&
+    !matchTextPattern(record.key, filter.entry, entryOptions)
   ) {
     return false;
   }
-  if (filter.entryStatus && record.entryStatus !== filter.entryStatus) {
+  const entryStatuses = resolveEntryStatuses(filter);
+  if (entryStatuses.length > 0 && !entryStatuses.includes(record.entryStatus)) {
     return false;
   }
-  // 语种维度：选定语种时完整度与审核状态只筛该语种（FR-02）。
-  if (filter.language) {
-    const text = record.translations[filter.language];
-    if (filter.completeness === "missing" && text.trim().length > 0) return false;
-    if (filter.completeness === "complete" && text.trim().length === 0) return false;
-    if (filter.reviewStatus && record.reviewByLanguage[filter.language] !== filter.reviewStatus) {
+  const languages = resolveLanguages(filter);
+  const completenessList = resolveCompleteness(filter);
+  const reviewStatuses = resolveReviewStatuses(filter);
+  const targetLangs = languages.length > 0 ? languages : ALL_ENTRY_LANGUAGES;
+
+  if (completenessList.length === 1) {
+    const mode = completenessList[0];
+    if (
+      mode === "missing" &&
+      !targetLangs.some((lang) => record.translations[lang].trim().length === 0)
+    ) {
+      return false;
+    }
+    if (
+      mode === "complete" &&
+      !targetLangs.some((lang) => record.translations[lang].trim().length > 0)
+    ) {
       return false;
     }
   }
+  if (
+    reviewStatuses.length > 0 &&
+    !targetLangs.some((lang) => reviewStatuses.includes(record.reviewByLanguage[lang]))
+  ) {
+    return false;
+  }
   if (filter.translateStatus) {
     if (filter.translateStatus === "translated") {
-      if (filter.language) {
-        if (record.translations[filter.language].trim().length === 0) return false;
+      if (languages.length > 0) {
+        if (!languages.some((lang) => record.translations[lang].trim().length > 0)) return false;
       }
     } else if (filter.translateStatus === "untranslated") {
-      if (filter.language) {
-        if (record.translations[filter.language].trim().length > 0) return false;
+      if (languages.length > 0) {
+        if (!languages.some((lang) => record.translations[lang].trim().length === 0)) return false;
       } else if (record.translateStatus !== "untranslated") {
         return false;
       }
@@ -178,11 +273,13 @@ function matchesFilter(record: EntryRecord, filter: EntryQueryFilter): boolean {
       return false;
     }
   }
-  if (filter.translate?.trim()) {
-    const candidates = filter.language
-      ? [record.translations[filter.language]]
-      : Object.values(record.translations);
-    if (!candidates.some((text) => matchText(text, filter.translate, exact))) {
+  const translateOptions = resolveFieldSearchOptions(filter, "translate");
+  if (filter.translate && (translateOptions.useRegex || filter.translate.trim().length > 0)) {
+    const candidates =
+      languages.length > 0
+        ? languages.map((lang) => record.translations[lang])
+        : Object.values(record.translations);
+    if (!candidates.some((text) => matchTextPattern(text, filter.translate, translateOptions))) {
       return false;
     }
   }
@@ -191,31 +288,48 @@ function matchesFilter(record: EntryRecord, filter: EntryQueryFilter): boolean {
       return false;
     }
   }
-  if (!matchText(record.tag, filter.tag, exact)) {
+  if (!matchTextPattern(record.tag, filter.tag, resolveFieldSearchOptions(filter, "tag"))) {
     return false;
   }
-  if (!matchText(record.entrySource, filter.entrySource, exact)) {
+  if (
+    !matchTextPattern(
+      record.entrySource,
+      filter.entrySource,
+      resolveFieldSearchOptions(filter, "entrySource")
+    )
+  ) {
     return false;
   }
-  if (!matchText(record.comment, filter.comment, exact)) {
+  if (
+    !matchTextPattern(record.comment, filter.comment, resolveFieldSearchOptions(filter, "comment"))
+  ) {
     return false;
   }
-  if (!matchText(record.diFileName, filter.diFileName, exact)) {
+  if (
+    !matchTextPattern(
+      record.diFileName,
+      filter.diFileName,
+      resolveFieldSearchOptions(filter, "diFileName")
+    )
+  ) {
     return false;
   }
-  if (!matchText(record.updater, filter.updater, exact)) {
+  if (
+    !matchTextPattern(record.updater, filter.updater, resolveFieldSearchOptions(filter, "updater"))
+  ) {
     return false;
   }
   if (filter.maxByteLimit && filter.maxByteLimit > 0) {
     const limit = filter.maxByteLimit;
-    const targets = filter.language
-      ? [record.translations[filter.language]]
-      : [
-          record.translations.english,
-          record.translations.russian,
-          record.translations.spanish,
-          record.translations.french,
-        ];
+    const targets =
+      languages.length > 0
+        ? languages.map((lang) => record.translations[lang])
+        : [
+            record.translations.english,
+            record.translations.russian,
+            record.translations.spanish,
+            record.translations.french,
+          ];
     if (!targets.some((text) => textEncoder.encode(text).length > limit)) {
       return false;
     }
@@ -227,7 +341,9 @@ function applyEntryPatch(
   base: EntryRecord,
   patch: EntryEditablePatch | undefined,
   reviewPatch: Partial<Record<EntryLanguageCode, ReviewStatus>> | undefined,
-  isDirty: boolean
+  isDirty: boolean,
+  modifiedLangs: readonly EntryLanguageCode[],
+  hasConflict: boolean
 ): EntryRecord {
   const translations = patch?.translations
     ? { ...base.translations, ...patch.translations }
@@ -242,8 +358,13 @@ function applyEntryPatch(
     reviewByLanguage,
     translateStatus: deriveLegacyStatus({ translations }, reviewByLanguage),
     isDirty,
+    modifiedLangs,
+    isModified: isDirty || modifiedLangs.length > 0,
+    hasConflict,
   };
 }
+
+const EMPTY_LANGS: readonly EntryLanguageCode[] = [];
 
 /** Read merged product entries (deterministic seeds + content/review patches). */
 export function listProductEntriesMerged(productId: string): EntryRecord[] {
@@ -252,8 +373,16 @@ export function listProductEntriesMerged(productId: string): EntryRecord[] {
   const productPatches = storeState.patches[productId] ?? {};
   const productReviews = storeState.reviewByLanguage[productId] ?? {};
   const dirtySet = new Set(storeState.dirtyByProduct[productId] ?? []);
+  const { modifiedLangsByEntry, conflictEntryIds } = getProductGitSnapshot(productId);
   return baseEntries.map((item) =>
-    applyEntryPatch(item, productPatches[item.id], productReviews[item.id], dirtySet.has(item.id))
+    applyEntryPatch(
+      item,
+      productPatches[item.id],
+      productReviews[item.id],
+      dirtySet.has(item.id),
+      modifiedLangsByEntry[item.id] ?? EMPTY_LANGS,
+      conflictEntryIds.has(item.id)
+    )
   );
 }
 
@@ -271,7 +400,7 @@ export function applyExternalEntryPatch(
   productId: string,
   entryId: string,
   patch: EntryEditablePatch,
-  options: { markDirty?: boolean } = {}
+  options: { markDirty?: boolean; markModified?: boolean } = {}
 ): EntryRecord | null {
   const base = getGeneratedProductEntries(productId).find((item) => item.id === entryId);
   if (!base) {
@@ -371,6 +500,12 @@ export function applyExternalEntryPatch(
   });
 
   const merged = listProductEntriesMerged(productId).find((item) => item.id === entryId);
+  if (contentChanged && shouldMarkDirty && options.markModified !== false) {
+    recordModifiedLanguages(productId, entryId, changedLanguages);
+    return (
+      listProductEntriesMerged(productId).find((item) => item.id === entryId) ?? merged ?? null
+    );
+  }
   return merged ?? null;
 }
 
@@ -446,7 +581,7 @@ function validationErrorForImportRow(
 
 export class MockEntriesAdapter implements EntriesPort {
   async getProductTree(): Promise<ProductTreeNode[]> {
-    return structuredClone(addProductModules(PRODUCT_TREE_SEED));
+    return structuredClone(buildEffectiveProductTree(PRODUCT_TREE_SEED, listProductEntriesMerged));
   }
 
   async getProductModules(productId: string): Promise<string[]> {
@@ -482,14 +617,7 @@ export class MockEntriesAdapter implements EntriesPort {
     const storeState = entriesMockStore.get();
     const merged: EntryRecord[] = [];
     let dirtyCount = 0;
-    const productNames = new Map<string, string>();
-    const collectNames = (nodes: readonly ProductTreeNode[]) => {
-      for (const node of nodes) {
-        if (node.kind === "product") productNames.set(node.id, node.name);
-        if (node.children) collectNames(node.children);
-      }
-    };
-    collectNames(PRODUCT_TREE_SEED);
+    const productNames = buildProductNameMap(PRODUCT_TREE_SEED);
     for (const productId of productIds) {
       dirtyCount += storeState.dirtyByProduct[productId]?.length ?? 0;
       for (const entry of listProductEntriesMerged(productId)) {
@@ -499,7 +627,33 @@ export class MockEntriesAdapter implements EntriesPort {
         });
       }
     }
-    const filtered = merged.filter((item) => matchesFilter(item, filter));
+
+    let filtered: EntryRecord[];
+    if (filter.similarQuery) {
+      const searchText = (filter.entry?.trim() || filter.translate?.trim() || "").trim();
+      const nonTextFilter: EntryQueryFilter = {
+        ...filter,
+        entry: undefined,
+        translate: undefined,
+        similarQuery: false,
+      };
+      const baseFiltered = merged.filter((item) => matchesFilter(item, nonTextFilter));
+      if (!searchText) {
+        filtered = baseFiltered;
+      } else {
+        const searchLanguages = resolveLanguages(filter);
+        filtered = baseFiltered
+          .map((item) => ({
+            ...item,
+            similarityScore: computeEntrySimilarityScore(item, searchText, searchLanguages),
+          }))
+          .filter((item) => (item.similarityScore ?? 0) >= 0.3)
+          .sort((a, b) => (b.similarityScore ?? 0) - (a.similarityScore ?? 0));
+      }
+    } else {
+      filtered = merged.filter((item) => matchesFilter(item, filter));
+    }
+
     const safePageSize = Math.max(1, pageSize);
     const totalPages = Math.max(1, Math.ceil(filtered.length / safePageSize));
     const safePage = Math.min(Math.max(1, page), totalPages);
@@ -811,6 +965,223 @@ export class MockEntriesAdapter implements EntriesPort {
       failedRows: rows.filter((row) => row.kind !== "update"),
       dirtyByProduct,
     };
+  }
+
+  async createDirectoryNode(parentId: string, name: string): Promise<ProductTreeNode[]> {
+    createDirectoryNodeInStore(parentId, name);
+    return this.getProductTree();
+  }
+
+  async createProductNode(
+    parentId: string,
+    name: string,
+    isGitBound: boolean,
+    meta?: ProductNodeMeta
+  ): Promise<{ tree: ProductTreeNode[]; createdProductId: string }> {
+    const createdProductId = createProductNodeInStore(parentId, name, isGitBound, meta);
+    const tree = await this.getProductTree();
+    return { tree, createdProductId };
+  }
+
+  async editTreeNode(
+    nodeId: string,
+    patch: { name: string; isGitBound?: boolean } & ProductNodeMeta
+  ): Promise<ProductTreeNode[]> {
+    editTreeNodeInStore(nodeId, patch);
+    return this.getProductTree();
+  }
+
+  async pullFromGit(productId: string): Promise<{ message: string; updatedCount: number }> {
+    const tree = await this.getProductTree();
+    const product = findProductById(tree, productId);
+    if (!product?.isGitBound) {
+      throw new Error("当前产品未绑定 Git，无法执行拉取");
+    }
+    pullProductFromGitInStore(productId);
+    await this.rebaselineSnapshot(productId);
+    const conflicts = getConflictGroupsForProduct(productId);
+    const unresolved = conflicts.reduce((sum, g) => sum + g.unresolvedCount, 0);
+    return {
+      message:
+        unresolved > 0
+          ? `已从远端拉取最新状态，当前存在 ${unresolved} 条冲突待解决`
+          : `已成功拉取产品「${product.name}」最新远端快照`,
+      updatedCount: 0,
+    };
+  }
+
+  async commitToGit(productId: string, message: string, author: string): Promise<CommitOption> {
+    const tree = await this.getProductTree();
+    const product = findProductById(tree, productId);
+    if (!product?.isGitBound) {
+      throw new Error("当前产品未绑定 Git，无法执行提交");
+    }
+    const commit = commitProductChangesInStore(productId, message, author);
+    entriesMockStore.update((current) => {
+      const nextDirty = { ...current.dirtyByProduct };
+      delete nextDirty[productId];
+      return { ...current, dirtyByProduct: nextDirty };
+    });
+    return commit;
+  }
+
+  async pushToGit(productId: string): Promise<{ message: string }> {
+    const tree = await this.getProductTree();
+    const product = findProductById(tree, productId);
+    if (!product?.isGitBound) {
+      throw new Error("当前产品未绑定 Git，无法执行推送");
+    }
+    const conflicts = getConflictGroupsForProduct(productId);
+    const unresolved = conflicts.reduce((sum, g) => sum + g.unresolvedCount, 0);
+    if (unresolved > 0) {
+      throw new Error(`尚有 ${unresolved} 条冲突未解决，请先解决冲突后再推送`);
+    }
+    pushProductToGitInStore(productId);
+    return {
+      message: `已推送产品「${product.name}」最新提交至远端分支 ${product.branch ?? "main"}`,
+    };
+  }
+
+  async syncWithGit(
+    productId: string
+  ): Promise<{ message: string; hasConflicts: boolean; conflictCount: number }> {
+    const tree = await this.getProductTree();
+    const product = findProductById(tree, productId);
+    if (!product?.isGitBound) {
+      throw new Error("当前产品未绑定 Git，无法执行同步");
+    }
+    const syncCounts = getProductGitSyncCounts(productId);
+    const hasDirty = (entriesMockStore.get().dirtyByProduct[productId]?.length ?? 0) > 0;
+    if (syncCounts.modifiedCount > 0 || hasDirty) {
+      commitProductChangesInStore(
+        productId,
+        `chore(i18n): 同步 ${product.name} 本地词条修改`,
+        "当前用户"
+      );
+      entriesMockStore.update((current) => {
+        const nextDirty = { ...current.dirtyByProduct };
+        delete nextDirty[productId];
+        return { ...current, dirtyByProduct: nextDirty };
+      });
+    }
+    const outcome = syncProductWithGitInStore(productId);
+    if (outcome.hasConflicts) {
+      return {
+        message: `同步触发远端冲突：存在 ${outcome.conflictCount} 条冲突待解决`,
+        hasConflicts: true,
+        conflictCount: outcome.conflictCount,
+      };
+    }
+    await this.rebaselineSnapshot(productId);
+    return {
+      message: `已同步产品「${product.name}」远端变更并推送本地提交`,
+      hasConflicts: false,
+      conflictCount: 0,
+    };
+  }
+
+  async getGitSyncState(productId: string): Promise<ProductGitSyncState> {
+    const tree = await this.getProductTree();
+    const product = findProductById(tree, productId);
+    const isGitBound = product?.isGitBound ?? true;
+    const counts = getProductGitSyncCounts(productId);
+    const dirtyCount = entriesMockStore.get().dirtyByProduct[productId]?.length ?? 0;
+    return {
+      isGitBound,
+      aheadCount: counts.aheadCount,
+      behindCount: counts.behindCount,
+      conflictCount: counts.conflictCount,
+      modifiedCount: Math.max(counts.modifiedCount, dirtyCount),
+    };
+  }
+
+  async getConflictGroups(productId: string, moduleName?: string): Promise<ConflictFileGroup[]> {
+    const groups = getConflictGroupsForProduct(productId, moduleName);
+    const entryById = new Map(
+      listProductEntriesMerged(productId).map((item) => [item.id, item] as const)
+    );
+    return groups.map((group) => ({
+      ...group,
+      items: group.items.map((item) => {
+        const matched = entryById.get(item.entryId);
+        return {
+          ...item,
+          entry: item.entry || matched?.entry || item.key,
+          tag: item.tag ?? matched?.tag ?? "",
+          comment: item.comment ?? matched?.comment ?? "",
+          entrySource: item.entrySource || group.moduleName || matched?.entrySource || "",
+        };
+      }),
+    }));
+  }
+
+  private applyResolvedGitValues(
+    productId: string,
+    resolvedItems: readonly ConflictEntryItem[]
+  ): void {
+    for (const item of resolvedItems) {
+      if (item.resolution !== "git") continue;
+      const lang = shortLangToEntryLang(item.lang);
+      if (!lang) continue;
+      applyExternalEntryPatch(
+        productId,
+        item.entryId,
+        { translations: { [lang]: item.gitValue } },
+        { markDirty: false, markModified: false }
+      );
+    }
+  }
+
+  async resolveConflictItem(
+    productId: string,
+    fileId: string,
+    entryId: string,
+    lang: string,
+    resolution: Exclude<ConflictResolution, "unresolved">
+  ): Promise<ConflictFileGroup[]> {
+    const { groups, resolvedItems } = resolveConflictEntryInStore(
+      productId,
+      fileId,
+      entryId,
+      lang,
+      resolution
+    );
+    this.applyResolvedGitValues(productId, resolvedItems);
+    return groups;
+  }
+
+  async resolveConflictFile(
+    productId: string,
+    fileId: string,
+    resolution: Exclude<ConflictResolution, "unresolved">
+  ): Promise<ConflictFileGroup[]> {
+    const { groups, resolvedItems } = resolveConflictFileInStore(productId, fileId, resolution);
+    this.applyResolvedGitValues(productId, resolvedItems);
+    return groups;
+  }
+
+  async resolveConflictItems(
+    productId: string,
+    targets: readonly { fileId: string; entryId: string; lang: string }[],
+    resolution: Exclude<ConflictResolution, "unresolved">
+  ): Promise<ConflictFileGroup[]> {
+    const { groups, resolvedItems } = resolveConflictItemsInStore(productId, targets, resolution);
+    this.applyResolvedGitValues(productId, resolvedItems);
+    return groups;
+  }
+
+  async getHistoryDiff(
+    productId: string,
+    commitHash?: string,
+    moduleName?: string
+  ): Promise<EntriesHistoryDiffResult> {
+    const tree = await this.getProductTree();
+    const product = findProductById(tree, productId);
+    if (!product) {
+      throw new Error(`未找到产品节点：${productId}`);
+    }
+    const entries = listProductEntriesMerged(productId);
+    return buildHistoryDiffInStore(product, entries, commitHash, moduleName);
   }
 }
 

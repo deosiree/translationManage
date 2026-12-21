@@ -209,29 +209,38 @@ export function EntryTable({
         {colSet.has("index") && (
           <td className="py-2 px-2 font-mono text-slate-400">{indexLabel}</td>
         )}
-        {colSet.has("source") && (
-          <td className="py-2 px-3 text-slate-600">{row.sourceProductPath ?? row.productId}</td>
+        {colSet.has("comment") && (
+          <td className="py-2 px-3 text-slate-600">{row.comment || "-"}</td>
         )}
         {colSet.has("entry") && (
           <td className="py-2 px-3">
-            <div className="font-medium text-slate-900 flex items-center gap-1.5">
+            <div className="font-medium text-slate-900 flex flex-wrap items-center gap-1.5">
               <span>{row.entry}</span>
-              {row.isDirty && (
-                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
-                  待提交
+              {row.hasConflict && (
+                <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-700">
+                  冲突
+                </span>
+              )}
+              {row.similarityScore !== undefined && (
+                <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+                  相似度 {Math.round(row.similarityScore * 100)}%
                 </span>
               )}
             </div>
-            <div className="text-[11px] font-mono text-slate-400">{row.key}</div>
           </td>
-        )}
-        {colSet.has("comment") && (
-          <td className="py-2 px-3 text-slate-600">{row.comment || "-"}</td>
         )}
         {ENTRY_LANGUAGES.map(
           (lang) =>
             colSet.has(lang.code) && (
-              <td key={lang.code} className="py-2 px-3 text-slate-700">
+              <td
+                key={lang.code}
+                data-modified={row.modifiedLangs?.includes(lang.code) ? "true" : undefined}
+                className={`py-2 px-3 text-slate-700 ${
+                  row.modifiedLangs?.includes(lang.code)
+                    ? "bg-amber-100/80 font-medium text-amber-950"
+                    : ""
+                }`}
+              >
                 {renderTranslationCell(row, lang.code, isEditing)}
               </td>
             )
@@ -352,9 +361,8 @@ export function EntryTable({
                 />
               </th>
               {colSet.has("index") && <th className="py-2.5 px-2 w-14">序号</th>}
-              {colSet.has("source") && <th className="py-2.5 px-3 min-w-[120px]">产品/分支</th>}
-              {colSet.has("entry") && <th className="py-2.5 px-3 min-w-[200px]">词条</th>}
               {colSet.has("comment") && <th className="py-2.5 px-3 min-w-[140px]">Comment</th>}
+              {colSet.has("entry") && <th className="py-2.5 px-3 min-w-[200px]">词条</th>}
               {ENTRY_LANGUAGES.map(
                 (lang) =>
                   colSet.has(lang.code) && (
@@ -408,23 +416,14 @@ export function EntryTable({
                     {colSet.has("index") && (
                       <td className="py-2 px-2 font-mono text-slate-400">{groupIdx + 1}</td>
                     )}
-                    {colSet.has("source") && (
-                      <td className="py-2 px-3 text-slate-600">
-                        {[...group.productDistribution.entries()]
-                          .map(([pid, count]) => `${pid}×${count}`)
-                          .join("、")}
-                      </td>
+                    {colSet.has("comment") && (
+                      <td className="py-2 px-3 text-slate-600">{head.comment || "-"}</td>
                     )}
                     {colSet.has("entry") && (
                       <td className="py-2 px-3 font-medium text-slate-900">
                         {head.entry}
-                        <div className="text-[11px] font-mono text-slate-400">
-                          {group.count} 条 · {head.key}
-                        </div>
+                        <div className="text-[11px] font-mono text-slate-400">{group.count} 条</div>
                       </td>
-                    )}
-                    {colSet.has("comment") && (
-                      <td className="py-2 px-3 text-slate-600">{head.comment || "-"}</td>
                     )}
                     {ENTRY_LANGUAGES.map(
                       (lang) =>
@@ -531,8 +530,9 @@ export function EntryTable({
               items.map((row, idx) => (
                 <tr
                   key={`${row.productId}::${row.id}`}
+                  data-entry-modified={row.isModified || row.isDirty ? "true" : undefined}
                   className={`border-b border-slate-100 hover:bg-slate-50/80 ${
-                    row.isDirty ? "bg-amber-50/40" : ""
+                    row.isModified || row.isDirty ? "bg-amber-50/40" : ""
                   }`}
                 >
                   {renderRowCells(row, String((page - 1) * pageSize + idx + 1), canEdit)}

@@ -53,7 +53,6 @@ export type MockPresetAccount =
 
 export const DEFAULT_WORKBENCH_MENUS: readonly MenuNode[] = [
   { id: "dashboard", name: "首页", path: "/dashboard" },
-  { id: "sync", name: "同步管理", path: "/sync" },
   { id: "entries", name: "词条管理", path: "/entries" },
   { id: "glossary", name: "术语库管理", path: "/glossary" },
   { id: "config", name: "配置管理", path: "/config" },

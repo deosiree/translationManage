@@ -9,4 +9,9 @@ export {
   listProductNodes,
   PRODUCT_TREE_SEED,
 } from "./seed";
-export type { ProductTreeNode, ProductTreeNodeKind } from "./types";
+export type {
+  GitSyncStatus,
+  ProductTreeNode,
+  ProductTreeNodeKind,
+  ProductTreeNodeType,
+} from "./types";

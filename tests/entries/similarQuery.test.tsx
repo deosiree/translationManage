@@ -62,7 +62,7 @@ describe("entries v0.5 相似查询与预翻译 AI Tab", () => {
     expect(aiTab).toHaveAttribute("aria-selected", "true");
   });
 
-  it("EntryToolbar exposes 相似查询 and 预翻译 - 基于 AI（RAG） buttons", () => {
+  it("EntryToolbar exposes Git 组, 表格组(翻译/导出/聚合), and 布局组(列设置)", () => {
     render(
       <QueryClientProvider client={queryClient}>
         <EntryToolbar
@@ -70,27 +70,33 @@ describe("entries v0.5 相似查询与预翻译 AI Tab", () => {
           selectedCount={0}
           selectedProductCount={1}
           isAllSelected={false}
-          dirtyCount={0}
+          modifiedCount={0}
+          conflictCount={2}
+          isGitBound
           visibleColumns={["entry"]}
           onVisibleColumnsChange={() => undefined}
           onClearSelection={() => undefined}
+          onPullGit={() => undefined}
+          onPushGit={() => undefined}
+          onOpenCommit={() => undefined}
+          onOpenConflict={() => undefined}
+          onOpenHistoryDiff={() => undefined}
           onOpenPreTranslate={() => undefined}
           canEdit
-          canReview
-          onOpenReview={() => undefined}
           onOpenExport={() => undefined}
-          onOpenImport={() => undefined}
-          onGoSync={() => undefined}
           aggregateFields={null}
           onOpenAggregateConfig={() => undefined}
           onCancelAggregate={() => undefined}
-          onOpenSimilarity={() => undefined}
-          onRefresh={() => undefined}
         />
       </QueryClientProvider>
     );
 
-    expect(screen.getByRole("button", { name: "相似查询" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /预翻译 - 基于 AI（RAG）/ })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Git 组" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "表格组" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "布局组" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "翻译" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /冲突/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "历史版本比对" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /前往同步管理/ })).not.toBeInTheDocument();
   });
 });

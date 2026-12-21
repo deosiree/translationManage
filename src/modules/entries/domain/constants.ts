@@ -56,6 +56,7 @@ export type FilterConditionKey =
   | "reviewStatus"
   | "translate"
   | "entryStatus"
+  | "onlyModified"
   | "tag"
   | "entrySource"
   | "maxByteLimit"
@@ -73,9 +74,10 @@ export const FILTER_CONDITION_DEFS: readonly FilterConditionDef[] = [
   { key: "entry", label: "词条", defaultVisible: true },
   { key: "language", label: "翻译语种", defaultVisible: true },
   { key: "completeness", label: "完整度", defaultVisible: true },
-  { key: "reviewStatus", label: "审核状态", defaultVisible: true },
   { key: "translate", label: "翻译结果", defaultVisible: true },
-  { key: "entryStatus", label: "词条状态", defaultVisible: true },
+  { key: "onlyModified", label: "是否修改", defaultVisible: true },
+  { key: "reviewStatus", label: "审核状态", defaultVisible: false },
+  { key: "entryStatus", label: "词条状态", defaultVisible: false },
   { key: "tag", label: "tag", defaultVisible: false },
   { key: "entrySource", label: "词条来源", defaultVisible: false },
   { key: "maxByteLimit", label: "字节限制", defaultVisible: false },
@@ -90,9 +92,8 @@ export const FILTER_CONDITION_DEFS: readonly FilterConditionDef[] = [
  */
 export type EntryColumnKey =
   | "index"
-  | "source"
-  | "entry"
   | "comment"
+  | "entry"
   | "english"
   | "russian"
   | "spanish"
@@ -114,19 +115,18 @@ export interface TableColumnDef {
 
 export const TABLE_COLUMN_DEFS: readonly TableColumnDef[] = [
   { key: "index", label: "序号", defaultVisible: true, required: true },
-  { key: "source", label: "产品/分支", defaultVisible: true },
-  { key: "entry", label: "词条", defaultVisible: true, required: true },
   { key: "comment", label: "Comment", defaultVisible: true },
+  { key: "entry", label: "词条", defaultVisible: true, required: true },
   { key: "english", label: "英文翻译", defaultVisible: true },
-  { key: "review:english", label: "英文审核状态", defaultVisible: true },
+  { key: "review:english", label: "英文审核状态", defaultVisible: false },
   { key: "russian", label: "俄文翻译", defaultVisible: true },
-  { key: "review:russian", label: "俄文审核状态", defaultVisible: true },
+  { key: "review:russian", label: "俄文审核状态", defaultVisible: false },
   { key: "spanish", label: "西文翻译", defaultVisible: true },
-  { key: "review:spanish", label: "西文审核状态", defaultVisible: true },
+  { key: "review:spanish", label: "西文审核状态", defaultVisible: false },
   { key: "french", label: "法文翻译", defaultVisible: true },
-  { key: "review:french", label: "法文审核状态", defaultVisible: true },
+  { key: "review:french", label: "法文审核状态", defaultVisible: false },
   { key: "chinese", label: "中文翻译", defaultVisible: true },
-  { key: "review:chinese", label: "中文审核状态", defaultVisible: true },
+  { key: "review:chinese", label: "中文审核状态", defaultVisible: false },
   { key: "tag", label: "tag", defaultVisible: false },
   { key: "entrySource", label: "词条来源", defaultVisible: false },
   { key: "diFileName", label: "辞典名称", defaultVisible: false },
@@ -192,7 +192,7 @@ export const BLANK_POLICY_OPTIONS = [
 export const DEFAULT_AGGREGATE_FIELD_KEYS: readonly string[] = ["entry", "tag", "comment"];
 
 export const AGGREGATE_FIELD_OPTIONS: readonly AggregateFieldOption[] = TABLE_COLUMN_DEFS.filter(
-  (def) => def.key !== "index" && def.key !== "source"
+  (def) => def.key !== "index"
 ).map((def) => ({
   key: def.key,
   label: def.label,

@@ -26,6 +26,7 @@ export interface EntriesJumpSearch {
   onlySelected?: boolean;
   from?: "sync" | "dashboard";
   filterSummary?: string;
+  entriesView?: "table" | "conflict" | "history";
 }
 
 export interface ResolvedEntriesJumpSearch {

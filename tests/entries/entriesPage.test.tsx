@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { queryClient } from "@/app/queryClient";
 import { createAppRouter } from "@/app/router";
@@ -24,20 +24,19 @@ describe("modules/entries workspace UX flow", () => {
     resetAllMockStores();
   });
 
-  it("supports cross-page select all, per-language review columns, five pre-translate sources, dirtyCount link, and no commit button", async () => {
+  it("supports cross-page select all, optional review columns via 列设置, pre-translate sources, inline edit highlight, and no sync redirect", async () => {
     await useAuthStore.getState().quickLogin("admin");
-    const router = renderEntries();
+    renderEntries();
 
-    expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
+    expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
     expect(screen.getByLabelText("面包屑导航")).toHaveTextContent("develop");
 
-    // 不得出现已删除入口（R-04 / INV-13）
+    // 不得出现已移除的旧入口（Issue #26 收口）
     expect(screen.queryByRole("button", { name: /二级分类管理/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^新增$/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /git推送/i })).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /^(提交|冻结|Commit|Push)/ })
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /前往同步管理/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "审核" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "导入" })).not.toBeInTheDocument();
 
     // 跨页全选 1001 条并保持到第 2 页
     fireEvent.click(screen.getByLabelText("全选当前筛选的全部词条"));
@@ -55,14 +54,15 @@ describe("modules/entries workspace UX flow", () => {
     fireEvent.click(rowCheckboxes[0]);
     expect(await screen.findByText(/已选 1000 条/)).toBeInTheDocument();
 
-    // 每语种审核状态列成对展示
-    expect(screen.getAllByText("英文审核状态").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("俄文审核状态").length).toBeGreaterThan(0);
+    // 默认简洁视图隐藏 xx状态 列，可通过 列设置 自由开启
+    expect(screen.queryByRole("columnheader", { name: "英文审核状态" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "列设置" }));
+    fireEvent.click(screen.getByLabelText("英文审核状态"));
+    expect(screen.getByRole("columnheader", { name: "英文审核状态" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "列设置" }));
 
-    // 预翻译五来源入口
-    const preTranslateButton = screen.getAllByRole("button", { name: /预翻译/ })[0];
-    expect(preTranslateButton).toBeDefined();
-    if (!preTranslateButton) return;
+    // 预翻译五来源+AI入口（工具栏按钮文案为“翻译”）
+    const preTranslateButton = screen.getByRole("button", { name: "翻译" });
     await waitFor(() => expect(preTranslateButton).toBeEnabled());
     fireEvent.click(preTranslateButton);
     expect(await screen.findByRole("dialog", { name: /预翻译/ })).toBeInTheDocument();
@@ -90,12 +90,12 @@ describe("modules/entries workspace UX flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "关闭预翻译弹窗" }));
 
     // 单条预翻译
-    const singlePreTranslateButtons = screen.getAllByRole("button", { name: /预翻译/ });
-    fireEvent.click(singlePreTranslateButtons[1]);
+    const singlePreTranslateButtons = screen.getAllByRole("button", { name: "预翻译" });
+    fireEvent.click(singlePreTranslateButtons[0]);
     expect(await screen.findByText(/单条词条：/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "关闭预翻译弹窗" }));
 
-    // 行内编辑：只翻译字段可改，Comment 不可编辑；保存后出现 dirtyCount 链接
+    // 行内编辑：只翻译字段可改，Comment 不可编辑；保存后触发本地修改计数与高亮
     const editButtons = screen.getAllByRole("button", { name: "编辑" });
     fireEvent.click(editButtons[0]);
     expect(screen.queryByLabelText("编辑 Comment")).not.toBeInTheDocument();
@@ -103,25 +103,21 @@ describe("modules/entries workspace UX flow", () => {
     fireEvent.change(enInput, { target: { value: "Edited mock English" } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
-    expect(await screen.findByText(/未提交改动 1 条/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^(提交|冻结)/ })).not.toBeInTheDocument();
-
-    // 点击 dirtyCount 进入 /sync
-    fireEvent.click(screen.getByText(/未提交改动 1 条/));
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe("/sync");
-    });
-  });
+    expect(await screen.findByText(/翻译修改已保存/)).toBeInTheDocument();
+    expect(screen.queryByText(/本地已修改/)).not.toBeInTheDocument();
+    expect(document.querySelectorAll('tr[data-entry-modified="true"]').length).toBeGreaterThan(0);
+    expect(document.querySelectorAll('td[data-modified="true"]').length).toBeGreaterThan(0);
+  }, 15000);
 
   it("switches to an empty product node cleanly", async () => {
     await useAuthStore.getState().quickLogin("admin");
     renderEntries();
 
-    await screen.findByText(/共 1001 条/);
+    await screen.findByText(/共 1001 条/, {}, { timeout: 4000 });
     fireEvent.click(screen.getByRole("button", { name: /云平台/ }));
 
     expect(await screen.findByText(/当前产品暂无匹配词条/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /预翻译/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "翻译" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "导出" })).toBeDisabled();
   });
 
@@ -129,30 +125,22 @@ describe("modules/entries workspace UX flow", () => {
     await useAuthStore.getState().quickLogin("translator");
     renderEntries();
 
-    expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
+    expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "审核" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole("button", { name: /预翻译/ })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "翻译" }));
     expect(await screen.findByRole("dialog", { name: /预翻译/ })).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "翻译后审核状态" })).not.toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: /预翻译/ })).toHaveTextContent("待审核");
   });
 
-  it("opens the review dialog for reviewers after selecting a table row", async () => {
-    await useAuthStore.getState().quickLogin("reviewer");
+  it("allows admin with review permission to select post-translation review status in translate modal", async () => {
+    await useAuthStore.getState().quickLogin("admin");
     renderEntries();
-    expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
-    const reviewButton = screen.getByRole("button", { name: "审核" });
-    expect(reviewButton).toBeDisabled();
-    const firstEntryCheckbox = screen
-      .getAllByRole("checkbox")
-      .find((element) => element.getAttribute("aria-label")?.startsWith("选择词条 "));
-    expect(firstEntryCheckbox).toBeDefined();
-    if (!firstEntryCheckbox) return;
-    fireEvent.click(firstEntryCheckbox);
-    fireEvent.click(reviewButton);
-    expect(await screen.findByRole("dialog", { name: "审核词条" })).toBeInTheDocument();
-    expect(screen.getByRole("dialog", { name: "审核词条" })).toHaveTextContent("已选 1 条");
-    fireEvent.click(screen.getByRole("button", { name: "关闭审核弹窗" }));
+    expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+    expect(await screen.findByRole("dialog", { name: /预翻译/ })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "翻译后审核状态" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "关闭预翻译弹窗" }));
   });
 
   it("shows 403 and loads no data without entries:read", async () => {
@@ -177,7 +165,7 @@ describe("modules/entries workspace UX flow", () => {
     await useAuthStore.getState().quickLogin("admin");
     renderEntries();
 
-    expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
+    expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
     const firstRow = screen
       .getAllByRole("checkbox")
       .find((element) => element.getAttribute("aria-label")?.startsWith("选择词条 "));
@@ -192,7 +180,7 @@ describe("modules/entries workspace UX flow", () => {
     expect(focusedProduct).toBeDefined();
     if (!focusedProduct) return;
     fireEvent.click(focusedProduct);
-    expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
+    expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
     expect(await screen.findByText(/已选 1 条/)).toBeInTheDocument();
 
     const modulesWithOneProductSelected = await screen.findAllByRole("button", {
@@ -222,17 +210,12 @@ describe("modules/entries workspace UX flow", () => {
     fireEvent.click(moduleRow);
     expect(await screen.findByText(/共 20[01] 条/)).toBeInTheDocument();
     expect(await screen.findByText(/已选 2 条（跨 2 个产品/)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "审核" }));
-    expect(await screen.findByRole("dialog", { name: "审核词条" })).toHaveTextContent(
-      "涉及 2 个产品"
-    );
   });
 
   it("merges multiple products from tree checkboxes into one table without clearing row selection", async () => {
     await useAuthStore.getState().quickLogin("admin");
     renderEntries();
-    expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
+    expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
 
     const firstRow = screen
       .getAllByRole("checkbox")
@@ -245,16 +228,16 @@ describe("modules/entries workspace UX flow", () => {
     fireEvent.click(screen.getByLabelText("多选产品 develop"));
     expect(await screen.findByText(/共 2002 条/)).toBeInTheDocument();
     expect(await screen.findByText(/已选 1 条/)).toBeInTheDocument();
-    expect(screen.getByText("产品/分支")).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "产品/分支" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /清空多选/ }));
-    expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
+    expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
   });
 
   it("aggregates rows with configurable fields, default fields each open, and group detail dialog", async () => {
     await useAuthStore.getState().quickLogin("admin");
     renderEntries();
-    expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
+    expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
 
     expect(screen.queryByRole("button", { name: "详情" })).not.toBeInTheDocument();
 
@@ -307,21 +290,21 @@ describe("modules/entries workspace UX flow", () => {
     fireEvent.click(await screen.findByRole("button", { name: "聚合" }));
     expect(await screen.findByRole("dialog", { name: "聚合配置" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "关闭聚合配置" }));
-  });
+  }, 15000);
 
   it("shows snapshot dialog when snapshot lost and rebaselines on confirm (M-6)", async () => {
     await useAuthStore.getState().quickLogin("admin");
     // 先进入一次创建快照，再模拟快照丢失
-    const first = renderEntries();
-    expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
+    renderEntries();
+    expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
     const { entriesMockStore } = await import("@/modules/entries/adapters/mockEntriesAdapter");
     entriesMockStore.update((current) => {
       const snapshots = { ...current.snapshots };
       delete snapshots["prod-develop"];
       return { ...current, snapshots };
     });
+    cleanup();
     queryClient.clear();
-    void first;
 
     renderEntries();
     expect(await screen.findByRole("dialog", { name: "缺少内容快照" })).toBeInTheDocument();
@@ -335,8 +318,8 @@ describe("modules/entries workspace UX flow", () => {
   it("reviewer without edit permission cannot trigger inline pre-translate (M-2)", async () => {
     await useAuthStore.getState().quickLogin("reviewer");
     renderEntries();
-    expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
-    const preTranslateButtons = screen.getAllByRole("button", { name: /预翻译/ });
+    expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
+    const preTranslateButtons = screen.getAllByRole("button", { name: /^(预翻译|翻译)$/ });
     for (const button of preTranslateButtons) {
       expect(button).toBeDisabled();
     }

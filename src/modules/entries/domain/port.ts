@@ -3,6 +3,11 @@ import type {
   EntryReviewCandidate,
 } from "@/shared/contracts/entryReview";
 import type {
+  CommitOption,
+  ConflictFileGroup,
+  ConflictResolution,
+} from "@/shared/contracts/workspace";
+import type {
   EntryContentSnapshot,
   EntryEditablePatch,
   EntryLanguageCode,
@@ -16,6 +21,13 @@ import type {
   ReviewStatus,
   SnapshotRebaselineResult,
 } from "./types";
+
+export interface ProductNodeMeta {
+  branchUrl?: string;
+  repoUrl?: string;
+  branch?: string;
+  languages?: readonly EntryLanguageCode[];
+}
 
 export interface PreTranslateOutcome {
   updatedCount: number;
@@ -113,4 +125,79 @@ export interface EntriesPort {
   rebaselineSnapshot(productId: string): Promise<SnapshotRebaselineResult>;
   previewImport(rows: readonly ImportRow[]): Promise<ImportPreviewRow[]>;
   importTranslations(rows: readonly ImportPreviewRow[]): Promise<ImportResult>;
+
+  // Issue #26: 产品树增改、Git 同步、极简二元冲突解决与历史版本比对
+  createDirectoryNode(parentId: string, name: string): Promise<ProductTreeNode[]>;
+  createProductNode(
+    parentId: string,
+    name: string,
+    isGitBound: boolean,
+    meta?: ProductNodeMeta
+  ): Promise<{ tree: ProductTreeNode[]; createdProductId: string }>;
+  editTreeNode(
+    nodeId: string,
+    patch: { name: string; isGitBound?: boolean } & ProductNodeMeta
+  ): Promise<ProductTreeNode[]>;
+  pullFromGit(productId: string): Promise<{ message: string; updatedCount: number }>;
+  commitToGit(productId: string, message: string, author: string): Promise<CommitOption>;
+  pushToGit(productId: string): Promise<{ message: string }>;
+  syncWithGit(productId: string): Promise<{
+    message: string;
+    hasConflicts: boolean;
+    conflictCount: number;
+  }>;
+  getGitSyncState(productId: string): Promise<ProductGitSyncState>;
+  getConflictGroups(productId: string, moduleName?: string): Promise<ConflictFileGroup[]>;
+  resolveConflictItem(
+    productId: string,
+    fileId: string,
+    entryId: string,
+    lang: string,
+    resolution: Exclude<ConflictResolution, "unresolved">
+  ): Promise<ConflictFileGroup[]>;
+  resolveConflictFile(
+    productId: string,
+    fileId: string,
+    resolution: Exclude<ConflictResolution, "unresolved">
+  ): Promise<ConflictFileGroup[]>;
+  resolveConflictItems(
+    productId: string,
+    targets: readonly { fileId: string; entryId: string; lang: string }[],
+    resolution: Exclude<ConflictResolution, "unresolved">
+  ): Promise<ConflictFileGroup[]>;
+  getHistoryDiff(
+    productId: string,
+    commitHash?: string,
+    moduleName?: string
+  ): Promise<EntriesHistoryDiffResult>;
+}
+
+export interface ProductGitSyncState {
+  isGitBound: boolean;
+  aheadCount: number;
+  behindCount: number;
+  conflictCount: number;
+  modifiedCount: number;
+}
+
+export interface EntriesHistoryDiffItem {
+  id: string;
+  entryId: string;
+  key: string;
+  moduleName: string;
+  sourceText: string;
+  language: string;
+  changeType: "added" | "modified" | "deleted";
+  baseTranslation: string;
+  currentTranslation: string;
+}
+
+export interface EntriesHistoryDiffResult {
+  productId: string;
+  productName: string;
+  isGitBound: boolean;
+  branch: string;
+  commits: CommitOption[];
+  selectedCommit: CommitOption | null;
+  items: EntriesHistoryDiffItem[];
 }

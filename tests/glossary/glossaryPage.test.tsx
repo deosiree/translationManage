@@ -330,7 +330,10 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
       expect(router.state.location.pathname).toBe("/entries");
     });
     await screen.findByRole("button", { name: "导出" }, { timeout: 5000 });
-    expect(await screen.findByText(/未提交改动 1 条/, {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.queryByText(/未提交改动|本地已修改/)).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(document.querySelectorAll('tr[data-entry-modified="true"]').length).toBeGreaterThan(0);
+    });
   });
 
   it("updates the only-selected QA filter when a preselected row is unchecked", async () => {

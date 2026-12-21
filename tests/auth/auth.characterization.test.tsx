@@ -43,7 +43,7 @@ describe("auth mock presets characterization", () => {
       "sync:read",
       "sync:execute",
     ]);
-    expect((await adapter.quickLogin("translator")).menus.length).toBe(5);
+    expect((await adapter.quickLogin("translator")).menus.length).toBe(4);
   });
 
   it("adds businessUser and readOnlyAuditor presets with empty permissions", async () => {

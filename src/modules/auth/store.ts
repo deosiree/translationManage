@@ -35,10 +35,9 @@ function saveStoredSession(session: AuthSession | null): void {
   window.sessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
 }
 
-export type SafeRedirectTarget = "/dashboard" | "/sync" | "/entries" | "/glossary" | "/config";
+export type SafeRedirectTarget = "/dashboard" | "/entries" | "/glossary" | "/config";
 const SAFE_REDIRECT_TARGETS: readonly SafeRedirectTarget[] = [
   "/dashboard",
-  "/sync",
   "/entries",
   "/glossary",
   "/config",
@@ -47,6 +46,9 @@ const SAFE_REDIRECT_TARGETS: readonly SafeRedirectTarget[] = [
 export function resolveSafeRedirect(raw?: string): SafeRedirectTarget {
   if (!raw?.startsWith("/") || raw.startsWith("//") || raw.startsWith("/login")) {
     return "/dashboard";
+  }
+  if (raw === "/sync" || raw.startsWith("/sync/")) {
+    return "/entries";
   }
   const matched = SAFE_REDIRECT_TARGETS.find((route) => route === raw);
   return matched ?? "/dashboard";

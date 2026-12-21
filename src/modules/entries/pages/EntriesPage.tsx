@@ -1,4 +1,4 @@
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { AggregateConfigModal } from "@/shared/aggregate/AggregateConfigModal";
@@ -6,15 +6,16 @@ import { GroupDetailDialog } from "@/shared/aggregate/GroupDetailDialog";
 import type { EntriesJumpSearch } from "@/shared/contracts/dashboardJump";
 import { resolveEntriesJumpSearch } from "@/shared/contracts/dashboardJump";
 import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
+import { EntriesConflictView } from "../components/EntriesConflictView";
+import { EntriesHistoryDiffView } from "../components/EntriesHistoryDiffView";
 import { EntryFilterBar } from "../components/EntryFilterBar";
 import { EntryProductTree } from "../components/EntryProductTree";
 import { EntryTable } from "../components/EntryTable";
 import { EntryToolbar } from "../components/EntryToolbar";
 import { ExportEntriesModal } from "../components/ExportEntriesModal";
-import { ImportEntriesModal } from "../components/ImportEntriesModal";
+import { GitCommitModal } from "../components/GitCommitModal";
 import { PreTranslateModal } from "../components/PreTranslateModal";
-import { ReviewEntriesModal } from "../components/ReviewEntriesModal";
-import { SimilarQueryModal } from "../components/SimilarQueryModal";
+import { ProductTreeNodeModal } from "../components/ProductTreeNodeModal";
 import {
   AGGREGATE_FIELD_OPTIONS,
   ENTRY_LANGUAGES,
@@ -39,6 +40,8 @@ export function EntriesPage() {
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as EntriesJumpSearch;
   const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
+  const setBreadcrumbItems = useBreadcrumbStore((s) => s.setItems);
+  const [commitModalMode, setCommitModalMode] = useState<"commit" | "sync">("commit");
   const selectedIdsSignature = search.selectedIds?.join(",");
   const resolvedJump = useMemo(
     () =>
@@ -66,34 +69,56 @@ export function EntriesPage() {
     fromDashboard: resolvedJump.fromDashboard,
     fromSync: resolvedJump.fromSync,
     filterSummary: resolvedJump.filterSummary,
+    view: search.entriesView,
   });
-  const [similarQueryOpen, setSimilarQueryOpen] = useState(false);
-  const [similarQueryEntries, setSimilarQueryEntries] = useState<
-    readonly { entryId: string; entry: string }[]
-  >([]);
 
-  async function openSimilarQuery() {
-    const selected = await ws.getSelectedEntries();
-    setSimilarQueryEntries(selected.map((item) => ({ entryId: item.id, entry: item.entry })));
-    setSimilarQueryOpen(true);
-  }
+  const productLabel = ws.selectedProduct?.name ?? ws.selectedProductId;
 
   useEffect(() => {
-    setSubLabel(ws.selectedProduct?.name ?? null);
-  }, [ws.selectedProduct?.name, setSubLabel]);
+    setSubLabel(productLabel);
+    const backToTable = () => ws.setViewMode("table");
+    if (ws.viewMode === "conflict") {
+      const items = [
+        { label: "词条管理", onClick: backToTable },
+        { label: productLabel, onClick: backToTable },
+        ...(ws.selectedModuleName ? [{ label: ws.selectedModuleName, onClick: backToTable }] : []),
+        { label: "冲突解决" },
+      ];
+      setBreadcrumbItems(items);
+    } else if (ws.viewMode === "history") {
+      const items = [
+        { label: "词条管理", onClick: backToTable },
+        { label: productLabel, onClick: backToTable },
+        ...(ws.selectedModuleName ? [{ label: ws.selectedModuleName, onClick: backToTable }] : []),
+        { label: "历史版本比对" },
+      ];
+      setBreadcrumbItems(items);
+    } else if (ws.selectedModuleName) {
+      setBreadcrumbItems([
+        { label: "词条管理" },
+        { label: productLabel, onClick: () => ws.selectProduct(ws.selectedProductId) },
+        { label: ws.selectedModuleName },
+      ]);
+    } else {
+      setBreadcrumbItems([{ label: "词条管理" }, { label: productLabel }]);
+    }
+  }, [
+    productLabel,
+    setBreadcrumbItems,
+    setSubLabel,
+    ws.selectProduct,
+    ws.selectedModuleName,
+    ws.selectedProductId,
+    ws.setViewMode,
+    ws.viewMode,
+  ]);
 
   useEffect(() => {
     return () => {
       setSubLabel(null);
+      setBreadcrumbItems([]);
     };
-  }, [setSubLabel]);
-
-  function navigateToSync() {
-    void navigate({
-      to: "/sync",
-      search: { product: ws.selectedProduct?.name },
-    });
-  }
+  }, [setBreadcrumbItems, setSubLabel]);
 
   if (!ws.canRead) {
     return (
@@ -121,159 +146,222 @@ export function EntriesPage() {
         onSelectModule={ws.selectModule}
         onToggleProductCheck={ws.toggleTreeProduct}
         onClearProductChecks={ws.clearTreeProducts}
+        showGitStatus
+        contextMenuDisabled={ws.viewMode !== "table"}
+        onCreateDirectory={(parentNode) =>
+          ws.setTreeModalState({ mode: "create-directory", parentNode })
+        }
+        onCreateProduct={(parentNode) =>
+          ws.setTreeModalState({ mode: "create-product", parentNode })
+        }
+        onEditNode={(node) => ws.setTreeModalState({ mode: "edit-node", node })}
         loading={ws.loadingTree}
       />
 
-      <div className="flex flex-1 min-h-0 min-w-0 flex-col gap-3 overflow-hidden">
-        {ws.banner && (
-          <div
-            role={ws.banner.tone === "error" ? "alert" : "status"}
-            className={`rounded-xl border px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
-              ws.banner.tone === "error"
-                ? "border-red-200 bg-red-50 text-red-800"
-                : "border-emerald-200 bg-emerald-50 text-emerald-800"
-            }`}
-          >
-            <span>{ws.banner.text}</span>
-            <div className="flex items-center gap-3">
-              {ws.banner.showSyncLink && (
-                <Link
-                  to="/sync"
-                  search={{ product: ws.selectedProduct?.name }}
-                  className="font-semibold text-blue-700 hover:underline"
-                >
-                  前往同步管理 →
-                </Link>
-              )}
-              {(ws.banner.conflictIds?.length ?? 0) > 0 && (
+      {ws.viewMode === "conflict" ? (
+        <EntriesConflictView
+          productName={productLabel}
+          moduleName={ws.selectedModuleName}
+          isGitBound={ws.isGitBound}
+          groups={ws.conflictGroups}
+          loading={ws.loadingConflicts}
+          busy={ws.resolvingConflict}
+          onResolveItem={(fileId, entryId, lang, resolution) =>
+            void ws.resolveConflictItem(fileId, entryId, lang, resolution)
+          }
+          onResolveItems={(targets, resolution) =>
+            void ws.resolveConflictItems(targets, resolution)
+          }
+        />
+      ) : ws.viewMode === "history" ? (
+        <EntriesHistoryDiffView
+          productName={productLabel}
+          moduleName={ws.selectedModuleName}
+          diff={ws.historyDiff}
+          loading={ws.loadingHistoryDiff}
+          onSelectCommit={(hash) => ws.setSelectedCommitHash(hash)}
+        />
+      ) : (
+        <div className="flex flex-1 min-h-0 min-w-0 flex-col gap-3 overflow-hidden">
+          {ws.banner && (
+            <div
+              role={ws.banner.tone === "error" ? "alert" : "status"}
+              className={`rounded-xl border px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                ws.banner.tone === "error"
+                  ? "border-red-200 bg-red-50 text-red-800"
+                  : "border-emerald-200 bg-emerald-50 text-emerald-800"
+              }`}
+            >
+              <span>{ws.banner.text}</span>
+              <div className="flex items-center gap-3">
+                {(ws.banner.conflictIds?.length ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void navigate({
+                        to: "/glossary",
+                        search: {
+                          view: "entry-qa",
+                          selectedIds: ws.banner?.conflictIds ?? [],
+                          productIds: ws.banner?.conflictProductIds ?? [],
+                          onlySelected: true,
+                        },
+                      })
+                    }
+                    className="font-semibold text-violet-700 hover:underline cursor-pointer"
+                  >
+                    去术语库消警 →
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() =>
-                    void navigate({
-                      to: "/glossary",
-                      search: {
-                        view: "entry-qa",
-                        selectedIds: ws.banner?.conflictIds ?? [],
-                        productIds: ws.banner?.conflictProductIds ?? [],
-                        onlySelected: true,
-                      },
-                    })
-                  }
-                  className="font-semibold text-violet-700 hover:underline cursor-pointer"
+                  aria-label="关闭提示"
+                  onClick={() => ws.setBanner(null)}
+                  className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
                 >
-                  去术语库消警 →
+                  <X className="h-3.5 w-3.5" />
                 </button>
-              )}
-              <button
-                type="button"
-                aria-label="关闭提示"
-                onClick={() => ws.setBanner(null)}
-                className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {ws.isJumpSelectionActive && ws.jumpIncludeIds && (
+          {ws.isJumpSelectionActive && ws.jumpIncludeIds && (
+            <div className="shrink-0">
+              <div
+                role="status"
+                className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs text-indigo-900 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div>
+                  <div className="font-semibold">
+                    已从{ws.jumpMeta?.fromSync ? "同步管理" : "首页仪表盘"}带入{" "}
+                    {ws.jumpIncludeIds.length} 条词条（当前仅展示带入项，已默认勾选）
+                  </div>
+                  {ws.jumpMeta?.filterSummary && (
+                    <div className="mt-1 text-indigo-700">
+                      来源摘要：{ws.jumpMeta.filterSummary}
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={ws.exitJumpSelection}
+                    className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 font-medium text-indigo-800 hover:bg-indigo-100 cursor-pointer"
+                  >
+                    退出仅看选中，恢复全部词条
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="shrink-0">
+            <EntryFilterBar
+              draftFilter={ws.draftFilter}
+              visibleFilters={ws.visibleFilters}
+              similarActive={Boolean(ws.appliedFilter.similarQuery)}
+              onDraftChange={ws.setDraftFilter}
+              onVisibleFiltersChange={ws.setVisibleFilters}
+              onSearch={ws.applySearch}
+              onSimilarSearch={ws.applySimilarSearch}
+              onToggleOnlyModified={ws.toggleOnlyModified}
+              onReset={ws.resetSearch}
+            />
+          </div>
+
+          {ws.appliedFilter.similarQuery && (
             <div
               role="status"
-              className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs text-indigo-900 flex flex-wrap items-center justify-between gap-3"
+              className="shrink-0 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-2 text-xs text-indigo-900 flex items-center justify-between gap-2"
             >
-              <div>
-                <div className="font-semibold">
-                  已从{ws.jumpMeta?.fromSync ? "同步管理" : "首页仪表盘"}带入{" "}
-                  {ws.jumpIncludeIds.length} 条词条（当前仅展示带入项，已默认勾选）
-                </div>
-                {ws.jumpMeta?.filterSummary && (
-                  <div className="mt-1 text-indigo-700">来源摘要：{ws.jumpMeta.filterSummary}</div>
-                )}
-              </div>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={ws.exitJumpSelection}
-                  className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 font-medium text-indigo-800 hover:bg-indigo-100 cursor-pointer"
-                >
-                  退出仅看选中，恢复全部词条
-                </button>
-              </div>
+              <span>
+                近似查询结果：基于当前词条库按相似度降序排列，共匹配 <strong>{ws.total}</strong> 条
+              </span>
+              <button
+                type="button"
+                onClick={ws.applySearch}
+                className="text-indigo-700 font-medium hover:underline cursor-pointer"
+              >
+                返回普通查询
+              </button>
             </div>
+          )}
+
+          <div className="shrink-0">
+            <EntryToolbar
+              total={ws.total}
+              aggregateGroupCount={ws.aggregateGroupCount}
+              rawTotal={ws.total}
+              selectedCount={ws.selectedCount}
+              selectedProductCount={ws.selectedProductCount}
+              isAllSelected={ws.headerCheckState === "checked"}
+              modifiedCount={ws.modifiedCount}
+              hasLocalChanges={ws.hasLocalChanges}
+              aheadCount={ws.aheadCount}
+              behindCount={ws.behindCount}
+              conflictCount={ws.conflictCount}
+              isGitBound={ws.isGitBound}
+              gitBusy={ws.gitBusy}
+              visibleColumns={ws.visibleColumns}
+              onVisibleColumnsChange={ws.setVisibleColumns}
+              onClearSelection={ws.clearSelection}
+              onPullGit={() => void ws.pullGit()}
+              onPushGit={() => void ws.pushGit()}
+              onSyncGit={() => {
+                if (ws.hasLocalChanges && ws.canEdit) {
+                  setCommitModalMode("sync");
+                  ws.setCommitModalOpen(true);
+                  return;
+                }
+                void ws.syncGit();
+              }}
+              onOpenCommit={() => {
+                setCommitModalMode("commit");
+                ws.setCommitModalOpen(true);
+              }}
+              onOpenConflict={() => ws.setViewMode("conflict")}
+              onOpenHistoryDiff={() => ws.setViewMode("history")}
+              onOpenPreTranslate={() => ws.openPreTranslate({ mode: "batch" })}
+              canEdit={ws.canEdit}
+              onOpenExport={() => ws.setExportModalOpen(true)}
+              aggregateFields={ws.aggregateFields}
+              aggregateBusy={ws.aggregateBusy}
+              onOpenAggregateConfig={() => ws.setAggregateConfigOpen(true)}
+              onCancelAggregate={ws.cancelAggregate}
+              disabled={!ws.canEdit || ws.snapshotMissing}
+            />
           </div>
-        )}
 
-        <div className="shrink-0">
-          <EntryFilterBar
-            draftFilter={ws.draftFilter}
-            visibleFilters={ws.visibleFilters}
-            onDraftChange={ws.setDraftFilter}
-            onVisibleFiltersChange={ws.setVisibleFilters}
-            onSearch={ws.applySearch}
-            onReset={ws.resetSearch}
-          />
-        </div>
-
-        <div className="shrink-0">
-          <EntryToolbar
+          <EntryTable
+            items={ws.items}
             total={ws.total}
-            aggregateGroupCount={ws.aggregateGroupCount}
-            rawTotal={ws.total}
-            selectedCount={ws.selectedCount}
-            selectedProductCount={ws.selectedProductCount}
-            isAllSelected={ws.headerCheckState === "checked"}
-            dirtyCount={ws.dirtyCount}
+            page={ws.page}
+            pageSize={ws.pageSize}
+            loading={ws.loadingEntries}
+            selection={ws.selection as never}
+            headerCheckState={ws.headerCheckState}
             visibleColumns={ws.visibleColumns}
-            onVisibleColumnsChange={ws.setVisibleColumns}
-            onClearSelection={ws.clearSelection}
-            onOpenPreTranslate={() => ws.openPreTranslate({ mode: "batch" })}
-            canEdit={ws.canEdit}
-            canReview={ws.canReview}
-            onOpenReview={() => ws.setReviewModalOpen(true)}
-            onOpenExport={() => ws.setExportModalOpen(true)}
-            onOpenImport={() => ws.setImportModalOpen(true)}
-            onGoSync={navigateToSync}
+            editingEntryId={ws.editingEntryId}
+            savingInline={ws.savingInline}
+            canEdit={ws.canEdit && !ws.snapshotMissing}
             aggregateFields={ws.aggregateFields}
             aggregateBusy={ws.aggregateBusy}
-            onOpenAggregateConfig={() => ws.setAggregateConfigOpen(true)}
-            onCancelAggregate={ws.cancelAggregate}
-            onOpenSimilarity={() => void openSimilarQuery()}
-            onRefresh={() => void ws.refreshSnapshot()}
-            refreshing={ws.refreshing}
-            disabled={!ws.canEdit || ws.snapshotMissing}
+            impactKey={ws.aggregateImpactKey}
+            pageGroups={ws.pageGroups}
+            displayTotal={ws.aggregateGroupCount ?? ws.total}
+            onToggleSelectAll={ws.handleToggleSelectAll}
+            onToggleRow={ws.handleToggleRow}
+            onStartEdit={(row) => ws.setEditingEntryId(`${row.productId}::${row.id}`)}
+            onCancelEdit={() => ws.setEditingEntryId(null)}
+            onSaveEdit={(entry, patch) => ws.saveInlineEdit(entry, patch)}
+            onSaveGroupEdit={ws.saveGroupEdit}
+            onOpenGroupDetail={(group) => ws.setGroupDetail({ group })}
+            onSinglePreTranslate={(row) => ws.openPreTranslate({ mode: "single", entry: row })}
+            onPageChange={ws.changePage}
+            onPageSizeChange={ws.changePageSize}
           />
         </div>
-
-        <EntryTable
-          items={ws.items}
-          total={ws.total}
-          page={ws.page}
-          pageSize={ws.pageSize}
-          loading={ws.loadingEntries}
-          selection={ws.selection as never}
-          headerCheckState={ws.headerCheckState}
-          visibleColumns={ws.visibleColumns}
-          editingEntryId={ws.editingEntryId}
-          savingInline={ws.savingInline}
-          canEdit={ws.canEdit && !ws.snapshotMissing}
-          aggregateFields={ws.aggregateFields}
-          aggregateBusy={ws.aggregateBusy}
-          impactKey={ws.aggregateImpactKey}
-          pageGroups={ws.pageGroups}
-          displayTotal={ws.aggregateGroupCount ?? ws.total}
-          onToggleSelectAll={ws.handleToggleSelectAll}
-          onToggleRow={ws.handleToggleRow}
-          onStartEdit={(row) => ws.setEditingEntryId(`${row.productId}::${row.id}`)}
-          onCancelEdit={() => ws.setEditingEntryId(null)}
-          onSaveEdit={(entry, patch) => ws.saveInlineEdit(entry, patch)}
-          onSaveGroupEdit={ws.saveGroupEdit}
-          onOpenGroupDetail={(group) => ws.setGroupDetail({ group })}
-          onSinglePreTranslate={(row) => ws.openPreTranslate({ mode: "single", entry: row })}
-          onPageChange={ws.changePage}
-          onPageSizeChange={ws.changePageSize}
-        />
-      </div>
+      )}
 
       {ws.preTranslateTarget !== null && (
         <PreTranslateModal
@@ -292,16 +380,6 @@ export function EntriesPage() {
         />
       )}
 
-      {ws.reviewModalOpen && (
-        <ReviewEntriesModal
-          count={ws.selectedCount}
-          productCount={ws.selectedProductCount}
-          submitting={ws.submittingReview}
-          onClose={() => ws.setReviewModalOpen(false)}
-          onSubmit={ws.submitReview}
-        />
-      )}
-
       {ws.exportModalOpen && (
         <ExportEntriesModal
           open
@@ -313,15 +391,6 @@ export function EntriesPage() {
             ws.setExportModalOpen(false);
             ws.setBanner({ text: summary, showSyncLink: false });
           }}
-        />
-      )}
-
-      {ws.importModalOpen && (
-        <ImportEntriesModal
-          open
-          onClose={() => ws.setImportModalOpen(false)}
-          onPreview={ws.previewImport}
-          onImport={ws.applyImport}
         />
       )}
 
@@ -366,16 +435,34 @@ export function EntriesPage() {
         onClose={() => ws.setGroupDetail(null)}
       />
 
-      {similarQueryOpen && (
-        <SimilarQueryModal
-          selectedEntries={similarQueryEntries}
-          userDepartment="通用平台部"
-          canSwitchScope
-          onClose={() => setSimilarQueryOpen(false)}
-        />
-      )}
+      <ProductTreeNodeModal
+        state={ws.treeModalState}
+        submitting={ws.submittingTreeNode}
+        onClose={() => ws.setTreeModalState(null)}
+        onSubmitDirectory={ws.createDirectory}
+        onSubmitProduct={ws.createProduct}
+        onSubmitEdit={ws.editTreeNode}
+      />
 
-      {ws.snapshotMissing && (
+      <GitCommitModal
+        open={ws.commitModalOpen}
+        mode={commitModalMode}
+        productName={productLabel}
+        modifiedCount={ws.modifiedCount}
+        submitting={ws.gitBusy}
+        onClose={() => {
+          ws.setCommitModalOpen(false);
+          setCommitModalMode("commit");
+        }}
+        onConfirm={async (message) => {
+          await ws.commitGit(message);
+          if (commitModalMode === "sync") {
+            await ws.syncGit();
+          }
+        }}
+      />
+
+      {ws.snapshotMissing && ws.viewMode === "table" && (
         <div
           role="dialog"
           aria-modal="true"
