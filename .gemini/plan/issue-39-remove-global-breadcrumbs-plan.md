@@ -3,7 +3,8 @@
 - Issue：https://github.com/deosiree/translationManage/issues/39
 - 初始基线：main / 3b4c735；提交 PR 前已重新拉取 origin/main，最新基线为 dd0f8b7（合入 PR #40）。
 - 当前实现提交：859ec4c（基于 dd0f8b7）。
-- 状态：实现与验收完成，准备创建关联 PR；创建并读回后停在 HITL-2。
+- 状态：awaiting_review；PR 已创建并读回，停在 HITL-2。
+- PR：https://github.com/deosiree/translationManage/pull/41（OPEN；base=`main`；head=`codex/issue-39-remove-global-breadcrumbs`；`mergeable=MERGEABLE`、`mergeStateStatus=CLEAN`；closing reference 指向 Issue #39）。
 - 停止点：创建并读回关联 PR 后停在 HITL-2；不合并
 - 执行路由：主代理负责生产源码与扇入验收；Agent A 负责测试文件；Agent B 负责受跟踪规格/开发文档；三者写集分离
 
@@ -47,7 +48,7 @@ FR-01 为移除全局导航，FR-02 为保留模块识别与页内返回，FR-03
 3. T2 回归测试（完成）：更新全局消失断言，并覆盖侧栏模块状态、Entries 返回保留筛选/选择、Config 返回列表。
 4. T3 规格文档（完成）：更新 entries 规格、计划和配置开发记录中的面包屑要求。
 5. T4 Fan-in（完成）：全仓无生产代码对 breadcrumbStore 的引用；完整测试、类型检查、构建、改动文件 lint 和浏览器验收结果见下文。
-6. T5 发布（进行中）：推送 Issue 分支，创建正文含 `Closes #39` 的 PR，读回 base/head/closing reference 后停在 HITL-2。
+6. T5 发布（完成）：分支已推送，PR #41 正文含 `Closes #39`；已读回 base/head/closing reference 和可合并状态，停在 HITL-2。
 
 ## 验证记录
 
@@ -62,6 +63,7 @@ FR-01 为移除全局导航，FR-02 为保留模块识别与页内返回，FR-03
 | Entries 返回 | 搜索“设备连接已断开”，选择 1 条，打开历史视图后点「后退」 | 通过：返回表格后搜索词和选中项均保留，未出现面包屑 |
 | Config 返回 | 打开权限配置中的用户编辑子页，再点「返回列表」 | 通过：返回 2 位用户列表，未出现面包屑 |
 | 差异空白检查 | `git diff --check origin/main...HEAD` | 通过 |
+| PR 读回 | `gh pr view 41`、`gh pr checks 41` | PR #41 为 OPEN、MERGEABLE/CLEAN，closing reference 指向 #39；GitHub 未报告 checks。Issue #39 保持 OPEN，等待合并后关闭。 |
 
 ## 边界与授权
 
