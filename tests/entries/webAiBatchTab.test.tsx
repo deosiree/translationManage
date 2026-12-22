@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PreTranslateModal } from "@/modules/entries/components/PreTranslateModal";
 import { WebAiBatchTab } from "@/modules/entries/components/WebAiBatchTab";
+import { DEFAULT_ENTRIES_CONFIG } from "@/modules/entries/domain/configConsume";
+import type { EntryRecord } from "@/modules/entries/domain/types";
 import type { JiFanDatasetFile } from "@/modules/entries/domain/webAiBatch";
 
 const SAMPLE_DATASET: JiFanDatasetFile = {
@@ -120,6 +123,43 @@ const SAMPLE_DATASET: JiFanDatasetFile = {
     },
   ],
 };
+
+function makeRealEntry(
+  overrides: Partial<EntryRecord> & { id: string; entry: string }
+): EntryRecord {
+  const { id, entry, translations: translationOverrides, ...rest } = overrides;
+  return {
+    id,
+    productId: "prod-develop",
+    key: `key.${id}`,
+    entry,
+    entryStatus: "active",
+    translateStatus: "untranslated",
+    reviewByLanguage: {
+      chinese: "pending_review",
+      english: "pending_review",
+      russian: "pending_review",
+      spanish: "pending_review",
+      french: "pending_review",
+    },
+    tag: "MainWindow",
+    entrySource: "main_window.ts",
+    diFileName: "main_dict",
+    comment: "",
+    maxByte: 120,
+    updater: "tester",
+    updatedAt: "2026-12-22 10:00",
+    translations: {
+      chinese: entry,
+      english: "",
+      russian: "",
+      spanish: "",
+      french: "",
+      ...translationOverrides,
+    },
+    ...rest,
+  };
+}
 
 describe("WebAiBatchTab 五步选型与验证工作台", () => {
   beforeEach(() => {
@@ -300,5 +340,101 @@ describe("WebAiBatchTab 五步选型与验证工作台", () => {
 
     await waitFor(() => expect(screen.getByText("7 唯一任务")).toBeInTheDocument());
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("传入真实词条时步骤 5 使用真实筛选结果且不拉取 Mock，进度与演示数据隔离", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    window.localStorage.setItem(
+      "tm_web_ai_batch_progress_v1",
+      JSON.stringify({
+        "demo-batch": {
+          batchId: "demo-batch",
+          kind: "trilingual",
+          savedAt: "2026-12-22T00:00:00.000Z",
+          passedCount: 1,
+          totalCount: 1,
+          autoFixedNewlineCount: 0,
+          translationsByTaskKey: {},
+        },
+      })
+    );
+
+    const realEntries = [
+      makeRealEntry({ id: "prod-develop-entry-0001", entry: "告警项：%1" }),
+      makeRealEntry({ id: "prod-develop-entry-0002", entry: "告警项：%1" }),
+      makeRealEntry({ id: "prod-develop-entry-0003", entry: "运行库中\n显示顺序" }),
+    ];
+
+    render(<WebAiBatchTab sourceEntries={realEntries} sourceLabel="已勾选 3 条词条" />);
+    fireEvent.click(screen.getByRole("tab", { name: /5.*6,542 条工作台/ }));
+
+    expect(screen.getByText(/当前真实词条范围（已勾选 3 条词条）/)).toBeInTheDocument();
+    expect(screen.getByText("3 原始行")).toBeInTheDocument();
+    expect(screen.getByText("3 有效")).toBeInTheDocument();
+    expect(screen.getByText("2 唯一任务")).toBeInTheDocument();
+    expect(screen.getByText(/省 1 条/)).toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const exportButton = screen.getByRole("button", { name: /导出已通过扇出 CSV/ });
+    expect(exportButton).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "填入豆包实测样本（全绿）" }));
+    expect(screen.getByText("通过 2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "保存本批进度" }));
+
+    const realStorageKeys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key?.startsWith("tm_web_ai_batch_progress_v1:real:")) realStorageKeys.push(key);
+    }
+    expect(realStorageKeys).toHaveLength(1);
+    const baseSaved = JSON.parse(
+      window.localStorage.getItem("tm_web_ai_batch_progress_v1") ?? "{}"
+    ) as Record<string, unknown>;
+    expect(Object.keys(baseSaved)).toEqual(["demo-batch"]);
+    expect(exportButton).not.toBeDisabled();
+  });
+
+  it("真实词条为空范围时展示明确空态且不拉取演示 Mock", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    render(<WebAiBatchTab sourceEntries={[]} sourceLabel="当前筛选全部 0 条词条" />);
+
+    fireEvent.click(screen.getByRole("tab", { name: /5.*6,542 条工作台/ }));
+
+    expect(screen.getByText(/当前词条范围内没有可预翻译的有效词条/)).toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("PreTranslateModal 将当前作用域真实词条透传给网页 AI 工作台", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const entry = makeRealEntry({
+      id: "prod-develop-entry-0009",
+      entry: "升级包上传失败：%1",
+    });
+
+    render(
+      <PreTranslateModal
+        open
+        scope={{ kind: "selection", count: 1, mode: "include" }}
+        scopeEntries={[entry]}
+        submitting={false}
+        canReview
+        configView={DEFAULT_ENTRIES_CONFIG}
+        blankPolicyDisabled={false}
+        stage="form"
+        conflicts={[]}
+        keptBlankCount={0}
+        onPreview={async () => undefined}
+        onApply={async () => undefined}
+        onClose={() => undefined}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "基于 AI（网页协作）" }));
+    fireEvent.click(screen.getByRole("tab", { name: /5.*6,542 条工作台/ }));
+
+    expect(screen.getByText(/当前真实词条范围（已勾选 1 条词条）/)).toBeInTheDocument();
+    expect(screen.getByText("1 原始行")).toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

@@ -15,8 +15,10 @@ import {
   XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { EntryRecord } from "../domain/types";
 import type {
   JiFanDatasetFile,
+  JiFanRawRow,
   WebAiBatchMode,
   WebAiBatchSlice,
   WebAiRowValidation,
@@ -32,6 +34,7 @@ import {
 } from "../domain/webAiBatch";
 import type { WebAiDemoPresetId } from "../domain/webAiDemoFixtures";
 import { buildDemoResponseForSlice } from "../domain/webAiDemoFixtures";
+import { buildWebAiDatasetFromEntries } from "../domain/webAiEntrySource";
 import { WebAiDesktopPaidStep, WebAiOverviewStep, WebAiTradeoffStep } from "./WebAiSelectionSteps";
 import type { DemoStepId, ManualBatchSize } from "./webAiStageData";
 import {
@@ -45,6 +48,10 @@ import {
 
 export interface WebAiBatchTabProps {
   initialDataset?: JiFanDatasetFile;
+  /** 真实产品词条作用域（单条 / 勾选 / 筛选全部）；传入后替代演示 Mock 数据源。 */
+  sourceEntries?: readonly EntryRecord[];
+  /** 当前作用域说明，用于步骤 5 数据源提示。 */
+  sourceLabel?: string;
 }
 
 type LoadState = "idle" | "loading" | "ready" | "error";
@@ -85,9 +92,20 @@ function isJiFanDatasetFile(value: unknown): value is JiFanDatasetFile {
   );
 }
 
-function loadSavedBatches(): Record<string, WebAiSavedBatchResult> {
+function fingerprintRows(rows: readonly JiFanRawRow[]): string {
+  let hash = 5381;
+  for (const row of rows) {
+    const text = `${row.id}\u0000${row.entry}\u0000${row.comment}\u0000${row.en}`;
+    for (let i = 0; i < text.length; i += 1) {
+      hash = ((hash << 5) + hash + text.charCodeAt(i)) >>> 0;
+    }
+  }
+  return `${rows.length}-${hash.toString(36)}`;
+}
+
+function loadSavedBatches(storageKey: string): Record<string, WebAiSavedBatchResult> {
   try {
-    const raw = window.localStorage.getItem(PROGRESS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(storageKey);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed)) return {};
@@ -103,9 +121,12 @@ function loadSavedBatches(): Record<string, WebAiSavedBatchResult> {
   }
 }
 
-function persistSavedBatches(next: Record<string, WebAiSavedBatchResult>): void {
+function persistSavedBatches(
+  storageKey: string,
+  next: Record<string, WebAiSavedBatchResult>
+): void {
   try {
-    window.localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(next));
+    window.localStorage.setItem(storageKey, JSON.stringify(next));
   } catch {
     // 忽略配额或隐私模式异常，内存状态仍可供本次会话导出
   }
@@ -152,7 +173,7 @@ function formatSliceOptionLabel(slice: WebAiBatchSlice, isSaved: boolean): strin
   return `第 ${slice.batchNumber} 批（${kindLabel} · ${slice.tasks.length} 任务 / 覆盖 ${slice.sourceRowCoverage} 行 · 高危 ${slice.highRiskCount}）${savedSuffix}`;
 }
 
-export function WebAiBatchTab({ initialDataset }: WebAiBatchTabProps) {
+export function WebAiBatchTab({ initialDataset, sourceEntries, sourceLabel }: WebAiBatchTabProps) {
   const [activeStage, setActiveStage] = useState<DemoStepId>("step1");
 
   // 阶段 1 状态
@@ -169,18 +190,46 @@ export function WebAiBatchTab({ initialDataset }: WebAiBatchTabProps) {
   const requestSeqRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  // 真实产品词条数据源（传入 sourceEntries 时替代演示 Mock）
+  const realDataset = useMemo(
+    () =>
+      sourceEntries
+        ? buildWebAiDatasetFromEntries(sourceEntries, { scopeLabel: sourceLabel })
+        : null,
+    [sourceEntries, sourceLabel]
+  );
+  const progressStorageKey = useMemo(
+    () =>
+      realDataset
+        ? `${PROGRESS_STORAGE_KEY}:real:${fingerprintRows(realDataset.rows)}`
+        : PROGRESS_STORAGE_KEY,
+    [realDataset]
+  );
+
   // 阶段 3 工作台交互状态
   const [mode, setMode] = useState<WebAiBatchMode>("edge_cases_first");
   const [batchSize, setBatchSize] = useState<30 | 50>(30);
   const [selectedBatchId, setSelectedBatchId] = useState<string>("");
   const [responseText, setResponseText] = useState("");
   const [savedBatches, setSavedBatches] = useState<Record<string, WebAiSavedBatchResult>>(() =>
-    loadSavedBatches()
+    loadSavedBatches(progressStorageKey)
   );
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [showAllPassedRows, setShowAllPassedRows] = useState(false);
+  const lastProgressKeyRef = useRef(progressStorageKey);
 
-  const dataset = initialDataset ?? fetchedDataset;
+  const dataset = realDataset ?? initialDataset ?? fetchedDataset;
+  const effectiveLoadState: LoadState = dataset ? "ready" : loadState;
+
+  useEffect(() => {
+    if (lastProgressKeyRef.current === progressStorageKey) return;
+    lastProgressKeyRef.current = progressStorageKey;
+    setSavedBatches(loadSavedBatches(progressStorageKey));
+    setSelectedBatchId("");
+    setResponseText("");
+    setActionFeedback(null);
+    setShowAllPassedRows(false);
+  }, [progressStorageKey]);
 
   const loadDatasetFromMock = useCallback(() => {
     abortControllerRef.current?.abort();
@@ -214,11 +263,9 @@ export function WebAiBatchTab({ initialDataset }: WebAiBatchTabProps) {
       });
   }, []);
 
-  // 按需懒加载：仅在进入「步骤 5：6,542 条工作台」且未传 initialDataset 时拉取全量真词条
+  // 按需懒加载：仅在进入「步骤 5：6,542 条工作台」且未传真实词条/initialDataset 时拉取演示词条
   useEffect(() => {
-    if (initialDataset) {
-      setLoadState("ready");
-      setLoadError(null);
+    if (initialDataset || realDataset) {
       return;
     }
     if (activeStage !== "step5" || loadState !== "idle") {
@@ -226,7 +273,7 @@ export function WebAiBatchTab({ initialDataset }: WebAiBatchTabProps) {
     }
 
     loadDatasetFromMock();
-  }, [activeStage, initialDataset, loadDatasetFromMock, loadState]);
+  }, [activeStage, initialDataset, loadDatasetFromMock, loadState, realDataset]);
 
   useEffect(() => {
     return () => {
@@ -369,7 +416,7 @@ export function WebAiBatchTab({ initialDataset }: WebAiBatchTabProps) {
     };
     const next = { ...savedBatches, [currentSlice.batchId]: record };
     setSavedBatches(next);
-    persistSavedBatches(next);
+    persistSavedBatches(progressStorageKey, next);
     setActionFeedback(
       `已保存 ${currentSlice.batchId} 进度（${record.passedCount}/${record.totalCount} 条通过）`
     );
@@ -704,14 +751,14 @@ export function WebAiBatchTab({ initialDataset }: WebAiBatchTabProps) {
       {/* 步骤 5：6,542 条真实工作台 */}
       {activeStage === "step5" && (
         <div className="space-y-3">
-          {loadState === "loading" && !dataset && (
+          {effectiveLoadState === "loading" && !dataset && (
             <div className="flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 py-12 text-slate-600">
               <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
               正在加载全量 6,542 条真实词条数据...
             </div>
           )}
 
-          {loadState === "error" && !dataset && (
+          {effectiveLoadState === "error" && !dataset && (
             <div className="flex flex-col items-center justify-center gap-2.5 rounded-lg border border-red-200 bg-red-50 py-10 text-red-700">
               <div className="font-medium">词条数据加载失败：{loadError ?? "未知错误"}</div>
               <button
@@ -725,8 +772,34 @@ export function WebAiBatchTab({ initialDataset }: WebAiBatchTabProps) {
             </div>
           )}
 
+          {dataset && dedupResult && !currentSlice && (
+            <div
+              role="status"
+              className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center text-slate-600"
+            >
+              {dedupResult.stats.validSourceCount === 0
+                ? `当前词条范围内没有可预翻译的有效词条（共 ${formatNumber(dataset.rows.length)} 条，空词条 ${formatNumber(dedupResult.stats.skippedEmptyCount)} 条）。`
+                : "当前模式下没有可预翻译的批次，请切换模式或批大小。"}
+            </div>
+          )}
+
           {dataset && dedupResult && currentSlice && (
             <>
+              <div
+                className={`rounded-lg border px-3 py-2 text-[11px] ${
+                  realDataset
+                    ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+                    : "border-slate-200 bg-slate-50 text-slate-700"
+                }`}
+              >
+                <strong>数据源：</strong>
+                {realDataset
+                  ? `当前真实词条范围${sourceLabel ? `（${sourceLabel}）` : ""}`
+                  : `演示数据集 ${dataset.sourceFile}`}
+                {" · "}
+                {formatNumber(dataset.rows.length)} 条原始词条
+              </div>
+
               <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-[11px] text-blue-950">
                 <strong>架构预留：</strong>
                 当前由免费网页 AI 承接推理，未来高频可无缝切换为 API 适配器，底层去重/校验代码 0

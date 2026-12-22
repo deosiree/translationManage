@@ -12,6 +12,7 @@ import { type ConflictResolution, conflictKeyOf } from "../domain/pretranslate";
 import type {
   ActionScope,
   EntryLanguageCode,
+  EntryRecord,
   PreTranslateConfig,
   PreTranslateFileTabId,
   PreTranslateSourceId,
@@ -33,6 +34,8 @@ export interface PreTranslateConflictItem {
 interface PreTranslateModalProps {
   open: boolean;
   scope: ActionScope;
+  /** 当前作用域内的真实词条，供「基于 AI（网页协作）」工作台作为数据源。 */
+  scopeEntries?: readonly EntryRecord[];
   submitting: boolean;
   canReview: boolean;
   configView: EntriesConfigView;
@@ -62,6 +65,7 @@ function formatScopeLabel(scope: ActionScope): string {
 export function PreTranslateModal({
   open,
   scope,
+  scopeEntries,
   submitting,
   canReview,
   configView,
@@ -208,7 +212,10 @@ export function PreTranslateModal({
             {source === "ai_rag" ? (
               <>
                 <div className="p-5 overflow-y-auto flex-1 min-h-0">
-                  <WebAiBatchTab />
+                  <WebAiBatchTab
+                    sourceEntries={scopeEntries}
+                    sourceLabel={formatScopeLabel(scope)}
+                  />
                 </div>
 
                 <div className="flex items-center justify-between gap-3 border-t border-slate-200 px-5 py-3 bg-slate-50 shrink-0">

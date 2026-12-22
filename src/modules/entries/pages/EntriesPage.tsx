@@ -367,6 +367,7 @@ export function EntriesPage() {
         <PreTranslateModal
           open
           scope={ws.actionScope}
+          scopeEntries={ws.preTranslateScopeEntries}
           submitting={ws.submittingPreTranslate}
           canReview={ws.canReview}
           configView={ws.configView}
