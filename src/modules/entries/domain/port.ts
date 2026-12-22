@@ -165,16 +165,6 @@ export interface EntriesPort {
     targets: readonly { fileId: string; entryId: string; lang: string }[],
     resolution: Exclude<ConflictResolution, "unresolved">
   ): Promise<ConflictFileGroup[]>;
-  resolveHistoryDiffItem(
-    productId: string,
-    itemId: string,
-    resolution: Exclude<ConflictResolution, "unresolved">
-  ): Promise<void>;
-  resolveHistoryDiffItems(
-    productId: string,
-    itemIds: readonly string[],
-    resolution: Exclude<ConflictResolution, "unresolved">
-  ): Promise<void>;
   pushHistoryDiff(
     productId: string,
     commitHash?: string,
@@ -211,6 +201,8 @@ export interface EntriesHistoryDiffItem {
   changeType: "added" | "modified" | "deleted";
   baseTranslation: string;
   currentTranslation: string;
+  /** 该历史差异对应冲突记录（仅未解决冲突在历史视图显示「冲突」）。 */
+  isConflict?: boolean;
   resolution?: ConflictResolution;
 }
 
@@ -222,4 +214,8 @@ export interface EntriesHistoryDiffResult {
   commits: CommitOption[];
   selectedCommit: CommitOption | null;
   items: EntriesHistoryDiffItem[];
+  /** 当前范围未解决冲突数（历史视图只读反映冲突解决状态）。 */
+  unresolvedConflictCount: number;
+  /** 当前产品已提交未推送数量（用于历史视图「推送」按钮显隐）。 */
+  aheadCount: number;
 }

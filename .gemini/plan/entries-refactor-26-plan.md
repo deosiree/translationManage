@@ -56,7 +56,7 @@
 ### 6.2 可机判 Pass/Fail 完成标准
 - `EntryToolbar` 不含数字徽章及 `本地已修改` 胶囊，未选中时展示 `已选 0 条`。
 - `ProductTree` 状态节点 `toHaveTextContent("")` 且内含 `<svg>`，`data-git-status` 准确反映 `conflict`/`modified`/`synced`/`unbound`；不渲染 `范围选择模式（右键已禁用）`。
-- `EntriesConflictView` 与 `EntriesHistoryDiffView` 无内嵌 `<nav aria-label="视图面包屑">`，子视图隐藏顶栏面包屑并提供顶部「后退」按钮；冲突视图仅 1 张 `<table>`，含查询区及新列，全文不含 `译文` 与 `词条 Key`。历史版本比对复用同一视图，保留基线 Commit 选择、导出差异 CSV、行级/整表决策与全部解决后的「推送」按钮。
+- `EntriesConflictView` 与 `EntriesHistoryDiffView` 无内嵌 `<nav aria-label="视图面包屑">`，子视图隐藏顶栏面包屑并提供顶部「后退」按钮；冲突视图仅 1 张 `<table>`，含查询区及新列，全文不含 `译文` 与 `词条 Key`。历史版本比对复用同一视图结构，保留基线 Commit 选择与导出差异 CSV；作为只读 diff 视图不渲染操作列、`用 Git`/`用 DB` 按钮及冲突摘要 tag，仅无未解决冲突、存在 diff 且有已提交未推送改动时显示「推送」按钮。
 
 ### 6.3 必须出示的实跑证据
 执行并记录退出码与关键统计结果：`pnpm typecheck`、`pnpm lint`、`pnpm test`、`pnpm build`。
@@ -130,3 +130,27 @@
 - 保留 `EntryQueryFilter.exactMatch` 适配器兼容分支，不破坏既有单测 `tests/entries/mockEntriesAdapter.test.ts`；
 - 不修改 `glossary` / `config` / `dashboard` / `sync` 模块既有页面实现；
 - 禁止使用 `any`、非空断言 `!` 或 `transition-all`，遵守 Biome 与 WCAG 无障碍规范。
+
+---
+
+## 10. 历史版本比对只读 diff 视图修正
+
+### 10.1 明确目标
+1. 历史版本比对不再承担冲突决策：移除行级/整表 `用 Git` / `用 DB` 按钮、`操作` 列与 `共 X 条 · 未解决 Y 条` 摘要 tag，冲突解决动作只在冲突解决视图完成。
+2. 历史 diff 从真实冲突状态派生：未解决冲突显示「冲突」；冲突已解决为 `Git` 时无历史差异、该行不显示；冲突已解决为 `DB` 或无冲突时显示真实 `新增` / `修改` / `删除`，不再叠加展示冲突与 diff 类型。
+3. 历史查询区 `变更` 筛选项为 `冲突` / `新增` / `修改` / `删除`；保留基线 Commit 选择、分支标识、模块过滤、导出差异 CSV 与顶部「后退」。
+4. 仅当无未解决冲突、存在 diff 且有已提交未推送改动时显示「推送」按钮；`pushHistoryDiff` 校验未解决冲突并复用通用推送状态清理，推送后按钮隐藏且 diff 状态保持真实结果。
+
+### 10.2 可机判 Pass/Fail 完成标准
+- 历史视图表头不含 `操作`，DOM 中不存在 `用 Git` / `用 DB` 按钮及 `conflict-table-summary` / `history-table-summary` 摘要 tag；
+- 历史 `变更` 多选下拉选项严格为 `冲突` / `新增` / `修改` / `删除`，可按「冲突」筛选；
+- 未解决冲突行显示「冲突」；冲突解决为 `Git` 后该行从历史视图消失；解决为 `DB` 后显示对应 `新增` / `修改` / `删除`；
+- 尚有未解决冲突时即使存在 diff 也不显示「推送」；全部解决且存在已提交未推送改动时显示「推送」，点击推送成功后提示 `已推送产品「...」历史版本比对结果` 且按钮隐藏。
+
+### 10.3 必须出示的实跑证据
+执行并记录结果：`pnpm typecheck`、`pnpm lint`、`pnpm build`、`pnpm test tests/entries`、`pnpm exec vitest run --maxWorkers=4`。
+
+### 10.4 不可打破的不变量与边界
+- 移除 `historyResolutionsByProduct` 与历史决策接口，历史 diff 唯一事实源为冲突状态；
+- `ConflictEntryItem.isConflict` 为可选扩展，不破坏冲突解决视图及既有契约；
+- 不改变 `tm_entries_v1` 存储结构与既有冲突/推送状态机。

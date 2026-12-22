@@ -48,6 +48,8 @@ export interface ConflictEntryItem {
   resolution: ConflictResolution;
   /** 历史版本比对复用同一表格时携带的差异类型。 */
   changeType?: ConflictChangeType;
+  /** 历史版本比对中该行对应的冲突记录（未解决冲突显示「冲突」）。 */
+  isConflict?: boolean;
 }
 
 /** 按文件分组的冲突结构，支持文件级（文件名右侧）与行级二元决策 */

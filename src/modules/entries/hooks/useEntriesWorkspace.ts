@@ -1140,32 +1140,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     },
   });
 
-  const resolveHistoryDiffItemMutation = useMutation({
-    mutationFn: ({
-      itemId,
-      resolution,
-    }: {
-      itemId: string;
-      resolution: Exclude<SharedConflictResolution, "unresolved">;
-    }) => getEntriesPort().resolveHistoryDiffItem(selectedProductId, itemId, resolution),
-    onSuccess: async () => {
-      await invalidate();
-    },
-  });
-
-  const resolveHistoryDiffItemsMutation = useMutation({
-    mutationFn: ({
-      itemIds,
-      resolution,
-    }: {
-      itemIds: readonly string[];
-      resolution: Exclude<SharedConflictResolution, "unresolved">;
-    }) => getEntriesPort().resolveHistoryDiffItems(selectedProductId, itemIds, resolution),
-    onSuccess: async () => {
-      await invalidate();
-    },
-  });
-
   const pushHistoryDiffMutation = useMutation({
     mutationFn: () =>
       getEntriesPort().pushHistoryDiff(
@@ -1303,17 +1277,7 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
       resolveConflictItemMutation.isPending ||
       resolveConflictFileMutation.isPending ||
       resolveConflictItemsMutation.isPending,
-    resolveHistoryDiffItem: (
-      itemId: string,
-      resolution: Exclude<SharedConflictResolution, "unresolved">
-    ) => resolveHistoryDiffItemMutation.mutateAsync({ itemId, resolution }).then(() => undefined),
-    resolveHistoryDiffItems: (
-      itemIds: readonly string[],
-      resolution: Exclude<SharedConflictResolution, "unresolved">
-    ) => resolveHistoryDiffItemsMutation.mutateAsync({ itemIds, resolution }).then(() => undefined),
     pushHistoryDiff: () => pushHistoryDiffMutation.mutateAsync(),
-    resolvingHistoryDiff:
-      resolveHistoryDiffItemMutation.isPending || resolveHistoryDiffItemsMutation.isPending,
     pushingHistoryDiff: pushHistoryDiffMutation.isPending,
     page,
     pageSize,
