@@ -1,11 +1,10 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { AggregateConfigModal } from "@/shared/aggregate/AggregateConfigModal";
 import { GroupDetailDialog } from "@/shared/aggregate/GroupDetailDialog";
 import type { EntriesJumpSearch } from "@/shared/contracts/dashboardJump";
 import { resolveEntriesJumpSearch } from "@/shared/contracts/dashboardJump";
-import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 import { EntriesConflictView } from "../components/EntriesConflictView";
 import { EntriesHistoryDiffView } from "../components/EntriesHistoryDiffView";
 import { EntryFilterBar } from "../components/EntryFilterBar";
@@ -39,9 +38,6 @@ const GROUP_DETAIL_COLUMNS = [
 export function EntriesPage() {
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as EntriesJumpSearch;
-  const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
-  const setBreadcrumbItems = useBreadcrumbStore((s) => s.setItems);
-  const setBreadcrumbHidden = useBreadcrumbStore((s) => s.setHidden);
   const [commitModalMode, setCommitModalMode] = useState<"commit" | "sync">("commit");
   const selectedIdsSignature = search.selectedIds?.join(",");
   const resolvedJump = useMemo(
@@ -74,42 +70,6 @@ export function EntriesPage() {
   });
 
   const productLabel = ws.selectedProduct?.name ?? ws.selectedProductId;
-
-  useEffect(() => {
-    setSubLabel(productLabel);
-    if (ws.viewMode === "conflict" || ws.viewMode === "history") {
-      setBreadcrumbHidden(true);
-      setBreadcrumbItems([]);
-      return;
-    }
-    setBreadcrumbHidden(false);
-    if (ws.selectedModuleName) {
-      setBreadcrumbItems([
-        { label: "词条管理" },
-        { label: productLabel, onClick: () => ws.selectProduct(ws.selectedProductId) },
-        { label: ws.selectedModuleName },
-      ]);
-    } else {
-      setBreadcrumbItems([{ label: "词条管理" }, { label: productLabel }]);
-    }
-  }, [
-    productLabel,
-    setBreadcrumbHidden,
-    setBreadcrumbItems,
-    setSubLabel,
-    ws.selectProduct,
-    ws.selectedModuleName,
-    ws.selectedProductId,
-    ws.viewMode,
-  ]);
-
-  useEffect(() => {
-    return () => {
-      setSubLabel(null);
-      setBreadcrumbItems([]);
-      setBreadcrumbHidden(false);
-    };
-  }, [setBreadcrumbHidden, setBreadcrumbItems, setSubLabel]);
 
   if (!ws.canRead) {
     return (

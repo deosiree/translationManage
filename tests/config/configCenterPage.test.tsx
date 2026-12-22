@@ -41,7 +41,7 @@ describe("config center v2 six tabs", () => {
     expect(screen.getByText("部门树")).toBeInTheDocument();
   });
 
-  it("opens the department edit subpage and returns through the breadcrumb", async () => {
+  it("opens the department edit subpage and returns through its page control", async () => {
     await useAuthStore.getState().quickLogin("admin");
     const { router } = renderApp("/config");
     fireEvent.click(await screen.findByRole("button", { name: "部门配置" }));

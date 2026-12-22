@@ -15,7 +15,7 @@
 - `src/shared/contracts/configCenter.ts` v2 Zod 契约：三维权限（菜单→功能项→产品范围）、共享部门/产品树、规则 0–7、模板自持、自动化任务列表、VectorBase 单行 + 4 固定 scene、ProductRepoInfo 只读。
 - `src/shared/product-tree/**` 抽取（种子、类型、ProductTree 组件、查找辅助）；entries/glossary 兼容垫片，既有行为不变。
 - `/config` 六 Tab：权限配置、可信度规则配置、规则模板配置、自动化配置、向量化配置（4 二级标签）、环境配置（仅超管 `user.isAdmin`）。
-- 只读列表 + 整块替换二级子页（`?tab=&id=&mode=view|edit`）、面包屑返回、脏态离开三选弹窗。
+- 只读列表 + 整块替换二级子页（`?tab=&id=&mode=view|edit`）、页内「返回列表」操作、脏态离开三选弹窗。
 - 环境面板保留并扩展：业务 Mock / Mock 登录开关独立、分模块数据源、全量/单表重置、恢复默认、四类快捷身份；环境 Tab 在开发/生产均仅超管可见，左侧分组标题为「超管」。
 
 ## 非目标
@@ -44,7 +44,7 @@
 | Production build | `pnpm build` | exit 0；Vite built in ~327ms，产出 dist/assets |
 | 独立审查（首轮） | 子代理 i01-v2-reviewer（HEAD 594e088） | 写集/禁区/门禁 Pass；4 个 Major：INV-10 白黑名单产品互斥、INV-19 任务时间/归档校验、INV-23 VectorBase 权重 refine、INV-27 脏态 editor 覆盖与清理 |
 | 独立审查（复审） | 子代理 i01-v2-rereviewer（HEAD 49155ad） | 4/4 Major Pass；五条门禁全 exit 0；ST-01/ST-02 无越界；结论可提 PR |
-| 页面验收 | `pnpm dev` / `pnpm preview` | not-run（本会话未手工起浏览器；由测试覆盖六 Tab 渲染、深链 view/edit、面包屑返回、脏态弹窗、DEV=false 回落） |
+| 页面验收 | `pnpm dev` / `pnpm preview` | not-run（本会话未手工起浏览器；由测试覆盖六 Tab 渲染、深链 view/edit、页内「返回列表」、脏态弹窗、DEV=false 回落） |
 | PR 读回 | GitHub PR #20 | 已读回：PR `OPEN`，base=`main`，head=`feat/config-center-v2-i01`，mergeable=`MERGEABLE`，mergeStateStatus=`CLEAN`，正文含 `Closes #15`；无托管 CI 检查报告（`no checks reported`）；未合并，Issue #15 仍 `OPEN` |
 
 补充：旧分支 `feat/config-center-i01` / PR #16 已按 HITL-1 决议关闭；新分支 `feat/config-center-v2-i01` 从 origin/main `dd3dc17` 建立。独立审查报告未落盘，仅在子代理返回中留存；当前停在 HITL-2，未合并。

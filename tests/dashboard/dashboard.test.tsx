@@ -7,7 +7,6 @@ import { createAppRouter } from "@/app/router";
 import { useAuthStore } from "@/modules/auth";
 import { getDashboardPort } from "@/modules/dashboard/adapters";
 import { resolveEntriesJumpSearch } from "@/shared/contracts/dashboardJump";
-import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 
 function renderAt(path = "/dashboard") {
   const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
@@ -28,7 +27,6 @@ describe("dashboard quality workspace", () => {
   afterEach(() => {
     act(() => cleanup());
     useAuthStore.getState().clearSession();
-    useBreadcrumbStore.getState().setSubLabel(null);
     queryClient.clear();
     window.localStorage.clear();
     window.sessionStorage.clear();
@@ -37,6 +35,7 @@ describe("dashboard quality workspace", () => {
     await useAuthStore.getState().quickLogin("admin");
     renderAt();
     await ready();
+    expect(screen.queryByLabelText("面包屑导航")).not.toBeInTheDocument();
     expect(screen.getByLabelText("选择产品")).toBeInTheDocument();
     expect(screen.getByLabelText("选择数据源")).toBeInTheDocument();
     expect(screen.getByLabelText("选择历史版本")).toHaveValue("git-latest");

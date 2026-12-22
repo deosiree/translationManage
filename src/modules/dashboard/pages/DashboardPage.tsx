@@ -2,7 +2,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { buildEntriesJumpSearch } from "@/shared/contracts/dashboardJump";
-import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 import { getDashboardPort } from "../adapters";
 import { CompletenessCard } from "../components/CompletenessCard";
 import { CredibilityAndReviewCards } from "../components/CredibilityAndReviewCards";
@@ -17,7 +16,6 @@ export function DashboardPage() {
     source?: DashboardDataSource;
     version?: string;
   };
-  const setSubLabel = useBreadcrumbStore((state) => state.setSubLabel);
   const productId = search.product ?? search.project ?? "prod-develop";
   const source: DashboardDataSource = search.source === "db" ? "db" : "git";
   const [scope, setScope] = useState<DashboardCompletenessScope>("internal_zh");
@@ -29,10 +27,6 @@ export function DashboardPage() {
   });
   const snapshot = snapshotQuery.data;
   useEffect(() => {
-    if (snapshot)
-      setSubLabel(`${snapshot.product.name} · ${source === "git" ? "Git 端" : "DB 端"}`);
-  }, [snapshot, source, setSubLabel]);
-  useEffect(() => {
     if (snapshot && search.version !== snapshot.range?.id) {
       void navigate({
         to: "/dashboard",
@@ -41,7 +35,6 @@ export function DashboardPage() {
       });
     }
   }, [snapshot, search.version, navigate, productId, source]);
-  useEffect(() => () => setSubLabel(null), [setSubLabel]);
   const update = (next: { product?: string; source?: DashboardDataSource; version?: string }) =>
     void navigate({ to: "/dashboard", search: next, replace: true });
   const defaultVersion = (nextSource: DashboardDataSource) =>

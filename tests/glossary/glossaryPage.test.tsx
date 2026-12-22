@@ -47,12 +47,14 @@ describe("modules/glossary 2x2 workspace & UX flow", () => {
     );
 
     expect(await screen.findByText("词条 · 术语沉淀")).toBeInTheDocument();
+    expect(screen.queryByLabelText("面包屑导航")).not.toBeInTheDocument();
     expect(screen.getByText("词条 · 术语质检")).toBeInTheDocument();
     expect(screen.getByText("词元 · 术语沉淀")).toBeInTheDocument();
     expect(screen.getByText("词元 · 术语质检")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /词条 · 术语沉淀/ }));
     expect(await screen.findByText("断路器分闸闭锁")).toBeInTheDocument();
+    expect(screen.queryByLabelText("面包屑导航")).not.toBeInTheDocument();
 
     expect(screen.queryByLabelText("可见范围")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^删除/ })).not.toBeInTheDocument();
