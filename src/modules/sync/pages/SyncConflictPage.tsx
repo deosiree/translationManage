@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { AlertTriangle, ArrowLeft, ChevronDown, ChevronRight, Redo2, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuthStore } from "@/modules/auth";
-import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 import { getSyncPort } from "../adapters";
 import { ConflictTerminalPanel } from "../components/ConflictTerminalPanel";
 import { PullPreviewDialog } from "../components/PullPreviewDialog";
@@ -94,7 +93,6 @@ export function SyncConflictPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
-  const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
 
   const [viewMode, setViewMode] = useState<"entry" | "code">("entry");
   // These controls form a draft. The table changes only after the user applies the filters.
@@ -186,17 +184,6 @@ export function SyncConflictPage() {
       setPreviewOpen(true);
     }
   }, [isPendingPullPreview]);
-
-  useEffect(() => {
-    if (binding) {
-      setSubLabel(`合并冲突（${binding.productName} · ${binding.branch}）`);
-    } else {
-      setSubLabel("合并冲突");
-    }
-    return () => {
-      setSubLabel(null);
-    };
-  }, [binding, setSubLabel]);
 
   useEffect(() => {
     if (!languageMenuOpen) return;

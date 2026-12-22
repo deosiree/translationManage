@@ -1,15 +1,6 @@
-import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import {
-  BookMarked,
-  BookOpen,
-  ChevronRight,
-  FileText,
-  LayoutDashboard,
-  LogOut,
-  Settings,
-} from "lucide-react";
+import { Link, Outlet, useNavigate } from "@tanstack/react-router";
+import { BookMarked, BookOpen, FileText, LayoutDashboard, LogOut, Settings } from "lucide-react";
 import { useAuthStore } from "@/modules/auth";
-import { useBreadcrumbStore } from "./breadcrumbStore";
 
 interface NavItem {
   to: "/dashboard" | "/entries" | "/public-entries" | "/glossary" | "/config";
@@ -27,15 +18,8 @@ const NAV_ITEMS: readonly NavItem[] = [
 
 export function WorkspaceLayout() {
   const navigate = useNavigate();
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
-  const subLabel = useBreadcrumbStore((s) => s.subLabel);
-  const breadcrumbItems = useBreadcrumbStore((s) => s.items);
-  const breadcrumbHidden = useBreadcrumbStore((s) => s.hidden);
-
-  const activeItem = NAV_ITEMS.find((item) => pathname.startsWith(item.to));
-  const currentLabel = activeItem?.label ?? "首页";
 
   async function handleLogout() {
     await logout();
@@ -88,58 +72,6 @@ export function WorkspaceLayout() {
         </aside>
 
         <div className="h-full min-h-0 min-w-0 flex-1 flex flex-col">
-          {!breadcrumbHidden && (
-            <div className="h-10 shrink-0 border-b border-slate-200 bg-white px-6 flex items-center">
-              <nav
-                aria-label="面包屑导航"
-                className="flex items-center gap-1.5 text-xs text-slate-500"
-              >
-                <Link to="/dashboard" className="hover:text-slate-900 transition-colors">
-                  工作台
-                </Link>
-                {breadcrumbItems.length > 0 ? (
-                  breadcrumbItems.map((item, idx) => {
-                    const isLast = idx === breadcrumbItems.length - 1;
-                    const itemKey = `${item.onClick ? "link" : "text"}-${item.label}`;
-                    return (
-                      <span key={itemKey} className="flex items-center gap-1.5">
-                        <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                        {item.onClick && !isLast ? (
-                          <button
-                            type="button"
-                            onClick={item.onClick}
-                            className="text-slate-600 hover:text-blue-600 hover:underline cursor-pointer transition-colors"
-                          >
-                            {item.label}
-                          </button>
-                        ) : (
-                          <span
-                            className={isLast ? "font-medium text-slate-900" : "text-slate-600"}
-                          >
-                            {item.label}
-                          </span>
-                        )}
-                      </span>
-                    );
-                  })
-                ) : (
-                  <>
-                    <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                    <span className={subLabel ? "text-slate-600" : "font-medium text-slate-900"}>
-                      {currentLabel}
-                    </span>
-                    {subLabel && (
-                      <>
-                        <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                        <span className="font-medium text-slate-900">{subLabel}</span>
-                      </>
-                    )}
-                  </>
-                )}
-              </nav>
-            </div>
-          )}
-
           <main className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden p-6">
             <Outlet />
           </main>

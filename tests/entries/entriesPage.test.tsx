@@ -29,7 +29,7 @@ describe("modules/entries workspace UX flow", () => {
     renderEntries();
 
     expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
-    expect(screen.getByLabelText("面包屑导航")).toHaveTextContent("develop");
+    expect(screen.queryByLabelText("面包屑导航")).not.toBeInTheDocument();
 
     // 不得出现已移除的旧入口（Issue #26 收口）
     expect(screen.queryByRole("button", { name: /二级分类管理/ })).not.toBeInTheDocument();

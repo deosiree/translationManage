@@ -1,6 +1,4 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect } from "react";
-import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 import { EntryQaView } from "../components/EntryQaView";
 import { EntrySedimentView } from "../components/EntrySedimentView";
 import { GlossaryOverview } from "../components/GlossaryOverview";
@@ -8,7 +6,7 @@ import { GlossarySubNav } from "../components/GlossarySubNav";
 import { TokenQaView } from "../components/TokenQaView";
 import { TokenSedimentView } from "../components/TokenSedimentView";
 import type { GlossaryViewMode } from "../domain/types";
-import { useGlossaryWorkspace, VIEW_BREADCRUMB_MAP } from "../hooks/useGlossaryWorkspace";
+import { useGlossaryWorkspace } from "../hooks/useGlossaryWorkspace";
 
 export function GlossaryPage() {
   const navigate = useNavigate();
@@ -19,18 +17,7 @@ export function GlossaryPage() {
     onlySelected?: boolean;
   };
   const activeView: GlossaryViewMode = search.view ?? "overview";
-  const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
   const ws = useGlossaryWorkspace();
-
-  useEffect(() => {
-    setSubLabel(VIEW_BREADCRUMB_MAP[activeView]);
-  }, [activeView, setSubLabel]);
-
-  useEffect(() => {
-    return () => {
-      setSubLabel(null);
-    };
-  }, [setSubLabel]);
 
   function handleChangeView(nextView: GlossaryViewMode) {
     void navigate({

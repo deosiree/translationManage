@@ -28,8 +28,7 @@ describe("modules/config environment tab", () => {
 
     fireEvent.click(tabs[tabs.length - 1]);
 
-    const breadcrumb = screen.getByLabelText("面包屑导航");
-    expect(breadcrumb).toHaveTextContent("环境配置");
+    expect(screen.queryByLabelText("面包屑导航")).not.toBeInTheDocument();
 
     const mockSwitch = await screen.findByRole("switch", { name: "启用 Mock 模式" });
     expect(mockSwitch).toHaveAttribute("aria-checked", "true");

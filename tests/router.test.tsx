@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { queryClient } from "@/app/queryClient";
 import { createAppRouter } from "@/app/router";
@@ -25,7 +25,7 @@ describe("app/router guards", () => {
     expect(router.state.location.search.redirect).toBe("/entries");
   });
 
-  it("renders breadcrumb without legacy mock badges on /config workspace", async () => {
+  it("renders /config workspace without breadcrumbs or legacy mock badges", async () => {
     await useAuthStore.getState().quickLogin("admin");
     const router = createAppRouter(createMemoryHistory({ initialEntries: ["/config"] }));
     render(
@@ -35,12 +35,11 @@ describe("app/router guards", () => {
     );
 
     expect(await screen.findByRole("tab", { name: /权限配置/ })).toBeInTheDocument();
-    const breadcrumb = screen.getByLabelText("面包屑导航");
-    expect(breadcrumb).toHaveTextContent("工作台");
-    expect(breadcrumb).toHaveTextContent("配置管理");
-    expect(breadcrumb).toHaveTextContent("权限配置");
+    expect(screen.queryByLabelText("面包屑导航")).not.toBeInTheDocument();
     expect(screen.queryByText("重置 Mock 数据")).not.toBeInTheDocument();
     expect(screen.queryByText(/底座预览/)).not.toBeInTheDocument();
+    const navLinks = screen.getByLabelText("主功能导航").querySelectorAll("a");
+    expect(navLinks[4]).toHaveClass("active");
     expect(screen.getByLabelText("主功能导航").parentElement).toHaveClass("w-[120px]");
     expect(screen.getByRole("main")).toHaveClass("min-h-0", "overflow-hidden");
   });
@@ -54,13 +53,11 @@ describe("app/router guards", () => {
       </QueryClientProvider>
     );
 
-    expect(await screen.findByLabelText("面包屑导航")).toHaveTextContent("首页");
-    expect(router.state.location.pathname).toBe("/dashboard");
-    const breadcrumb = screen.getByLabelText("面包屑导航");
-    expect(breadcrumb).toHaveTextContent("工作台");
-    expect(breadcrumb).toHaveTextContent("首页");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/dashboard"));
+    expect(screen.queryByLabelText("面包屑导航")).not.toBeInTheDocument();
     const navLinks = screen.getByLabelText("主功能导航").querySelectorAll("a");
     expect(navLinks[0]?.textContent).toBe("首页");
+    expect(navLinks[0]).toHaveClass("active");
     expect(navLinks[1]?.textContent).toBe("词条管理");
     expect(screen.queryByRole("link", { name: "同步管理" })).not.toBeInTheDocument();
   });

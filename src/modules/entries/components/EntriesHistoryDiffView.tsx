@@ -1,7 +1,7 @@
 import { Download, GitBranch } from "lucide-react";
 import { useMemo } from "react";
-import type { ConflictFileGroup, ConflictResolution } from "@/shared/contracts/workspace";
-import type { EntriesHistoryDiffResult } from "../domain/port";
+import type { ConflictFileGroup } from "@/shared/contracts/workspace";
+import type { EntriesHistoryDiffItem, EntriesHistoryDiffResult } from "../domain/port";
 import { EntriesConflictView } from "./EntriesConflictView";
 
 interface EntriesHistoryDiffViewProps {
@@ -9,14 +9,8 @@ interface EntriesHistoryDiffViewProps {
   moduleName: string | null;
   diff: EntriesHistoryDiffResult | null;
   loading?: boolean;
-  busy?: boolean;
   onBack?: () => void;
   onSelectCommit: (commitHash: string) => void;
-  onResolveItem: (itemId: string, resolution: Exclude<ConflictResolution, "unresolved">) => void;
-  onResolveItems: (
-    itemIds: readonly string[],
-    resolution: Exclude<ConflictResolution, "unresolved">
-  ) => void;
   onPush: () => void;
   pushBusy?: boolean;
 }
@@ -27,11 +21,12 @@ const CHANGE_TYPE_LABELS = {
   deleted: "删除",
 } as const;
 
-const RESOLUTION_LABELS: Record<ConflictResolution, string> = {
-  unresolved: "未解决",
-  git: "已选 Git",
-  db: "已选 DB",
-};
+function historyChangeLabel(item: EntriesHistoryDiffItem): string {
+  if (item.isConflict && (item.resolution ?? "unresolved") === "unresolved") {
+    return "冲突";
+  }
+  return CHANGE_TYPE_LABELS[item.changeType];
+}
 
 function escapeCsvCell(value: string): string {
   const needsQuote = /[",\r\n]/.test(value);
@@ -53,7 +48,6 @@ function downloadDiffCsv(diff: EntriesHistoryDiffResult) {
   ];
   const lines = [header.map(escapeCsvCell).join(",")];
   for (const row of diff.items) {
-    const resolution = row.resolution ?? "unresolved";
     lines.push(
       [
         row.sourceText || row.key,
@@ -63,7 +57,7 @@ function downloadDiffCsv(diff: EntriesHistoryDiffResult) {
         row.entrySource || row.moduleName,
         row.lang || row.language,
         row.baseTranslation || "-",
-        `${CHANGE_TYPE_LABELS[row.changeType]} / ${RESOLUTION_LABELS[resolution]}`,
+        historyChangeLabel(row),
         row.currentTranslation || "-",
       ]
         .map(escapeCsvCell)
@@ -84,11 +78,8 @@ export function EntriesHistoryDiffView({
   moduleName,
   diff,
   loading = false,
-  busy = false,
   onBack,
   onSelectCommit,
-  onResolveItem,
-  onResolveItems,
   onPush,
   pushBusy = false,
 }: EntriesHistoryDiffViewProps) {
@@ -120,15 +111,24 @@ export function EntriesHistoryDiffView({
         dbValue: item.currentTranslation || "-",
         resolution: item.resolution ?? "unresolved",
         changeType: item.changeType,
+        isConflict: item.isConflict,
       });
     }
     return [...byModule.values()].map((group) => ({
       ...group,
-      unresolvedCount: group.items.filter((item) => item.resolution === "unresolved").length,
+      unresolvedCount: group.items.filter(
+        (item) => item.isConflict && item.resolution === "unresolved"
+      ).length,
     }));
   }, [diff]);
 
   const isGitBound = loading ? true : (diff?.isGitBound ?? false);
+  const canPush = Boolean(
+    diff?.isGitBound &&
+      diff.unresolvedConflictCount === 0 &&
+      diff.aheadCount > 0 &&
+      diff.items.length > 0
+  );
 
   const headerActions = diff?.isGitBound ? (
     <>
@@ -162,7 +162,7 @@ export function EntriesHistoryDiffView({
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
         >
           <Download className="h-3.5 w-3.5" />
-          <span>导出差异</span>
+          <span>导出</span>
         </button>
       )}
     </>
@@ -176,18 +176,11 @@ export function EntriesHistoryDiffView({
       isGitBound={isGitBound}
       groups={groups}
       loading={loading}
-      busy={busy}
       onBack={onBack}
       headerActions={headerActions}
+      pushVisible={canPush}
       onPush={onPush}
       pushBusy={pushBusy}
-      onResolveItem={(_fileId, entryId, _lang, resolution) => onResolveItem(entryId, resolution)}
-      onResolveItems={(targets, resolution) =>
-        onResolveItems(
-          targets.map((target) => target.entryId),
-          resolution
-        )
-      }
     />
   );
 }

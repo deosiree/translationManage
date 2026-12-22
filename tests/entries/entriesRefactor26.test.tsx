@@ -33,6 +33,7 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     await useAuthStore.getState().quickLogin("admin");
     renderEntries();
     expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.queryByLabelText("面包屑导航")).not.toBeInTheDocument();
 
     // 涵盖 冲突 / 已修改 / 已同步 / 未绑定 四种产品状态及模块状态（仅显示 Icon，无文字与数量）
     for (const [testId, expectedStatus] of [
@@ -275,7 +276,7 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     fireEvent.click(screen.getByRole("button", { name: "查询" }));
     expect(await screen.findByText(/第 1 \/ 11 页，共 201 条/)).toBeInTheDocument();
 
-    // 切换到历史版本比对模式：复用冲突解决页面结构，隐藏面包屑并在顶部提供「后退」
+    // 切换到历史版本比对模式：复用冲突解决页面结构，无全局面包屑并在顶部提供「后退」
     fireEvent.click(screen.getByRole("button", { name: "历史版本比对" }));
     const historyView = await screen.findByRole("region", { name: "历史版本比对视图" });
     expect(historyView).toBeInTheDocument();
@@ -288,27 +289,82 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     const historyHeaders = Array.from(historyView.querySelectorAll("thead th")).map((th) =>
       th.textContent?.trim()
     );
-    expect(historyHeaders).toEqual([
-      "词条",
-      "Tag",
-      "Comment",
-      "词条来源",
-      "语种",
-      "Git 端翻译",
-      "变更",
-      "DB 端翻译",
-      "操作",
-    ]);
+    expect(historyHeaders).toEqual(["词条", "Comment", "语种", "Git 端翻译", "变更", "DB 端翻译"]);
+    expect(
+      within(historyView).queryByRole("columnheader", { name: "Tag" })
+    ).not.toBeInTheDocument();
+    expect(
+      within(historyView).queryByRole("columnheader", { name: "词条来源" })
+    ).not.toBeInTheDocument();
+    // 标题旁不重复显示产品名
+    expect(historyView.querySelector("span.font-semibold.text-slate-800")).toBeNull();
     expect(
       within(historyView).queryByRole("columnheader", { name: "基线翻译" })
     ).not.toBeInTheDocument();
     expect(
       within(historyView).queryByRole("columnheader", { name: "当前翻译" })
     ).not.toBeInTheDocument();
+    // 历史版本比对为只读 diff 视图：无操作列、无行级/整表决策按钮、无冲突摘要 tag
+    expect(
+      within(historyView).queryByRole("columnheader", { name: "操作" })
+    ).not.toBeInTheDocument();
+    expect(
+      within(historyView).queryByRole("button", { name: /用 Git|用 DB/ })
+    ).not.toBeInTheDocument();
+    expect(within(historyView).queryByTestId("conflict-table-summary")).not.toBeInTheDocument();
+    expect(within(historyView).queryByTestId("history-table-summary")).not.toBeInTheDocument();
     const historySearchForm = within(historyView).getByRole("form", { name: "冲突查询区" });
-    expect(within(historySearchForm).getByRole("combobox", { name: "变更" })).toBeInTheDocument();
+    // 默认只显示 词条/语种/翻译 三个条件
+    expect(within(historySearchForm).getByLabelText("词条")).toBeInTheDocument();
+    expect(within(historySearchForm).getByRole("combobox", { name: "语种" })).toBeInTheDocument();
+    expect(within(historySearchForm).getByLabelText("翻译")).toBeInTheDocument();
+    expect(
+      within(historySearchForm).queryByRole("combobox", { name: "变更" })
+    ).not.toBeInTheDocument();
+    expect(
+      within(historySearchForm).queryByRole("combobox", { name: "词条来源" })
+    ).not.toBeInTheDocument();
+    expect(within(historySearchForm).queryByLabelText("Tag")).not.toBeInTheDocument();
+    expect(within(historySearchForm).queryByLabelText("Comment")).not.toBeInTheDocument();
+    // 条件设置默认勾选 词条/语种/翻译，开启「变更」后出现变更筛选
+    fireEvent.click(within(historyView).getByRole("button", { name: "条件设置" }));
+    for (const label of ["词条", "语种", "翻译"]) {
+      expect(within(historyView).getByRole("checkbox", { name: label })).toBeChecked();
+    }
+    for (const label of ["词条来源", "Tag", "Comment", "变更"]) {
+      expect(within(historyView).getByRole("checkbox", { name: label })).not.toBeChecked();
+    }
+    fireEvent.click(within(historyView).getByRole("checkbox", { name: "变更" }));
+    fireEvent.click(within(historyView).getByRole("button", { name: "条件设置" }));
+    const historyChangeCombo = within(historySearchForm).getByRole("combobox", { name: "变更" });
+    expect(historyChangeCombo).toBeInTheDocument();
+    fireEvent.click(historyChangeCombo);
+    const historyChangeListbox = await within(historySearchForm).findByRole("listbox", {
+      name: "变更选项",
+    });
+    expect(
+      within(historyChangeListbox)
+        .getAllByRole("option")
+        .map((option) => option.textContent?.trim())
+    ).toEqual(["冲突", "新增", "修改", "删除"]);
     expect(within(historyView).getByLabelText("选择历史基线 Commit")).toBeInTheDocument();
-    expect(within(historyView).getByRole("button", { name: "导出差异" })).toBeInTheDocument();
+    expect(within(historyView).getByRole("button", { name: "导出" })).toBeInTheDocument();
+    expect(within(historyView).queryByRole("button", { name: "导出差异" })).not.toBeInTheDocument();
+    // 列设置默认勾选六列，可切换显示 Tag / 词条来源
+    fireEvent.click(within(historyView).getByRole("button", { name: "列设置" }));
+    for (const label of ["词条", "Comment", "语种", "Git 端翻译", "变更", "DB 端翻译"]) {
+      expect(within(historyView).getByRole("checkbox", { name: label })).toBeChecked();
+    }
+    for (const label of ["Tag", "词条来源"]) {
+      expect(within(historyView).getByRole("checkbox", { name: label })).not.toBeChecked();
+    }
+    fireEvent.click(within(historyView).getByRole("checkbox", { name: "Tag" }));
+    fireEvent.click(within(historyView).getByRole("checkbox", { name: "词条来源" }));
+    expect(within(historyView).getByRole("columnheader", { name: "Tag" })).toBeInTheDocument();
+    expect(within(historyView).getByRole("columnheader", { name: "词条来源" })).toBeInTheDocument();
+    fireEvent.click(within(historyView).getByRole("checkbox", { name: "Tag" }));
+    fireEvent.click(within(historyView).getByRole("checkbox", { name: "词条来源" }));
+    fireEvent.click(within(historyView).getByRole("button", { name: "列设置" }));
     expect(screen.queryByText(/译文|词条\s*Key/)).not.toBeInTheDocument();
 
     fireEvent.contextMenu(screen.getByRole("button", { name: "通用平台部" }));
@@ -318,7 +374,7 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     fireEvent.click(within(historyView).getByRole("button", { name: "后退" }));
     expect(await screen.findByRole("group", { name: "Git 组" })).toBeInTheDocument();
     expect(await screen.findByText(/第 1 \/ 11 页，共 201 条/)).toBeInTheDocument();
-    expect(screen.getByLabelText("面包屑导航")).toBeInTheDocument();
+    expect(screen.queryByLabelText("面包屑导航")).not.toBeInTheDocument();
 
     // 切换到极简冲突解决模式（单表 + 查询区 + 顶部后退）
     fireEvent.click(screen.getByRole("button", { name: "冲突" }));
@@ -340,22 +396,48 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     );
     expect(conflictHeaders).toEqual([
       "词条",
-      "Tag",
       "Comment",
-      "词条来源",
       "语种",
       "Git 端翻译",
       "变更",
       "DB 端翻译",
       "操作",
     ]);
+    expect(
+      within(conflictView).queryByRole("columnheader", { name: "Tag" })
+    ).not.toBeInTheDocument();
+    expect(
+      within(conflictView).queryByRole("columnheader", { name: "词条来源" })
+    ).not.toBeInTheDocument();
+    expect(conflictView.querySelector("span.font-semibold.text-slate-800")).toBeNull();
+    // 词条列不再显示 Key 副标题
+    expect(within(conflictView).queryByText("alarm.device.offline.0001")).not.toBeInTheDocument();
     expect(within(conflictView).queryByText(/译文|词条\s*Key/)).not.toBeInTheDocument();
 
     expect(screen.getByTestId("conflict-table-summary")).toHaveTextContent("共 6 条 · 未解决 6 条");
 
-    // 查询区筛选：使用可输入多选下拉框输入 "alarm" 过滤并选中 alarm_panel.ts，筛选出 3 条
+    // 查询区默认只显示 词条/语种/翻译；通过条件设置开启 词条来源 与 变更
     const conflictSearchForm = within(conflictView).getByRole("form", { name: "冲突查询区" });
     expect(conflictSearchForm.querySelectorAll("select")).toHaveLength(0);
+    expect(within(conflictSearchForm).getByLabelText("词条")).toBeInTheDocument();
+    expect(within(conflictSearchForm).getByRole("combobox", { name: "语种" })).toBeInTheDocument();
+    expect(within(conflictSearchForm).getByLabelText("翻译")).toBeInTheDocument();
+    expect(
+      within(conflictSearchForm).queryByRole("combobox", { name: "词条来源" })
+    ).not.toBeInTheDocument();
+    expect(
+      within(conflictSearchForm).queryByRole("combobox", { name: "变更" })
+    ).not.toBeInTheDocument();
+    fireEvent.click(within(conflictView).getByRole("button", { name: "条件设置" }));
+    for (const label of ["词条", "语种", "翻译"]) {
+      expect(within(conflictView).getByRole("checkbox", { name: label })).toBeChecked();
+    }
+    for (const label of ["词条来源", "Tag", "Comment", "变更"]) {
+      expect(within(conflictView).getByRole("checkbox", { name: label })).not.toBeChecked();
+    }
+    fireEvent.click(within(conflictView).getByRole("checkbox", { name: "词条来源" }));
+    fireEvent.click(within(conflictView).getByRole("checkbox", { name: "变更" }));
+    fireEvent.click(within(conflictView).getByRole("button", { name: "条件设置" }));
     expect(within(conflictSearchForm).getByRole("combobox", { name: "变更" })).toBeInTheDocument();
     const sourceCombo = within(conflictSearchForm).getByRole("combobox", { name: "词条来源" });
     fireEvent.click(sourceCombo);
@@ -408,55 +490,168 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     // 通过顶部「后退」按钮回到词条表格
     fireEvent.click(within(conflictView).getByRole("button", { name: "后退" }));
     expect(await screen.findByRole("group", { name: "Git 组" })).toBeInTheDocument();
-    expect(screen.getByLabelText("面包屑导航")).toBeInTheDocument();
+    expect(screen.queryByLabelText("面包屑导航")).not.toBeInTheDocument();
   }, 15000);
 
-  it("AC-10: history diff supports row/batch resolution and shows push button only when all resolved", async () => {
+  it("AC-10: history diff is read-only, reflects conflict resolution state, and shows push only when resolved", async () => {
     await useAuthStore.getState().quickLogin("admin");
     renderEntries();
     expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "历史版本比对" }));
     const historyView = await screen.findByRole("region", { name: "历史版本比对视图" });
-    expect(await within(historyView).findByTestId("history-table-summary")).toHaveTextContent(
-      "共 6 条 · 未解决 6 条"
-    );
+    expect(
+      await within(historyView).findByRole("columnheader", { name: "词条" })
+    ).toBeInTheDocument();
+
+    // 初始：未解决冲突行显示「冲突」，非冲突行显示 diff 类型；只读视图无决策按钮、无摘要 tag、无推送
+    expect(historyView.querySelectorAll('tbody tr[data-change="conflict"]')).toHaveLength(3);
+    expect(historyView.querySelectorAll('tbody tr[data-change="modified"]')).toHaveLength(3);
+    expect(
+      within(historyView).queryByRole("columnheader", { name: "操作" })
+    ).not.toBeInTheDocument();
+    expect(
+      within(historyView).queryByRole("button", { name: /用 Git|用 DB/ })
+    ).not.toBeInTheDocument();
+    expect(within(historyView).queryByTestId("conflict-table-summary")).not.toBeInTheDocument();
+    expect(within(historyView).queryByTestId("history-table-summary")).not.toBeInTheDocument();
     expect(within(historyView).queryByRole("button", { name: "推送" })).not.toBeInTheDocument();
 
-    // 行级决策后仍有未解决项，不显示推送按钮
-    const rowGitButtons = within(historyView).getAllByRole("button", {
-      name: /^词条 .+ 用 Git$/,
+    // 历史查询区默认不显示「变更」，通过条件设置开启后支持 冲突/新增/修改/删除 筛选
+    const historyForm = within(historyView).getByRole("form", { name: "冲突查询区" });
+    expect(within(historyForm).queryByRole("combobox", { name: "变更" })).not.toBeInTheDocument();
+    fireEvent.click(within(historyView).getByRole("button", { name: "条件设置" }));
+    fireEvent.click(within(historyView).getByRole("checkbox", { name: "变更" }));
+    fireEvent.click(within(historyView).getByRole("button", { name: "条件设置" }));
+    const historyChangeCombo = within(historyForm).getByRole("combobox", { name: "变更" });
+    fireEvent.click(historyChangeCombo);
+    const historyChangeListbox = await within(historyForm).findByRole("listbox", {
+      name: "变更选项",
     });
-    expect(rowGitButtons).toHaveLength(6);
-    const firstGitButton = rowGitButtons[0];
-    if (firstGitButton) fireEvent.click(firstGitButton);
+    fireEvent.click(within(historyChangeListbox).getByRole("option", { name: "冲突" }));
+    fireEvent.click(within(historyForm).getByRole("button", { name: "查询" }));
     await waitFor(() => {
-      expect(within(historyView).getByTestId("history-table-summary")).toHaveTextContent(
+      expect(historyView.querySelectorAll("tbody tr")).toHaveLength(3);
+    });
+    fireEvent.click(within(historyForm).getByRole("button", { name: "重置" }));
+    await waitFor(() => {
+      expect(historyView.querySelectorAll("tbody tr")).toHaveLength(6);
+    });
+
+    // 冲突解决动作只在冲突解决视图完成：0001 用 Git（历史行消失）、0006 用 DB（显示新增）、0005 用 DB（显示修改）
+    fireEvent.click(within(historyView).getByRole("button", { name: "后退" }));
+    await screen.findByRole("group", { name: "Git 组" });
+    fireEvent.click(screen.getByRole("button", { name: "冲突" }));
+    const conflictView = await screen.findByRole("region", { name: "冲突解决视图" });
+    expect(await within(conflictView).findByTestId("conflict-table-summary")).toHaveTextContent(
+      "共 6 条 · 未解决 6 条"
+    );
+
+    fireEvent.click(
+      within(conflictView).getByRole("button", {
+        name: "词条 alarm.device.offline.0001 (en) 用 Git",
+      })
+    );
+    await waitFor(() => {
+      expect(within(conflictView).getByTestId("conflict-table-summary")).toHaveTextContent(
         "共 6 条 · 未解决 5 条"
       );
     });
-    expect(within(historyView).queryByRole("button", { name: "推送" })).not.toBeInTheDocument();
-
-    // 整表批量用 Git，全部解决后顶部出现「推送」按钮
-    fireEvent.click(within(historyView).getByRole("button", { name: "当前表格批量用 Git" }));
+    fireEvent.click(
+      within(conflictView).getByRole("button", {
+        name: "词条 alarm.device.offline.0006 (ru) 用 DB",
+      })
+    );
     await waitFor(() => {
-      expect(within(historyView).getByTestId("history-table-summary")).toHaveTextContent(
+      expect(within(conflictView).getByTestId("conflict-table-summary")).toHaveTextContent(
+        "共 6 条 · 未解决 4 条"
+      );
+    });
+    fireEvent.click(
+      within(conflictView).getByRole("button", {
+        name: "词条 common.action.confirm.0005 (en) 用 DB",
+      })
+    );
+    await waitFor(() => {
+      expect(within(conflictView).getByTestId("conflict-table-summary")).toHaveTextContent(
+        "共 6 条 · 未解决 3 条"
+      );
+    });
+
+    // 尚有未解决冲突：历史视图显示真实 diff 状态，但隐藏推送按钮
+    fireEvent.click(within(conflictView).getByRole("button", { name: "后退" }));
+    await screen.findByRole("group", { name: "Git 组" });
+    fireEvent.click(screen.getByRole("button", { name: "历史版本比对" }));
+    const partialHistoryView = await screen.findByRole("region", { name: "历史版本比对视图" });
+    await waitFor(() => {
+      expect(partialHistoryView.querySelectorAll("tbody tr")).toHaveLength(5);
+    });
+    expect(
+      partialHistoryView.querySelector('tbody tr[data-entry-key="alarm.device.offline.0001"]')
+    ).toBeNull();
+    const addedRow = partialHistoryView.querySelector(
+      'tbody tr[data-entry-key="alarm.device.offline.0006"]'
+    );
+    expect(addedRow).not.toBeNull();
+    expect(addedRow).toHaveAttribute("data-change", "added");
+    expect(addedRow?.textContent).toContain("新增");
+    expect(addedRow?.textContent).not.toContain("冲突");
+    const modifiedRow = partialHistoryView.querySelector(
+      'tbody tr[data-entry-key="common.action.confirm.0005"]'
+    );
+    expect(modifiedRow).not.toBeNull();
+    expect(modifiedRow).toHaveAttribute("data-change", "modified");
+    expect(modifiedRow?.textContent).toContain("修改");
+    expect(modifiedRow?.textContent).not.toContain("冲突");
+    expect(within(partialHistoryView).queryByText("冲突")).not.toBeInTheDocument();
+    expect(
+      within(partialHistoryView).queryByRole("button", { name: "推送" })
+    ).not.toBeInTheDocument();
+
+    // 回到冲突视图解决剩余 3 条冲突，全部解决后历史视图出现「推送」按钮
+    fireEvent.click(within(partialHistoryView).getByRole("button", { name: "后退" }));
+    await screen.findByRole("group", { name: "Git 组" });
+    fireEvent.click(screen.getByRole("button", { name: "冲突" }));
+    const conflictViewAgain = await screen.findByRole("region", { name: "冲突解决视图" });
+    expect(
+      await within(conflictViewAgain).findByTestId("conflict-table-summary")
+    ).toHaveTextContent("共 6 条 · 未解决 3 条");
+    for (const buttonName of [
+      "词条 alarm.device.offline.0011 (es) 用 Git",
+      "词条 common.action.confirm.0010 (fr) 用 Git",
+      "词条 common.action.confirm.0015 (zh) 用 Git",
+    ]) {
+      fireEvent.click(within(conflictViewAgain).getByRole("button", { name: buttonName }));
+    }
+    await waitFor(() => {
+      expect(within(conflictViewAgain).getByTestId("conflict-table-summary")).toHaveTextContent(
         "共 6 条 · 已全部解决"
       );
     });
-    const pushBtn = await within(historyView).findByRole("button", { name: "推送" });
-    expect(pushBtn).toHaveClass("border-blue-300", "bg-blue-50", "text-blue-700");
 
-    // 推送后提示成功，并清空当前产品的历史解决状态
+    fireEvent.click(within(conflictViewAgain).getByRole("button", { name: "后退" }));
+    await screen.findByRole("group", { name: "Git 组" });
+    fireEvent.click(screen.getByRole("button", { name: "历史版本比对" }));
+    const readyHistoryView = await screen.findByRole("region", { name: "历史版本比对视图" });
+    const pushBtn = await within(readyHistoryView).findByRole("button", { name: "推送" });
+    expect(pushBtn).toHaveClass("border-blue-300", "bg-blue-50", "text-blue-700");
+    expect(readyHistoryView.querySelectorAll("tbody tr")).toHaveLength(5);
+    expect(within(readyHistoryView).queryByText("冲突")).not.toBeInTheDocument();
+
+    // 推送后提示成功，按钮隐藏，历史 diff 状态保持真实结果
     fireEvent.click(pushBtn);
-    expect(await screen.findByText(/已推送产品「develop」历史版本比对决策/)).toBeInTheDocument();
+    expect(await screen.findByText(/已推送产品「develop」历史版本比对结果/)).toBeInTheDocument();
     await waitFor(() => {
-      expect(within(historyView).getByTestId("history-table-summary")).toHaveTextContent(
-        "共 6 条 · 未解决 6 条"
-      );
-      expect(within(historyView).queryByRole("button", { name: "推送" })).not.toBeInTheDocument();
+      expect(
+        within(readyHistoryView).queryByRole("button", { name: "推送" })
+      ).not.toBeInTheDocument();
     });
-  }, 15000);
+    expect(readyHistoryView.querySelectorAll("tbody tr")).toHaveLength(5);
+    expect(
+      readyHistoryView.querySelector('tbody tr[data-entry-key="alarm.device.offline.0006"]')
+    ).toHaveAttribute("data-change", "added");
+    expect(within(readyHistoryView).queryByText("冲突")).not.toBeInTheDocument();
+  }, 20000);
 
   it("AC-8: dynamically shows/hides Git actions with 200ms scale-fade motion and enforces AntD blue-white SOP", async () => {
     await useAuthStore.getState().quickLogin("admin");
@@ -646,10 +841,14 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     fireEvent.click(screen.getByRole("button", { name: "查询" }));
     expect(await screen.findByText(/共 1 条/)).toBeInTheDocument();
 
-    // 冲突解决查询区同样使用 PatternSearchInput
+    // 冲突解决查询区同样使用 PatternSearchInput（Tag 默认隐藏，先通过条件设置开启）
     fireEvent.click(screen.getByRole("button", { name: "冲突" }));
     const conflictView = await screen.findByRole("region", { name: "冲突解决视图" });
     const conflictForm = within(conflictView).getByRole("form", { name: "冲突查询区" });
+    expect(within(conflictForm).queryByLabelText("Tag")).not.toBeInTheDocument();
+    fireEvent.click(within(conflictView).getByRole("button", { name: "条件设置" }));
+    fireEvent.click(within(conflictView).getByRole("checkbox", { name: "Tag" }));
+    fireEvent.click(within(conflictView).getByRole("button", { name: "条件设置" }));
     fireEvent.click(within(conflictForm).getByRole("button", { name: "Tag 使用正则表达式" }));
     fireEvent.change(within(conflictForm).getByLabelText("Tag"), {
       target: { value: "^alarm$" },
