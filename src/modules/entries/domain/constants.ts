@@ -158,8 +158,8 @@ export const PRETRANSLATE_SOURCES: readonly {
   { id: "combo", label: "基于组合", hint: "自定义或配置管理的组合方案" },
   {
     id: "ai_rag",
-    label: "基于 AI（RAG）",
-    hint: "检索未归档术语/词元/禁译词/comment 与配置中心样式规则，拼上下文交 LLM 生成，仅写本地草稿",
+    label: "基于 AI（网页协作）",
+    hint: "全链路方案选型与成本权衡（5 步递进演示）+ 6,542 条确定性清洗校验工作台",
   },
 ];
 
