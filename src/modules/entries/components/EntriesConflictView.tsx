@@ -1,4 +1,12 @@
-import { ArrowLeft, CheckCircle2, GitMerge, History, UploadCloud } from "lucide-react";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Columns3,
+  GitMerge,
+  History,
+  SlidersHorizontal,
+  UploadCloud,
+} from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useMemo, useState } from "react";
 import {
   type ConflictChangeType,
@@ -48,6 +56,76 @@ interface EntriesConflictViewProps {
 
 type ConflictTextField = "entry" | "tag" | "comment" | "translation";
 type HistoryChangeFilter = "conflict" | ConflictChangeType;
+type ConflictFilterFieldKey =
+  "entry" | "entrySource" | "lang" | "tag" | "comment" | "translation" | "change";
+
+interface ConflictFilterFieldDef {
+  key: ConflictFilterFieldKey;
+  label: string;
+  defaultVisible: boolean;
+}
+
+const CONFLICT_FILTER_FIELD_DEFS: readonly ConflictFilterFieldDef[] = [
+  { key: "entry", label: "词条", defaultVisible: true },
+  { key: "entrySource", label: "词条来源", defaultVisible: false },
+  { key: "lang", label: "语种", defaultVisible: true },
+  { key: "tag", label: "Tag", defaultVisible: false },
+  { key: "comment", label: "Comment", defaultVisible: false },
+  { key: "translation", label: "翻译", defaultVisible: true },
+  { key: "change", label: "变更", defaultVisible: false },
+];
+
+const DEFAULT_VISIBLE_CONFLICT_FILTERS: readonly ConflictFilterFieldKey[] =
+  CONFLICT_FILTER_FIELD_DEFS.filter((def) => def.defaultVisible).map((def) => def.key);
+
+type ConflictTableColumnKey =
+  "entry" | "tag" | "comment" | "entrySource" | "lang" | "gitValue" | "change" | "dbValue";
+
+interface ConflictTableColumnDef {
+  key: ConflictTableColumnKey;
+  label: string;
+  defaultVisible: boolean;
+  headerClassName: string;
+}
+
+const CONFLICT_TABLE_COLUMN_DEFS: readonly ConflictTableColumnDef[] = [
+  {
+    key: "entry",
+    label: "词条",
+    defaultVisible: true,
+    headerClassName: "py-2.5 px-4 min-w-[200px]",
+  },
+  { key: "tag", label: "Tag", defaultVisible: false, headerClassName: "py-2.5 px-3 w-24" },
+  {
+    key: "comment",
+    label: "Comment",
+    defaultVisible: true,
+    headerClassName: "py-2.5 px-3 min-w-[140px]",
+  },
+  {
+    key: "entrySource",
+    label: "词条来源",
+    defaultVisible: false,
+    headerClassName: "py-2.5 px-3 min-w-[130px]",
+  },
+  { key: "lang", label: "语种", defaultVisible: true, headerClassName: "py-2.5 px-3 w-20" },
+  {
+    key: "gitValue",
+    label: "Git 端翻译",
+    defaultVisible: true,
+    headerClassName: "py-2.5 px-3 min-w-[210px]",
+  },
+  { key: "change", label: "变更", defaultVisible: true, headerClassName: "py-2.5 px-3 w-28" },
+  {
+    key: "dbValue",
+    label: "DB 端翻译",
+    defaultVisible: true,
+    headerClassName: "py-2.5 px-3 min-w-[210px]",
+  },
+];
+
+const DEFAULT_VISIBLE_CONFLICT_COLUMNS: readonly ConflictTableColumnKey[] =
+  CONFLICT_TABLE_COLUMN_DEFS.filter((def) => def.defaultVisible).map((def) => def.key);
 
 interface ConflictFilterState {
   entry: string;
@@ -149,8 +227,35 @@ export function EntriesConflictView({
 }: EntriesConflictViewProps) {
   const [draftFilter, setDraftFilter] = useState<ConflictFilterState>(EMPTY_FILTER);
   const [appliedFilter, setAppliedFilter] = useState<ConflictFilterState>(EMPTY_FILTER);
+  const [visibleFilters, setVisibleFilters] = useState<ConflictFilterFieldKey[]>(() => [
+    ...DEFAULT_VISIBLE_CONFLICT_FILTERS,
+  ]);
+  const [visibleColumns, setVisibleColumns] = useState<ConflictTableColumnKey[]>(() => [
+    ...DEFAULT_VISIBLE_CONFLICT_COLUMNS,
+  ]);
+  const [filterPrefsOpen, setFilterPrefsOpen] = useState(false);
+  const [colsOpen, setColsOpen] = useState(false);
   const idPrefix = useId();
   const isHistory = mode === "history";
+  const visibleFilterSet = useMemo(() => new Set(visibleFilters), [visibleFilters]);
+  const visibleColumnSet = useMemo(() => new Set(visibleColumns), [visibleColumns]);
+  const visibleTableColumns = useMemo(
+    () => CONFLICT_TABLE_COLUMN_DEFS.filter((def) => visibleColumnSet.has(def.key)),
+    [visibleColumnSet]
+  );
+  const totalColumnCount = visibleTableColumns.length + (isHistory ? 0 : 1);
+
+  function toggleFilterField(key: ConflictFilterFieldKey) {
+    setVisibleFilters((previous) =>
+      previous.includes(key) ? previous.filter((item) => item !== key) : [...previous, key]
+    );
+  }
+
+  function toggleColumn(key: ConflictTableColumnKey) {
+    setVisibleColumns((previous) =>
+      previous.includes(key) ? previous.filter((item) => item !== key) : [...previous, key]
+    );
+  }
 
   function updateFieldOptions(field: ConflictTextField, next: TextSearchOptions) {
     const hasAny = Boolean(next.caseSensitive || next.wholeWord || next.useRegex);
@@ -314,11 +419,37 @@ export function EntriesConflictView({
             </button>
           )}
           <span className="text-sm font-semibold text-slate-900">{viewTitle}</span>
-          <span className="font-semibold text-slate-800">{scopeLabel}</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {headerActions}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setColsOpen((value) => !value)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-blue-400 hover:text-blue-600 cursor-pointer"
+            >
+              <Columns3 className="h-3.5 w-3.5" />
+              <span>列设置</span>
+            </button>
+            {colsOpen && (
+              <div className="absolute right-0 top-full mt-1.5 z-30 w-52 rounded-xl border border-slate-200 bg-white p-2.5 shadow-lg space-y-1">
+                {CONFLICT_TABLE_COLUMN_DEFS.map((def) => (
+                  <label
+                    key={def.key}
+                    className="flex items-center gap-2 text-xs text-slate-700 py-0.5 cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={visibleColumnSet.has(def.key)}
+                      onChange={() => toggleColumn(def.key)}
+                    />
+                    <span>{def.label}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
           {isHistory && onPush && (
             <GitActionButton
               visible={pushVisible}
@@ -374,126 +505,167 @@ export function EntriesConflictView({
             onSubmit={handleSearch}
             className="shrink-0 rounded-xl border border-slate-200 bg-white p-3.5 space-y-3"
           >
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5 text-xs">
-              <div className="flex flex-col gap-1">
-                <label htmlFor={`${idPrefix}-entry`} className="text-slate-600 font-medium">
-                  词条
-                </label>
-                <PatternSearchInput
-                  id={`${idPrefix}-entry`}
-                  ariaLabel="词条"
-                  placeholder="搜索词条或 Key"
-                  value={draftFilter.entry}
-                  options={draftFilter.fieldOptions.entry}
-                  onChange={(value) => setDraftFilter({ ...draftFilter, entry: value })}
-                  onOptionsChange={(opts) => updateFieldOptions("entry", opts)}
-                  clearable
-                />
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <span className="text-slate-600 font-medium">词条来源</span>
-                <TagMultiSelect
-                  ariaLabel="词条来源"
-                  options={sourceOptions}
-                  value={draftFilter.entrySources}
-                  onChange={(next) => setDraftFilter({ ...draftFilter, entrySources: next })}
-                  placeholder="全部来源（可输入多选）"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <span className="text-slate-600 font-medium">语种</span>
-                <TagMultiSelect
-                  ariaLabel="语种"
-                  options={LANG_MULTI_OPTIONS}
-                  value={draftFilter.langs}
-                  onChange={(next) => setDraftFilter({ ...draftFilter, langs: next })}
-                  placeholder="全部语种（可输入多选）"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor={`${idPrefix}-tag`} className="text-slate-600 font-medium">
-                  Tag
-                </label>
-                <PatternSearchInput
-                  id={`${idPrefix}-tag`}
-                  ariaLabel="Tag"
-                  placeholder="搜索 Tag"
-                  value={draftFilter.tag}
-                  options={draftFilter.fieldOptions.tag}
-                  onChange={(value) => setDraftFilter({ ...draftFilter, tag: value })}
-                  onOptionsChange={(opts) => updateFieldOptions("tag", opts)}
-                  clearable
-                />
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor={`${idPrefix}-comment`} className="text-slate-600 font-medium">
-                  Comment
-                </label>
-                <PatternSearchInput
-                  id={`${idPrefix}-comment`}
-                  ariaLabel="Comment"
-                  placeholder="搜索 Comment"
-                  value={draftFilter.comment}
-                  options={draftFilter.fieldOptions.comment}
-                  onChange={(value) => setDraftFilter({ ...draftFilter, comment: value })}
-                  onOptionsChange={(opts) => updateFieldOptions("comment", opts)}
-                  clearable
-                />
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor={`${idPrefix}-translation`} className="text-slate-600 font-medium">
-                  翻译
-                </label>
-                <PatternSearchInput
-                  id={`${idPrefix}-translation`}
-                  ariaLabel="翻译"
-                  placeholder="搜索 Git 或 DB 翻译"
-                  value={draftFilter.translation}
-                  options={draftFilter.fieldOptions.translation}
-                  onChange={(value) => setDraftFilter({ ...draftFilter, translation: value })}
-                  onOptionsChange={(opts) => updateFieldOptions("translation", opts)}
-                  clearable
-                />
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <span className="text-slate-600 font-medium">变更</span>
-                {isHistory ? (
-                  <TagMultiSelect
-                    ariaLabel="变更"
-                    options={HISTORY_CHANGE_MULTI_OPTIONS}
-                    value={draftFilter.historyChanges}
-                    onChange={(next) =>
-                      setDraftFilter({
-                        ...draftFilter,
-                        historyChanges: next as HistoryChangeFilter[],
-                      })
-                    }
-                    placeholder="全部变更（可输入多选）"
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 text-xs">
+              {visibleFilterSet.has("entry") && (
+                <div className="flex flex-col gap-1">
+                  <label htmlFor={`${idPrefix}-entry`} className="text-slate-600 font-medium">
+                    词条
+                  </label>
+                  <PatternSearchInput
+                    id={`${idPrefix}-entry`}
+                    ariaLabel="词条"
+                    placeholder="搜索词条或 Key"
+                    value={draftFilter.entry}
+                    options={draftFilter.fieldOptions.entry}
+                    onChange={(value) => setDraftFilter({ ...draftFilter, entry: value })}
+                    onOptionsChange={(opts) => updateFieldOptions("entry", opts)}
+                    clearable
                   />
-                ) : (
+                </div>
+              )}
+
+              {visibleFilterSet.has("entrySource") && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-slate-600 font-medium">词条来源</span>
                   <TagMultiSelect
-                    ariaLabel="变更"
-                    options={RESOLUTION_MULTI_OPTIONS}
-                    value={draftFilter.resolutions}
-                    onChange={(next) =>
-                      setDraftFilter({
-                        ...draftFilter,
-                        resolutions: next as ConflictResolution[],
-                      })
-                    }
-                    placeholder="全部变更（可输入多选）"
+                    ariaLabel="词条来源"
+                    options={sourceOptions}
+                    value={draftFilter.entrySources}
+                    onChange={(next) => setDraftFilter({ ...draftFilter, entrySources: next })}
+                    placeholder="全部来源（可输入多选）"
                   />
-                )}
-              </div>
+                </div>
+              )}
+
+              {visibleFilterSet.has("lang") && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-slate-600 font-medium">语种</span>
+                  <TagMultiSelect
+                    ariaLabel="语种"
+                    options={LANG_MULTI_OPTIONS}
+                    value={draftFilter.langs}
+                    onChange={(next) => setDraftFilter({ ...draftFilter, langs: next })}
+                    placeholder="全部语种（可输入多选）"
+                  />
+                </div>
+              )}
+
+              {visibleFilterSet.has("tag") && (
+                <div className="flex flex-col gap-1">
+                  <label htmlFor={`${idPrefix}-tag`} className="text-slate-600 font-medium">
+                    Tag
+                  </label>
+                  <PatternSearchInput
+                    id={`${idPrefix}-tag`}
+                    ariaLabel="Tag"
+                    placeholder="搜索 Tag"
+                    value={draftFilter.tag}
+                    options={draftFilter.fieldOptions.tag}
+                    onChange={(value) => setDraftFilter({ ...draftFilter, tag: value })}
+                    onOptionsChange={(opts) => updateFieldOptions("tag", opts)}
+                    clearable
+                  />
+                </div>
+              )}
+
+              {visibleFilterSet.has("comment") && (
+                <div className="flex flex-col gap-1">
+                  <label htmlFor={`${idPrefix}-comment`} className="text-slate-600 font-medium">
+                    Comment
+                  </label>
+                  <PatternSearchInput
+                    id={`${idPrefix}-comment`}
+                    ariaLabel="Comment"
+                    placeholder="搜索 Comment"
+                    value={draftFilter.comment}
+                    options={draftFilter.fieldOptions.comment}
+                    onChange={(value) => setDraftFilter({ ...draftFilter, comment: value })}
+                    onOptionsChange={(opts) => updateFieldOptions("comment", opts)}
+                    clearable
+                  />
+                </div>
+              )}
+
+              {visibleFilterSet.has("translation") && (
+                <div className="flex flex-col gap-1">
+                  <label htmlFor={`${idPrefix}-translation`} className="text-slate-600 font-medium">
+                    翻译
+                  </label>
+                  <PatternSearchInput
+                    id={`${idPrefix}-translation`}
+                    ariaLabel="翻译"
+                    placeholder="搜索 Git 或 DB 翻译"
+                    value={draftFilter.translation}
+                    options={draftFilter.fieldOptions.translation}
+                    onChange={(value) => setDraftFilter({ ...draftFilter, translation: value })}
+                    onOptionsChange={(opts) => updateFieldOptions("translation", opts)}
+                    clearable
+                  />
+                </div>
+              )}
+
+              {visibleFilterSet.has("change") && (
+                <div className="flex flex-col gap-1">
+                  <span className="text-slate-600 font-medium">变更</span>
+                  {isHistory ? (
+                    <TagMultiSelect
+                      ariaLabel="变更"
+                      options={HISTORY_CHANGE_MULTI_OPTIONS}
+                      value={draftFilter.historyChanges}
+                      onChange={(next) =>
+                        setDraftFilter({
+                          ...draftFilter,
+                          historyChanges: next as HistoryChangeFilter[],
+                        })
+                      }
+                      placeholder="全部变更（可输入多选）"
+                    />
+                  ) : (
+                    <TagMultiSelect
+                      ariaLabel="变更"
+                      options={RESOLUTION_MULTI_OPTIONS}
+                      value={draftFilter.resolutions}
+                      onChange={(next) =>
+                        setDraftFilter({
+                          ...draftFilter,
+                          resolutions: next as ConflictResolution[],
+                        })
+                      }
+                      placeholder="全部变更（可输入多选）"
+                    />
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2">
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setFilterPrefsOpen((value) => !value)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-blue-400 hover:text-blue-600 cursor-pointer"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>条件设置</span>
+                </button>
+                {filterPrefsOpen && (
+                  <div className="absolute right-0 top-full mt-1.5 z-30 w-52 rounded-xl border border-slate-200 bg-white p-2.5 shadow-lg space-y-1">
+                    {CONFLICT_FILTER_FIELD_DEFS.map((def) => (
+                      <label
+                        key={def.key}
+                        className="flex items-center gap-2 text-xs text-slate-700 py-0.5 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={visibleFilterSet.has(def.key)}
+                          onChange={() => toggleFilterField(def.key)}
+                        />
+                        <span>{def.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={handleReset}
@@ -557,21 +729,21 @@ export function EntriesConflictView({
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-slate-600">
                   <tr>
-                    <th className="py-2.5 px-4 min-w-[200px]">词条</th>
-                    <th className="py-2.5 px-3 w-24">Tag</th>
-                    <th className="py-2.5 px-3 min-w-[140px]">Comment</th>
-                    <th className="py-2.5 px-3 min-w-[130px]">词条来源</th>
-                    <th className="py-2.5 px-3 w-20">语种</th>
-                    <th className="py-2.5 px-3 min-w-[210px]">Git 端翻译</th>
-                    <th className="py-2.5 px-3 w-28">变更</th>
-                    <th className="py-2.5 px-3 min-w-[210px]">DB 端翻译</th>
+                    {visibleTableColumns.map((column) => (
+                      <th key={column.key} className={column.headerClassName}>
+                        {column.label}
+                      </th>
+                    ))}
                     {!isHistory && <th className="py-2.5 px-4 text-right w-36">操作</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {filteredRows.length === 0 ? (
                     <tr>
-                      <td colSpan={isHistory ? 8 : 9} className="py-12 text-center text-slate-400">
+                      <td
+                        colSpan={Math.max(totalColumnCount, 1)}
+                        className="py-12 text-center text-slate-400"
+                      >
                         {isHistory ? "暂无符合筛选条件的历史差异" : "暂无符合筛选条件的冲突词条"}
                       </td>
                     </tr>
@@ -587,75 +759,88 @@ export function EntriesConflictView({
                           key={rowKey}
                           data-resolution={isHistory ? undefined : row.resolution}
                           data-change={historyChange ?? undefined}
+                          data-entry-key={row.key}
+                          data-lang={row.lang}
                           className={`border-b border-slate-100 last:border-b-0 ${
                             unresolved ? "bg-red-50/20" : "bg-white"
                           }`}
                         >
-                          <td className="py-2.5 px-4">
-                            <div className="font-medium text-slate-900">{row.resolvedEntry}</div>
-                            {row.resolvedEntry !== row.key && (
-                              <div className="mt-0.5 font-mono text-[11px] text-slate-400">
-                                {row.key}
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3 text-slate-600">{row.resolvedTag || "-"}</td>
-                          <td className="py-2.5 px-3 text-slate-600">
-                            {row.resolvedComment || "-"}
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-slate-700">
-                            {row.resolvedSource || "-"}
-                          </td>
-                          <td className="py-2.5 px-3 text-slate-700">{langLabel(row.lang)}</td>
-                          <td
-                            className={`py-2.5 px-3 ${
-                              !isHistory && row.resolution === "git"
-                                ? "bg-blue-50/70 font-medium text-blue-900"
-                                : "text-slate-700"
-                            }`}
-                          >
-                            {row.gitValue}
-                          </td>
-                          <td className="py-2.5 px-3">
-                            {isHistory ? (
-                              historyChange === "conflict" ? (
-                                <span className="inline-flex rounded bg-red-100 px-2 py-0.5 text-[11px] font-medium text-red-700">
-                                  冲突
+                          {visibleColumnSet.has("entry") && (
+                            <td className="py-2.5 px-4">
+                              <div className="font-medium text-slate-900">{row.resolvedEntry}</div>
+                            </td>
+                          )}
+                          {visibleColumnSet.has("tag") && (
+                            <td className="py-2.5 px-3 text-slate-600">{row.resolvedTag || "-"}</td>
+                          )}
+                          {visibleColumnSet.has("comment") && (
+                            <td className="py-2.5 px-3 text-slate-600">
+                              {row.resolvedComment || "-"}
+                            </td>
+                          )}
+                          {visibleColumnSet.has("entrySource") && (
+                            <td className="py-2.5 px-3 font-mono text-slate-700">
+                              {row.resolvedSource || "-"}
+                            </td>
+                          )}
+                          {visibleColumnSet.has("lang") && (
+                            <td className="py-2.5 px-3 text-slate-700">{langLabel(row.lang)}</td>
+                          )}
+                          {visibleColumnSet.has("gitValue") && (
+                            <td
+                              className={`py-2.5 px-3 ${
+                                !isHistory && row.resolution === "git"
+                                  ? "bg-blue-50/70 font-medium text-blue-900"
+                                  : "text-slate-700"
+                              }`}
+                            >
+                              {row.gitValue}
+                            </td>
+                          )}
+                          {visibleColumnSet.has("change") && (
+                            <td className="py-2.5 px-3">
+                              {isHistory ? (
+                                historyChange === "conflict" ? (
+                                  <span className="inline-flex rounded bg-red-100 px-2 py-0.5 text-[11px] font-medium text-red-700">
+                                    冲突
+                                  </span>
+                                ) : row.changeType ? (
+                                  <span
+                                    className={`inline-flex rounded px-2 py-0.5 text-[11px] font-medium ${
+                                      CHANGE_TYPE_CLASSES[row.changeType]
+                                    }`}
+                                  >
+                                    {CHANGE_TYPE_LABELS[row.changeType]}
+                                  </span>
+                                ) : (
+                                  "-"
+                                )
+                              ) : row.resolution === "git" ? (
+                                <span className="inline-flex rounded bg-blue-100 px-2 py-0.5 text-[11px] font-medium text-blue-800">
+                                  已选 Git
                                 </span>
-                              ) : row.changeType ? (
-                                <span
-                                  className={`inline-flex rounded px-2 py-0.5 text-[11px] font-medium ${
-                                    CHANGE_TYPE_CLASSES[row.changeType]
-                                  }`}
-                                >
-                                  {CHANGE_TYPE_LABELS[row.changeType]}
+                              ) : row.resolution === "db" ? (
+                                <span className="inline-flex rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                                  已选 DB
                                 </span>
                               ) : (
-                                "-"
-                              )
-                            ) : row.resolution === "git" ? (
-                              <span className="inline-flex rounded bg-blue-100 px-2 py-0.5 text-[11px] font-medium text-blue-800">
-                                已选 Git
-                              </span>
-                            ) : row.resolution === "db" ? (
-                              <span className="inline-flex rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
-                                已选 DB
-                              </span>
-                            ) : (
-                              <span className="inline-flex rounded bg-red-100 px-2 py-0.5 text-[11px] font-medium text-red-700">
-                                未解决
-                              </span>
-                            )}
-                          </td>
-                          <td
-                            className={`py-2.5 px-3 ${
-                              !isHistory && row.resolution === "db"
-                                ? "bg-emerald-50/70 font-medium text-emerald-900"
-                                : "text-slate-700"
-                            }`}
-                          >
-                            {row.dbValue}
-                          </td>
+                                <span className="inline-flex rounded bg-red-100 px-2 py-0.5 text-[11px] font-medium text-red-700">
+                                  未解决
+                                </span>
+                              )}
+                            </td>
+                          )}
+                          {visibleColumnSet.has("dbValue") && (
+                            <td
+                              className={`py-2.5 px-3 ${
+                                !isHistory && row.resolution === "db"
+                                  ? "bg-emerald-50/70 font-medium text-emerald-900"
+                                  : "text-slate-700"
+                              }`}
+                            >
+                              {row.dbValue}
+                            </td>
+                          )}
                           {!isHistory && (
                             <td className="py-2.5 px-4 text-right">
                               <div className="inline-flex items-center gap-1.5">

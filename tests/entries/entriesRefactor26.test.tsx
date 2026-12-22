@@ -224,16 +224,15 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     const historyHeaders = Array.from(historyView.querySelectorAll("thead th")).map((th) =>
       th.textContent?.trim()
     );
-    expect(historyHeaders).toEqual([
-      "词条",
-      "Tag",
-      "Comment",
-      "词条来源",
-      "语种",
-      "Git 端翻译",
-      "变更",
-      "DB 端翻译",
-    ]);
+    expect(historyHeaders).toEqual(["词条", "Comment", "语种", "Git 端翻译", "变更", "DB 端翻译"]);
+    expect(
+      within(historyView).queryByRole("columnheader", { name: "Tag" })
+    ).not.toBeInTheDocument();
+    expect(
+      within(historyView).queryByRole("columnheader", { name: "词条来源" })
+    ).not.toBeInTheDocument();
+    // 标题旁不重复显示产品名
+    expect(historyView.querySelector("span.font-semibold.text-slate-800")).toBeNull();
     expect(
       within(historyView).queryByRole("columnheader", { name: "基线翻译" })
     ).not.toBeInTheDocument();
@@ -250,6 +249,28 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     expect(within(historyView).queryByTestId("conflict-table-summary")).not.toBeInTheDocument();
     expect(within(historyView).queryByTestId("history-table-summary")).not.toBeInTheDocument();
     const historySearchForm = within(historyView).getByRole("form", { name: "冲突查询区" });
+    // 默认只显示 词条/语种/翻译 三个条件
+    expect(within(historySearchForm).getByLabelText("词条")).toBeInTheDocument();
+    expect(within(historySearchForm).getByRole("combobox", { name: "语种" })).toBeInTheDocument();
+    expect(within(historySearchForm).getByLabelText("翻译")).toBeInTheDocument();
+    expect(
+      within(historySearchForm).queryByRole("combobox", { name: "变更" })
+    ).not.toBeInTheDocument();
+    expect(
+      within(historySearchForm).queryByRole("combobox", { name: "词条来源" })
+    ).not.toBeInTheDocument();
+    expect(within(historySearchForm).queryByLabelText("Tag")).not.toBeInTheDocument();
+    expect(within(historySearchForm).queryByLabelText("Comment")).not.toBeInTheDocument();
+    // 条件设置默认勾选 词条/语种/翻译，开启「变更」后出现变更筛选
+    fireEvent.click(within(historyView).getByRole("button", { name: "条件设置" }));
+    for (const label of ["词条", "语种", "翻译"]) {
+      expect(within(historyView).getByRole("checkbox", { name: label })).toBeChecked();
+    }
+    for (const label of ["词条来源", "Tag", "Comment", "变更"]) {
+      expect(within(historyView).getByRole("checkbox", { name: label })).not.toBeChecked();
+    }
+    fireEvent.click(within(historyView).getByRole("checkbox", { name: "变更" }));
+    fireEvent.click(within(historyView).getByRole("button", { name: "条件设置" }));
     const historyChangeCombo = within(historySearchForm).getByRole("combobox", { name: "变更" });
     expect(historyChangeCombo).toBeInTheDocument();
     fireEvent.click(historyChangeCombo);
@@ -262,7 +283,23 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
         .map((option) => option.textContent?.trim())
     ).toEqual(["冲突", "新增", "修改", "删除"]);
     expect(within(historyView).getByLabelText("选择历史基线 Commit")).toBeInTheDocument();
-    expect(within(historyView).getByRole("button", { name: "导出差异" })).toBeInTheDocument();
+    expect(within(historyView).getByRole("button", { name: "导出" })).toBeInTheDocument();
+    expect(within(historyView).queryByRole("button", { name: "导出差异" })).not.toBeInTheDocument();
+    // 列设置默认勾选六列，可切换显示 Tag / 词条来源
+    fireEvent.click(within(historyView).getByRole("button", { name: "列设置" }));
+    for (const label of ["词条", "Comment", "语种", "Git 端翻译", "变更", "DB 端翻译"]) {
+      expect(within(historyView).getByRole("checkbox", { name: label })).toBeChecked();
+    }
+    for (const label of ["Tag", "词条来源"]) {
+      expect(within(historyView).getByRole("checkbox", { name: label })).not.toBeChecked();
+    }
+    fireEvent.click(within(historyView).getByRole("checkbox", { name: "Tag" }));
+    fireEvent.click(within(historyView).getByRole("checkbox", { name: "词条来源" }));
+    expect(within(historyView).getByRole("columnheader", { name: "Tag" })).toBeInTheDocument();
+    expect(within(historyView).getByRole("columnheader", { name: "词条来源" })).toBeInTheDocument();
+    fireEvent.click(within(historyView).getByRole("checkbox", { name: "Tag" }));
+    fireEvent.click(within(historyView).getByRole("checkbox", { name: "词条来源" }));
+    fireEvent.click(within(historyView).getByRole("button", { name: "列设置" }));
     expect(screen.queryByText(/译文|词条\s*Key/)).not.toBeInTheDocument();
 
     fireEvent.contextMenu(screen.getByRole("button", { name: "通用平台部" }));
@@ -294,22 +331,48 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     );
     expect(conflictHeaders).toEqual([
       "词条",
-      "Tag",
       "Comment",
-      "词条来源",
       "语种",
       "Git 端翻译",
       "变更",
       "DB 端翻译",
       "操作",
     ]);
+    expect(
+      within(conflictView).queryByRole("columnheader", { name: "Tag" })
+    ).not.toBeInTheDocument();
+    expect(
+      within(conflictView).queryByRole("columnheader", { name: "词条来源" })
+    ).not.toBeInTheDocument();
+    expect(conflictView.querySelector("span.font-semibold.text-slate-800")).toBeNull();
+    // 词条列不再显示 Key 副标题
+    expect(within(conflictView).queryByText("alarm.device.offline.0001")).not.toBeInTheDocument();
     expect(within(conflictView).queryByText(/译文|词条\s*Key/)).not.toBeInTheDocument();
 
     expect(screen.getByTestId("conflict-table-summary")).toHaveTextContent("共 6 条 · 未解决 6 条");
 
-    // 查询区筛选：使用可输入多选下拉框输入 "alarm" 过滤并选中 alarm_panel.ts，筛选出 3 条
+    // 查询区默认只显示 词条/语种/翻译；通过条件设置开启 词条来源 与 变更
     const conflictSearchForm = within(conflictView).getByRole("form", { name: "冲突查询区" });
     expect(conflictSearchForm.querySelectorAll("select")).toHaveLength(0);
+    expect(within(conflictSearchForm).getByLabelText("词条")).toBeInTheDocument();
+    expect(within(conflictSearchForm).getByRole("combobox", { name: "语种" })).toBeInTheDocument();
+    expect(within(conflictSearchForm).getByLabelText("翻译")).toBeInTheDocument();
+    expect(
+      within(conflictSearchForm).queryByRole("combobox", { name: "词条来源" })
+    ).not.toBeInTheDocument();
+    expect(
+      within(conflictSearchForm).queryByRole("combobox", { name: "变更" })
+    ).not.toBeInTheDocument();
+    fireEvent.click(within(conflictView).getByRole("button", { name: "条件设置" }));
+    for (const label of ["词条", "语种", "翻译"]) {
+      expect(within(conflictView).getByRole("checkbox", { name: label })).toBeChecked();
+    }
+    for (const label of ["词条来源", "Tag", "Comment", "变更"]) {
+      expect(within(conflictView).getByRole("checkbox", { name: label })).not.toBeChecked();
+    }
+    fireEvent.click(within(conflictView).getByRole("checkbox", { name: "词条来源" }));
+    fireEvent.click(within(conflictView).getByRole("checkbox", { name: "变更" }));
+    fireEvent.click(within(conflictView).getByRole("button", { name: "条件设置" }));
     expect(within(conflictSearchForm).getByRole("combobox", { name: "变更" })).toBeInTheDocument();
     const sourceCombo = within(conflictSearchForm).getByRole("combobox", { name: "词条来源" });
     fireEvent.click(sourceCombo);
@@ -389,8 +452,12 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     expect(within(historyView).queryByTestId("history-table-summary")).not.toBeInTheDocument();
     expect(within(historyView).queryByRole("button", { name: "推送" })).not.toBeInTheDocument();
 
-    // 历史查询区「变更」支持 冲突/新增/修改/删除 筛选
+    // 历史查询区默认不显示「变更」，通过条件设置开启后支持 冲突/新增/修改/删除 筛选
     const historyForm = within(historyView).getByRole("form", { name: "冲突查询区" });
+    expect(within(historyForm).queryByRole("combobox", { name: "变更" })).not.toBeInTheDocument();
+    fireEvent.click(within(historyView).getByRole("button", { name: "条件设置" }));
+    fireEvent.click(within(historyView).getByRole("checkbox", { name: "变更" }));
+    fireEvent.click(within(historyView).getByRole("button", { name: "条件设置" }));
     const historyChangeCombo = within(historyForm).getByRole("combobox", { name: "变更" });
     fireEvent.click(historyChangeCombo);
     const historyChangeListbox = await within(historyForm).findByRole("listbox", {
@@ -455,18 +522,18 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
       expect(partialHistoryView.querySelectorAll("tbody tr")).toHaveLength(5);
     });
     expect(
-      within(partialHistoryView).queryByText("alarm.device.offline.0001")
-    ).not.toBeInTheDocument();
-    const addedRow = within(partialHistoryView)
-      .getByText("alarm.device.offline.0006")
-      .closest("tr");
+      partialHistoryView.querySelector('tbody tr[data-entry-key="alarm.device.offline.0001"]')
+    ).toBeNull();
+    const addedRow = partialHistoryView.querySelector(
+      'tbody tr[data-entry-key="alarm.device.offline.0006"]'
+    );
     expect(addedRow).not.toBeNull();
     expect(addedRow).toHaveAttribute("data-change", "added");
     expect(addedRow?.textContent).toContain("新增");
     expect(addedRow?.textContent).not.toContain("冲突");
-    const modifiedRow = within(partialHistoryView)
-      .getByText("common.action.confirm.0005")
-      .closest("tr");
+    const modifiedRow = partialHistoryView.querySelector(
+      'tbody tr[data-entry-key="common.action.confirm.0005"]'
+    );
     expect(modifiedRow).not.toBeNull();
     expect(modifiedRow).toHaveAttribute("data-change", "modified");
     expect(modifiedRow?.textContent).toContain("修改");
@@ -516,7 +583,7 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     });
     expect(readyHistoryView.querySelectorAll("tbody tr")).toHaveLength(5);
     expect(
-      within(readyHistoryView).getByText("alarm.device.offline.0006").closest("tr")
+      readyHistoryView.querySelector('tbody tr[data-entry-key="alarm.device.offline.0006"]')
     ).toHaveAttribute("data-change", "added");
     expect(within(readyHistoryView).queryByText("冲突")).not.toBeInTheDocument();
   }, 20000);
@@ -707,10 +774,14 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     fireEvent.click(screen.getByRole("button", { name: "查询" }));
     expect(await screen.findByText(/共 1 条/)).toBeInTheDocument();
 
-    // 冲突解决查询区同样使用 PatternSearchInput
+    // 冲突解决查询区同样使用 PatternSearchInput（Tag 默认隐藏，先通过条件设置开启）
     fireEvent.click(screen.getByRole("button", { name: "冲突" }));
     const conflictView = await screen.findByRole("region", { name: "冲突解决视图" });
     const conflictForm = within(conflictView).getByRole("form", { name: "冲突查询区" });
+    expect(within(conflictForm).queryByLabelText("Tag")).not.toBeInTheDocument();
+    fireEvent.click(within(conflictView).getByRole("button", { name: "条件设置" }));
+    fireEvent.click(within(conflictView).getByRole("checkbox", { name: "Tag" }));
+    fireEvent.click(within(conflictView).getByRole("button", { name: "条件设置" }));
     fireEvent.click(within(conflictForm).getByRole("button", { name: "Tag 使用正则表达式" }));
     fireEvent.change(within(conflictForm).getByLabelText("Tag"), {
       target: { value: "^alarm$" },
