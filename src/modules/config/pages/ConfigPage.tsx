@@ -10,10 +10,9 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useAuthStore } from "@/modules/auth";
 import type { ConfigTabId } from "@/shared/contracts/configCenter";
-import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 import { findProductById, PRODUCT_TREE_SEED } from "@/shared/product-tree";
 import { getConfigPort } from "../adapters";
 import { Button } from "../components/ConfigUi";
@@ -25,7 +24,6 @@ import {
   type ConfigTabIcon,
   getVisibleConfigTabs,
   resolveConfigSearchTab,
-  tabLabel,
 } from "../domain/configTabs";
 import type { EditorGuard, TabCtx } from "./ConfigTabs";
 import { AutomationTab, PermissionsTab, RulesTab, TemplatesTab, VectorsTab } from "./ConfigTabs";
@@ -57,7 +55,6 @@ export function ConfigWorkspace({ isAdmin: isAdminOverride }: ConfigWorkspacePro
   const search = useSearch({ strict: false }) as ConfigSearch;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
   const sessionIsAdmin = useAuthStore((s) => Boolean(s.user?.isAdmin));
   const isAdmin = isAdminOverride ?? sessionIsAdmin;
   const [notice, setNotice] = useState<string | null>(null);
@@ -102,11 +99,6 @@ export function ConfigWorkspace({ isAdmin: isAdminOverride }: ConfigWorkspacePro
     }
     run();
   };
-
-  useEffect(() => {
-    setSubLabel(tabLabel(activeTab));
-    return () => setSubLabel(null);
-  }, [activeTab, setSubLabel]);
 
   if (!data) {
     return (
@@ -153,7 +145,6 @@ export function ConfigWorkspace({ isAdmin: isAdminOverride }: ConfigWorkspacePro
   };
 
   const handleTabClick = (nextTab: ConfigTabId) => {
-    setSubLabel(tabLabel(nextTab));
     runGuarded(() => go({ tab: nextTab }));
   };
 

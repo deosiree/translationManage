@@ -1,8 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Columns3, Download, Plus, Trash2, Upload, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useAuthStore } from "@/modules/auth";
-import { useBreadcrumbStore } from "@/shared/layout/breadcrumbStore";
 import { getPublicEntriesPort } from "../adapters";
 import { PublicEntryExportModal } from "../components/PublicEntryExportModal";
 import { PublicEntryFilterBar } from "../components/PublicEntryFilterBar";
@@ -41,7 +40,6 @@ export function PublicEntriesPage() {
   const port = getPublicEntriesPort();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
-  const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
   const operatorName = user?.displayName || user?.username || "系统管理员";
 
   const [draftFilter, setDraftFilter] = useState<PublicEntryFilter>({});
@@ -66,13 +64,6 @@ export function PublicEntriesPage() {
   const [deleteTargets, setDeleteTargets] = useState<PublicEntryRecord[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
-
-  useEffect(() => {
-    setSubLabel(null);
-    return () => {
-      setSubLabel(null);
-    };
-  }, [setSubLabel]);
 
   const listQuery = useQuery({
     queryKey: ["public-entries", "list", appliedFilter, page, PAGE_SIZE],

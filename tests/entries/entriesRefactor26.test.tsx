@@ -33,6 +33,7 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     await useAuthStore.getState().quickLogin("admin");
     renderEntries();
     expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.queryByLabelText("面包屑导航")).not.toBeInTheDocument();
 
     // 涵盖 冲突 / 已修改 / 已同步 / 未绑定 四种产品状态及模块状态（仅显示 Icon，无文字与数量）
     for (const [testId, expectedStatus] of [
@@ -211,7 +212,7 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     fireEvent.click(screen.getByRole("button", { name: "查询" }));
     expect(await screen.findByText(/第 1 \/ 11 页，共 201 条/)).toBeInTheDocument();
 
-    // 切换到历史版本比对模式：复用冲突解决页面结构，隐藏面包屑并在顶部提供「后退」
+    // 切换到历史版本比对模式：复用冲突解决页面结构，无全局面包屑并在顶部提供「后退」
     fireEvent.click(screen.getByRole("button", { name: "历史版本比对" }));
     const historyView = await screen.findByRole("region", { name: "历史版本比对视图" });
     expect(historyView).toBeInTheDocument();
@@ -309,7 +310,7 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     fireEvent.click(within(historyView).getByRole("button", { name: "后退" }));
     expect(await screen.findByRole("group", { name: "Git 组" })).toBeInTheDocument();
     expect(await screen.findByText(/第 1 \/ 11 页，共 201 条/)).toBeInTheDocument();
-    expect(screen.getByLabelText("面包屑导航")).toBeInTheDocument();
+    expect(screen.queryByLabelText("面包屑导航")).not.toBeInTheDocument();
 
     // 切换到极简冲突解决模式（单表 + 查询区 + 顶部后退）
     fireEvent.click(screen.getByRole("button", { name: "冲突" }));
@@ -425,7 +426,7 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     // 通过顶部「后退」按钮回到词条表格
     fireEvent.click(within(conflictView).getByRole("button", { name: "后退" }));
     expect(await screen.findByRole("group", { name: "Git 组" })).toBeInTheDocument();
-    expect(screen.getByLabelText("面包屑导航")).toBeInTheDocument();
+    expect(screen.queryByLabelText("面包屑导航")).not.toBeInTheDocument();
   }, 15000);
 
   it("AC-10: history diff is read-only, reflects conflict resolution state, and shows push only when resolved", async () => {

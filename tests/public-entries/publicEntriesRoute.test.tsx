@@ -48,11 +48,9 @@ describe("public-entries route integration", () => {
     expect(navLinks[1]?.textContent).toBe("词条管理");
     expect(navLinks[2]?.textContent).toBe("公共词条库");
     expect(navLinks[2]).toHaveAttribute("href", "/public-entries");
+    expect(navLinks[2]).toHaveClass("active");
     expect(navLinks[3]?.textContent).toBe("术语库管理");
     expect(navLinks[4]?.textContent).toBe("配置管理");
-
-    const breadcrumb = screen.getByLabelText("面包屑导航");
-    expect(breadcrumb).toHaveTextContent("工作台");
-    expect(breadcrumb).toHaveTextContent("公共词条库");
+    expect(screen.queryByLabelText("面包屑导航")).not.toBeInTheDocument();
   });
 });
