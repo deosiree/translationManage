@@ -32,7 +32,7 @@ describe("entries v0.5 相似查询与预翻译 AI Tab", () => {
     expect(await screen.findAllByText(/断路器分闸闭锁/)).not.toHaveLength(0);
   });
 
-  it("PreTranslateModal exposes 6 source tabs including 基于 AI（RAG）", async () => {
+  it("PreTranslateModal exposes 6 source tabs including 基于 AI（网页协作）", async () => {
     render(
       <QueryClientProvider client={queryClient}>
         <PreTranslateModal
@@ -57,7 +57,7 @@ describe("entries v0.5 相似查询与预翻译 AI Tab", () => {
     expect(screen.getByRole("tab", { name: "基于产品" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "基于机翻" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "基于组合" })).toBeInTheDocument();
-    const aiTab = screen.getByRole("tab", { name: "基于 AI（RAG）" });
+    const aiTab = screen.getByRole("tab", { name: "基于 AI（网页协作）" });
     fireEvent.click(aiTab);
     expect(aiTab).toHaveAttribute("aria-selected", "true");
   });
