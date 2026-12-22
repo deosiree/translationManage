@@ -221,6 +221,15 @@ export interface GlossaryRouteSearch {
   onlySelected?: boolean;
 }
 
+const publicEntriesRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/public-entries",
+  component: lazyRouteComponent(
+    () => import("@/modules/public-entries/pages/PublicEntriesPage"),
+    "PublicEntriesPage"
+  ),
+});
+
 const glossaryRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/glossary",
@@ -285,6 +294,7 @@ const routeTree = rootRoute.addChildren([
     syncRoute,
     syncConflictRoute,
     entriesRoute,
+    publicEntriesRoute,
     glossaryRoute,
     configRoute,
   ]),
