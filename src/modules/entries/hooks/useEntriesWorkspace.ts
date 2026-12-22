@@ -1140,6 +1140,52 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     },
   });
 
+  const resolveHistoryDiffItemMutation = useMutation({
+    mutationFn: ({
+      itemId,
+      resolution,
+    }: {
+      itemId: string;
+      resolution: Exclude<SharedConflictResolution, "unresolved">;
+    }) => getEntriesPort().resolveHistoryDiffItem(selectedProductId, itemId, resolution),
+    onSuccess: async () => {
+      await invalidate();
+    },
+  });
+
+  const resolveHistoryDiffItemsMutation = useMutation({
+    mutationFn: ({
+      itemIds,
+      resolution,
+    }: {
+      itemIds: readonly string[];
+      resolution: Exclude<SharedConflictResolution, "unresolved">;
+    }) => getEntriesPort().resolveHistoryDiffItems(selectedProductId, itemIds, resolution),
+    onSuccess: async () => {
+      await invalidate();
+    },
+  });
+
+  const pushHistoryDiffMutation = useMutation({
+    mutationFn: () =>
+      getEntriesPort().pushHistoryDiff(
+        selectedProductId,
+        selectedCommitHash,
+        selectedModuleName ?? undefined
+      ),
+    onSuccess: async (res) => {
+      await invalidate();
+      setBanner({ text: res.message, showSyncLink: false });
+    },
+    onError: (err) => {
+      setBanner({
+        text: err instanceof Error ? err.message : "推送失败",
+        showSyncLink: false,
+        tone: "error",
+      });
+    },
+  });
+
   const preTranslateScopeEntries = useMemo<EntryRecord[]>(() => {
     if (!preTranslateTarget) return [];
     if (preTranslateTarget.mode === "single") return [preTranslateTarget.entry];
@@ -1257,6 +1303,18 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
       resolveConflictItemMutation.isPending ||
       resolveConflictFileMutation.isPending ||
       resolveConflictItemsMutation.isPending,
+    resolveHistoryDiffItem: (
+      itemId: string,
+      resolution: Exclude<SharedConflictResolution, "unresolved">
+    ) => resolveHistoryDiffItemMutation.mutateAsync({ itemId, resolution }).then(() => undefined),
+    resolveHistoryDiffItems: (
+      itemIds: readonly string[],
+      resolution: Exclude<SharedConflictResolution, "unresolved">
+    ) => resolveHistoryDiffItemsMutation.mutateAsync({ itemIds, resolution }).then(() => undefined),
+    pushHistoryDiff: () => pushHistoryDiffMutation.mutateAsync(),
+    resolvingHistoryDiff:
+      resolveHistoryDiffItemMutation.isPending || resolveHistoryDiffItemsMutation.isPending,
+    pushingHistoryDiff: pushHistoryDiffMutation.isPending,
     page,
     pageSize,
     changePage: (next: number) => setPage(Math.max(1, next)),

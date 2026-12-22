@@ -1,6 +1,7 @@
-import { CheckCircle2, GitMerge } from "lucide-react";
-import { type FormEvent, useId, useMemo, useState } from "react";
+import { ArrowLeft, CheckCircle2, GitMerge, History, UploadCloud } from "lucide-react";
+import { type FormEvent, type ReactNode, useId, useMemo, useState } from "react";
 import {
+  type ConflictChangeType,
   type ConflictEntryItem,
   type ConflictFileGroup,
   type ConflictResolution,
@@ -10,6 +11,7 @@ import {
 import { PatternSearchInput } from "@/shared/ui/PatternSearchInput";
 import { TagMultiSelect, type TagMultiSelectOption } from "@/shared/ui/TagMultiSelect";
 import { matchTextPattern, type TextSearchOptions } from "@/shared/utils/textPatternMatch";
+import { GitActionButton } from "./GitActionButton";
 
 export interface ConflictResolveTarget {
   fileId: string;
@@ -17,13 +19,20 @@ export interface ConflictResolveTarget {
   lang: string;
 }
 
+export type EntriesConflictViewMode = "conflict" | "history";
+
 interface EntriesConflictViewProps {
+  mode?: EntriesConflictViewMode;
   productName: string;
   moduleName: string | null;
   isGitBound: boolean;
   groups: readonly ConflictFileGroup[];
   loading?: boolean;
   busy?: boolean;
+  onBack?: () => void;
+  headerActions?: ReactNode;
+  onPush?: () => void;
+  pushBusy?: boolean;
   onResolveItem: (
     fileId: string,
     entryId: string,
@@ -84,23 +93,41 @@ const RESOLUTION_MULTI_OPTIONS: readonly TagMultiSelectOption[] = [
   { value: "db", label: "已选 DB", keywords: "db" },
 ];
 
+const CHANGE_TYPE_LABELS: Record<ConflictChangeType, string> = {
+  added: "新增",
+  modified: "修改",
+  deleted: "删除",
+};
+
+const CHANGE_TYPE_CLASSES: Record<ConflictChangeType, string> = {
+  added: "bg-emerald-100 text-emerald-800",
+  modified: "bg-amber-100 text-amber-800",
+  deleted: "bg-red-100 text-red-700",
+};
+
 function langLabel(code: string): string {
   return SHORT_LANG_LABELS[code as ShortLanguageCode] ?? code;
 }
 
 export function EntriesConflictView({
+  mode = "conflict",
   productName,
   moduleName,
   isGitBound,
   groups,
   loading = false,
   busy = false,
+  onBack,
+  headerActions,
+  onPush,
+  pushBusy = false,
   onResolveItem,
   onResolveItems,
 }: EntriesConflictViewProps) {
   const [draftFilter, setDraftFilter] = useState<ConflictFilterState>(EMPTY_FILTER);
   const [appliedFilter, setAppliedFilter] = useState<ConflictFilterState>(EMPTY_FILTER);
   const idPrefix = useId();
+  const isHistory = mode === "history";
 
   function updateFieldOptions(field: ConflictTextField, next: TextSearchOptions) {
     const hasAny = Boolean(next.caseSensitive || next.wholeWord || next.useRegex);
@@ -206,6 +233,11 @@ export function EntriesConflictView({
     [filteredRows]
   );
 
+  const allRowsResolved = useMemo(
+    () => flatRows.length > 0 && flatRows.every((row) => row.resolution !== "unresolved"),
+    [flatRows]
+  );
+
   function handleSearch(event: FormEvent) {
     event.preventDefault();
     setAppliedFilter({ ...draftFilter, fieldOptions: { ...draftFilter.fieldOptions } });
@@ -228,29 +260,83 @@ export function EntriesConflictView({
     );
   }
 
+  const scopeLabel = moduleName ? `${productName} / ${moduleName}` : productName;
+  const viewTitle = isHistory ? "历史版本比对" : "冲突解决";
+  const summaryText =
+    filteredUnresolvedCount > 0
+      ? `共 ${filteredRows.length} 条 · 未解决 ${filteredUnresolvedCount} 条`
+      : `共 ${filteredRows.length} 条 · 已全部解决`;
+
   return (
     <section
-      aria-label="冲突解决视图"
+      aria-label={isHistory ? "历史版本比对视图" : "冲突解决视图"}
       className="flex flex-1 min-h-0 min-w-0 flex-col gap-3 overflow-hidden"
     >
-      {!isGitBound ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center space-y-2">
-          <GitMerge className="h-8 w-8 text-slate-300 mx-auto" />
-          <div className="text-sm font-medium text-slate-800">当前产品尚未绑定 Git</div>
-          <p className="text-xs text-slate-500">
-            可在左侧产品树右键点击「编辑」开启绑定 Git，或通过顶部面包屑返回词条表格继续维护。
-          </p>
+      <div className="shrink-0 rounded-xl border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              title="返回词条管理"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-700 hover:border-blue-400 hover:text-blue-600 cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>后退</span>
+            </button>
+          )}
+          <span className="text-sm font-semibold text-slate-900">{viewTitle}</span>
+          <span className="font-semibold text-slate-800">{scopeLabel}</span>
         </div>
-      ) : loading ? (
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {headerActions}
+          {isHistory && onPush && (
+            <GitActionButton
+              visible={allRowsResolved}
+              ariaLabel="推送"
+              title="推送历史版本比对决策"
+              disabled={pushBusy}
+              onClick={onPush}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-40 cursor-pointer"
+            >
+              <UploadCloud className="h-3.5 w-3.5" />
+              <span>推送</span>
+            </GitActionButton>
+          )}
+        </div>
+      </div>
+
+      {loading ? (
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-400">
-          正在加载冲突列表...
+          {isHistory ? "正在计算历史版本差异..." : "正在加载冲突列表..."}
+        </div>
+      ) : !isGitBound ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center space-y-2">
+          {isHistory ? (
+            <History className="h-8 w-8 text-slate-300 mx-auto" />
+          ) : (
+            <GitMerge className="h-8 w-8 text-slate-300 mx-auto" />
+          )}
+          <div className="text-sm font-medium text-slate-800">
+            {isHistory ? "当前产品未绑定 Git" : "当前产品尚未绑定 Git"}
+          </div>
+          <p className="text-xs text-slate-500">
+            {isHistory
+              ? "未绑定 Git 仓库的产品暂无历史 Commit 记录，可在左侧树右键编辑开启绑定 Git，或点击顶部「后退」返回词条表格继续维护。"
+              : "可在左侧产品树右键点击「编辑」开启绑定 Git，或点击顶部「后退」返回词条表格继续维护。"}
+          </p>
         </div>
       ) : flatRows.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center space-y-2">
           <CheckCircle2 className="h-8 w-8 text-emerald-500 mx-auto" />
-          <div className="text-sm font-medium text-slate-800">当前范围无冲突词条</div>
+          <div className="text-sm font-medium text-slate-800">
+            {isHistory ? "当前范围无翻译差异" : "当前范围无冲突词条"}
+          </div>
           <p className="text-xs text-slate-500">
-            {moduleName ? `模块 ${moduleName}` : `产品 ${productName}`} 下暂无待合并冲突。
+            {isHistory
+              ? "当前范围与所选基线 Commit 无翻译差异。"
+              : `${scopeLabel} 下暂无待合并冲突。`}
           </p>
         </div>
       ) : (
@@ -348,9 +434,9 @@ export function EntriesConflictView({
               </div>
 
               <div className="flex flex-col gap-1">
-                <span className="text-slate-600 font-medium">当前状态</span>
+                <span className="text-slate-600 font-medium">变更</span>
                 <TagMultiSelect
-                  ariaLabel="当前状态"
+                  ariaLabel="变更"
                   options={RESOLUTION_MULTI_OPTIONS}
                   value={draftFilter.resolutions}
                   onChange={(next) =>
@@ -359,7 +445,7 @@ export function EntriesConflictView({
                       resolutions: next as ConflictResolution[],
                     })
                   }
-                  placeholder="全部状态（可输入多选）"
+                  placeholder="全部变更（可输入多选）"
                 />
               </div>
             </div>
@@ -384,9 +470,7 @@ export function EntriesConflictView({
           <div className="min-h-0 flex-1 flex flex-col rounded-xl border border-slate-200 bg-white overflow-hidden">
             <div className="shrink-0 px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold text-slate-900">
-                  {moduleName ? `${productName} / ${moduleName}` : productName}
-                </span>
+                <span className="font-semibold text-slate-900">{scopeLabel}</span>
                 <span
                   data-testid="conflict-table-summary"
                   className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
@@ -395,9 +479,11 @@ export function EntriesConflictView({
                       : "bg-emerald-100 text-emerald-700"
                   }`}
                 >
-                  {filteredUnresolvedCount > 0
-                    ? `共 ${filteredRows.length} 条 · 未解决 ${filteredUnresolvedCount} 条`
-                    : `共 ${filteredRows.length} 条 · 已全部解决`}
+                  {isHistory ? (
+                    <span data-testid="history-table-summary">{summaryText}</span>
+                  ) : (
+                    summaryText
+                  )}
                 </span>
               </div>
 
@@ -436,8 +522,8 @@ export function EntriesConflictView({
                     <th className="py-2.5 px-3 min-w-[130px]">词条来源</th>
                     <th className="py-2.5 px-3 w-20">语种</th>
                     <th className="py-2.5 px-3 min-w-[210px]">Git 端翻译</th>
+                    <th className="py-2.5 px-3 w-28">变更</th>
                     <th className="py-2.5 px-3 min-w-[210px]">DB 端翻译</th>
-                    <th className="py-2.5 px-3 w-24">当前状态</th>
                     <th className="py-2.5 px-4 text-right w-36">操作</th>
                   </tr>
                 </thead>
@@ -484,6 +570,32 @@ export function EntriesConflictView({
                           >
                             {row.gitValue}
                           </td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex flex-col items-start gap-1">
+                              {isHistory && row.changeType && (
+                                <span
+                                  className={`inline-flex rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                    CHANGE_TYPE_CLASSES[row.changeType]
+                                  }`}
+                                >
+                                  {CHANGE_TYPE_LABELS[row.changeType]}
+                                </span>
+                              )}
+                              {row.resolution === "git" ? (
+                                <span className="inline-flex rounded bg-blue-100 px-2 py-0.5 text-[11px] font-medium text-blue-800">
+                                  已选 Git
+                                </span>
+                              ) : row.resolution === "db" ? (
+                                <span className="inline-flex rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                                  已选 DB
+                                </span>
+                              ) : (
+                                <span className="inline-flex rounded bg-red-100 px-2 py-0.5 text-[11px] font-medium text-red-700">
+                                  未解决
+                                </span>
+                              )}
+                            </div>
+                          </td>
                           <td
                             className={`py-2.5 px-3 ${
                               row.resolution === "db"
@@ -492,21 +604,6 @@ export function EntriesConflictView({
                             }`}
                           >
                             {row.dbValue}
-                          </td>
-                          <td className="py-2.5 px-3">
-                            {row.resolution === "git" ? (
-                              <span className="inline-flex rounded bg-blue-100 px-2 py-0.5 text-[11px] font-medium text-blue-800">
-                                已选 Git
-                              </span>
-                            ) : row.resolution === "db" ? (
-                              <span className="inline-flex rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
-                                已选 DB
-                              </span>
-                            ) : (
-                              <span className="inline-flex rounded bg-red-100 px-2 py-0.5 text-[11px] font-medium text-red-700">
-                                未解决
-                              </span>
-                            )}
                           </td>
                           <td className="py-2.5 px-4 text-right">
                             <div className="inline-flex items-center gap-1.5">

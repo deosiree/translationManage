@@ -31,6 +31,7 @@ export interface TranslationEntry {
 }
 
 export type ConflictResolution = "git" | "db" | "unresolved";
+export type ConflictChangeType = "added" | "modified" | "deleted";
 
 export interface ConflictEntryItem {
   entryId: string;
@@ -45,6 +46,8 @@ export interface ConflictEntryItem {
   gitValue: string;
   dbValue: string;
   resolution: ConflictResolution;
+  /** 历史版本比对复用同一表格时携带的差异类型。 */
+  changeType?: ConflictChangeType;
 }
 
 /** 按文件分组的冲突结构，支持文件级（文件名右侧）与行级二元决策 */
