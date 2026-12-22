@@ -20,12 +20,17 @@ import {
 } from "../domain/csvExchange";
 import { computeDiffStatusByLanguage, expandDiffStatusFilter } from "../domain/diffStatus";
 import { entryKeyOf } from "../domain/identity";
+import { ISSUE_RULE_LABELS, matchesIssueRuleFilter } from "../domain/issueItems";
+import { type EntryIssueReportRow, parseEntryIssueReportRows } from "../domain/issueReport";
+import { recalculateProductIssueItems } from "../domain/issueRules";
 import type {
   EntriesHistoryDiffResult,
   EntriesPort,
+  EntryBatchPatch,
   ImportPreviewRow,
   ImportResult,
   ImportRow,
+  IssueReportSyncResult,
   PreTranslateOutcome,
   PreTranslateRequest,
   ProductGitSyncState,
@@ -46,6 +51,8 @@ import type {
   EntryDiffStatus,
   EntryDiffStatusFilterValue,
   EntryEditablePatch,
+  EntryIssueItem,
+  EntryIssueRuleFilterValue,
   EntryLanguageCode,
   EntryPageResult,
   EntryQueryFilter,
@@ -111,6 +118,93 @@ export const entriesMockStore = createMockStore<EntriesPatchState>({
   }),
 });
 
+export interface EntriesIssueItemsState {
+  /** 产品级问题项写回（重算或 CI 报告导入）：productId -> entryId -> items。 */
+  overrides: Record<string, Record<string, EntryIssueItem[]>>;
+  /** 是否已从 CI 报告导入过（首次同步 Git 触发）。 */
+  imported: Record<string, boolean>;
+}
+
+export const entriesIssueItemsStore = createMockStore<EntriesIssueItemsState>({
+  key: "tm_entries_issue_items_v1",
+  version: 1,
+  label: "词条问题项数据",
+  module: "entries",
+  createSeed: () => ({ overrides: {}, imported: {} }),
+});
+
+/** 本地演示种子：不改 mock 词条文本/译文，仅给少量词条注入问题项；编辑后会被完整重算覆盖。 */
+const ISSUE_ITEM_SEED: Readonly<
+  Record<string, Readonly<Record<string, readonly EntryIssueItem[]>>>
+> = {
+  "prod-develop": {
+    "prod-develop-entry-0002": [
+      {
+        ruleId: "missing_translation",
+        ruleLabel: ISSUE_RULE_LABELS.missing_translation,
+        languages: ["russian", "spanish"],
+        reason: "必需语言译文缺失或聚合文本为空。",
+      },
+    ],
+    "prod-develop-entry-0003": [
+      {
+        ruleId: "consecutive_spaces",
+        ruleLabel: ISSUE_RULE_LABELS.consecutive_spaces,
+        languages: ["english", "spanish"],
+        reason: "包含多个连续空格。",
+      },
+    ],
+    "prod-develop-entry-0004": [
+      {
+        ruleId: "missing_translation",
+        ruleLabel: ISSUE_RULE_LABELS.missing_translation,
+        languages: ["english", "russian", "spanish", "french", "chinese"],
+        reason: "必需语言译文缺失或聚合文本为空。",
+      },
+    ],
+    "prod-develop-entry-0005": [
+      {
+        ruleId: "display_anomalies",
+        ruleLabel: ISSUE_RULE_LABELS.display_anomalies,
+        languages: ["french"],
+        reason: "包含异常字符 '·'（U+00B7）。",
+      },
+    ],
+    "prod-develop-entry-0006": [
+      {
+        ruleId: "language_purity",
+        ruleLabel: ISSUE_RULE_LABELS.language_purity,
+        languages: ["english"],
+        reason: "混写了其他语言。",
+      },
+    ],
+    "prod-develop-entry-0007": [
+      {
+        ruleId: "placeholder_consistency",
+        ruleLabel: ISSUE_RULE_LABELS.placeholder_consistency,
+        languages: ["english"],
+        reason: "缺少占位符 %n。",
+      },
+    ],
+    "prod-develop-entry-0008": [
+      {
+        ruleId: "entry_uniqueness",
+        ruleLabel: ISSUE_RULE_LABELS.entry_uniqueness,
+        languages: ["russian"],
+        reason: "同一文件同语言内词条身份重复出现（第 1 次，共 2 次）。",
+      },
+    ],
+    "prod-develop-entry-0009": [
+      {
+        ruleId: "entity_disambiguation",
+        ruleLabel: ISSUE_RULE_LABELS.entity_disambiguation,
+        languages: ["english"],
+        reason: "相同 source、comment 的重复词条存在不同译文。",
+      },
+    ],
+  },
+};
+
 const textEncoder = new TextEncoder();
 
 /** 「基于文件」Mock 映射表：普通文件按源词条文本映射（稳定标识缺失时按词条文本命中）。 */
@@ -168,11 +262,8 @@ function resolveLanguages(filter: EntryQueryFilter): readonly EntryLanguageCode[
   return filter.language ? [filter.language] : [];
 }
 
-function resolveCompleteness(filter: EntryQueryFilter): readonly ("complete" | "missing")[] {
-  if (filter.completenessList && filter.completenessList.length > 0) {
-    return filter.completenessList;
-  }
-  return filter.completeness ? [filter.completeness] : [];
+function resolveIssueRules(filter: EntryQueryFilter): readonly EntryIssueRuleFilterValue[] {
+  return filter.issueRules ?? [];
 }
 
 function resolveReviewStatuses(filter: EntryQueryFilter): readonly ReviewStatus[] {
@@ -253,25 +344,13 @@ function matchesFilter(record: EntryRecord, filter: EntryQueryFilter): boolean {
     return false;
   }
   const languages = resolveLanguages(filter);
-  const completenessList = resolveCompleteness(filter);
+  const issueRules = resolveIssueRules(filter);
   const reviewStatuses = resolveReviewStatuses(filter);
   const allowedDiffStatuses = expandDiffStatusFilter(resolveDiffStatuses(filter));
   const targetLangs = languages.length > 0 ? languages : ALL_ENTRY_LANGUAGES;
 
-  if (completenessList.length === 1) {
-    const mode = completenessList[0];
-    if (
-      mode === "missing" &&
-      !targetLangs.some((lang) => record.translations[lang].trim().length === 0)
-    ) {
-      return false;
-    }
-    if (
-      mode === "complete" &&
-      !targetLangs.some((lang) => record.translations[lang].trim().length > 0)
-    ) {
-      return false;
-    }
+  if (issueRules.length > 0 && !matchesIssueRuleFilter(record.issueItems, issueRules, languages)) {
+    return false;
   }
   if (
     reviewStatuses.length > 0 &&
@@ -373,7 +452,8 @@ function applyEntryPatch(
   isDirty: boolean,
   modifiedLangs: readonly EntryLanguageCode[],
   hasConflict: boolean,
-  diffStatusByLanguage: Record<EntryLanguageCode, EntryDiffStatus>
+  diffStatusByLanguage: Record<EntryLanguageCode, EntryDiffStatus>,
+  issueItems: readonly EntryIssueItem[]
 ): EntryRecord {
   const translations = patch?.translations
     ? { ...base.translations, ...patch.translations }
@@ -392,6 +472,7 @@ function applyEntryPatch(
     modifiedLangs,
     isModified: isDirty || modifiedLangs.length > 0,
     hasConflict,
+    issueItems,
   };
 }
 
@@ -405,6 +486,9 @@ export function listProductEntriesMerged(productId: string): EntryRecord[] {
   const productPatches = storeState.patches[productId] ?? {};
   const productReviews = storeState.reviewByLanguage[productId] ?? {};
   const dirtySet = new Set(storeState.dirtyByProduct[productId] ?? []);
+  const issueState = entriesIssueItemsStore.get();
+  const productIssueOverrides = issueState.overrides[productId];
+  const seedIssueItems = ISSUE_ITEM_SEED[productId];
   const {
     modifiedLangsByEntry,
     committedLangsByEntry,
@@ -419,6 +503,9 @@ export function listProductEntriesMerged(productId: string): EntryRecord[] {
     const modifiedLangs = modifiedLangsByEntry[item.id] ?? EMPTY_LANGS;
     const committedLangs = committedLangsByEntry[item.id] ?? EMPTY_LANGS;
     const conflictLangs = conflictLangsByEntry[item.id] ?? EMPTY_LANGS;
+    const issueItems = productIssueOverrides
+      ? (productIssueOverrides[item.id] ?? [])
+      : (seedIssueItems?.[item.id] ?? []);
     return applyEntryPatch(
       item,
       productPatches[item.id],
@@ -431,9 +518,130 @@ export function listProductEntriesMerged(productId: string): EntryRecord[] {
         conflictLangs,
         modifiedLangs,
         committedLangs,
-      })
+      }),
+      issueItems
     );
   });
+}
+
+/** 对受影响产品的全部词条执行 7 类规则完整重算并写回问题项 store。 */
+export function recalculateProductIssueItemsInStore(productId: string): void {
+  const entries = listProductEntriesMerged(productId);
+  if (entries.length === 0) return;
+  const result = recalculateProductIssueItems(entries);
+  const overrides: Record<string, EntryIssueItem[]> = {};
+  for (const entry of entries) {
+    overrides[entry.id] = result.get(entry.id) ?? [];
+  }
+  entriesIssueItemsStore.update((current) => ({
+    ...current,
+    overrides: { ...current.overrides, [productId]: overrides },
+  }));
+}
+
+/** 生成产品级 CI 报告行（mock 版 Excel 行数据；真实接入时由 Excel 解析替换）。 */
+export function buildMockIssueReportRows(productId: string): EntryIssueReportRow[] {
+  const entries = getGeneratedProductEntries(productId);
+  if (entries.length === 0) return [];
+  const rows: EntryIssueReportRow[] = [];
+  const first = entries[0];
+  const second = entries[1];
+  const third = entries[2];
+  const fourth = entries[3];
+  if (first) {
+    rows.push({
+      类型: "TS",
+      词条: first.entry,
+      tag: first.tag,
+      comment: first.comment,
+      唯一性id: first.id,
+      文件名: first.entrySource,
+      相对路径: first.entrySource,
+      缺项语言: "俄文",
+      全部定位: first.entrySource,
+    });
+  }
+  if (second) {
+    rows.push({
+      类型: "TS",
+      词条: second.entry,
+      tag: second.tag,
+      comment: second.comment,
+      唯一性id: second.id,
+      文件名: second.entrySource,
+      相对路径: second.entrySource,
+      不合格语言: "英文、西文",
+      全部定位: second.entrySource,
+      规则: "1. 连续空格",
+      问题原因: "1. 包含多个连续空格。",
+    });
+  }
+  if (third) {
+    rows.push({
+      类型: "TS",
+      词条: third.entry,
+      tag: third.tag,
+      comment: third.comment,
+      唯一性id: third.id,
+      文件名: third.entrySource,
+      相对路径: third.entrySource,
+      不合格语言: "法文",
+      全部定位: third.entrySource,
+      规则: "1. 显示异常字符",
+      问题原因: "1. 包含异常字符 '·'（U+00B7）。",
+    });
+  }
+  if (fourth) {
+    rows.push({
+      类型: "TS",
+      词条: fourth.entry,
+      tag: fourth.tag,
+      comment: fourth.comment,
+      唯一性id: fourth.id,
+      文件名: fourth.entrySource,
+      相对路径: fourth.entrySource,
+      待消歧语言: "英文",
+      全部定位: fourth.entrySource,
+    });
+  }
+  return rows;
+}
+
+function resolveIssueReportOverrides(
+  productId: string,
+  rows: readonly EntryIssueReportRow[]
+): Record<string, EntryIssueItem[]> {
+  const entries = listProductEntriesMerged(productId);
+  const parsed = parseEntryIssueReportRows(rows);
+  const overrides: Record<string, EntryIssueItem[]> = {};
+  for (const entry of entries) {
+    const matched =
+      parsed.get(entry.id) ??
+      parsed.get(`${entry.productId}::${entry.id}`) ??
+      parsed.get(entry.entry);
+    overrides[entry.id] = matched ? [...matched] : [];
+  }
+  return overrides;
+}
+
+/** 解析 CI 报告行并写回产品全部词条的问题项属性。 */
+export function syncIssueReportToEntriesInStore(
+  productId: string,
+  rows?: readonly EntryIssueReportRow[]
+): IssueReportSyncResult {
+  const entries = listProductEntriesMerged(productId);
+  const reportRows = rows ?? buildMockIssueReportRows(productId);
+  const overrides = resolveIssueReportOverrides(productId, reportRows);
+  entriesIssueItemsStore.update((current) => ({
+    ...current,
+    overrides: { ...current.overrides, [productId]: overrides },
+    imported: { ...current.imported, [productId]: true },
+  }));
+  let issueEntryCount = 0;
+  for (const items of Object.values(overrides)) {
+    if (items.length > 0) issueEntryCount += 1;
+  }
+  return { entryCount: entries.length, issueEntryCount };
 }
 
 function parseLanguagesFromPatch(patch: EntryEditablePatch): EntryLanguageCode[] {
@@ -446,12 +654,23 @@ function parseLanguagesFromPatch(patch: EntryEditablePatch): EntryLanguageCode[]
  * - 写内容 → 对应语种审核态 approved/rejected 回 pending（词条管理处规则）
  * - markDirty=false 时只改审核态、不计 dirty（INV-15）
  */
-export function applyExternalEntryPatch(
+interface ApplyExternalEntryPatchOptions {
+  markDirty?: boolean;
+  markModified?: boolean;
+  skipIssueRecalc?: boolean;
+}
+
+interface ApplyExternalEntryPatchOutcome {
+  entry: EntryRecord;
+  contentChanged: boolean;
+}
+
+function applyExternalEntryPatchOutcome(
   productId: string,
   entryId: string,
   patch: EntryEditablePatch,
-  options: { markDirty?: boolean; markModified?: boolean } = {}
-): EntryRecord | null {
+  options: ApplyExternalEntryPatchOptions = {}
+): ApplyExternalEntryPatchOutcome | null {
   const base = getGeneratedProductEntries(productId).find((item) => item.id === entryId);
   if (!base) {
     return null;
@@ -550,13 +769,57 @@ export function applyExternalEntryPatch(
   });
 
   const merged = listProductEntriesMerged(productId).find((item) => item.id === entryId);
+  let entry = merged ?? null;
   if (contentChanged && shouldMarkDirty && options.markModified !== false) {
     recordModifiedLanguages(productId, entryId, changedLanguages);
-    return (
-      listProductEntriesMerged(productId).find((item) => item.id === entryId) ?? merged ?? null
-    );
+    entry = listProductEntriesMerged(productId).find((item) => item.id === entryId) ?? entry;
   }
-  return merged ?? null;
+  if (!entry) return null;
+  return { entry, contentChanged };
+}
+
+/**
+ * 外部补丁入口（glossary 回写 / 兼容旧调用）。
+ * - 只允许 translations 与审核状态字段；其余字段忽略（INV-04）
+ * - 写内容 → 对应语种审核态 approved/rejected 回 pending（词条管理处规则）
+ * - markDirty=false 时只改审核态、不计 dirty（INV-15）
+ * - 内容变更后默认对产品全部词条完整重算问题项
+ */
+export function applyExternalEntryPatch(
+  productId: string,
+  entryId: string,
+  patch: EntryEditablePatch,
+  options: ApplyExternalEntryPatchOptions = {}
+): EntryRecord | null {
+  const outcome = applyExternalEntryPatchOutcome(productId, entryId, patch, options);
+  if (!outcome) return null;
+  if (outcome.contentChanged && options.skipIssueRecalc !== true) {
+    recalculateProductIssueItemsInStore(productId);
+  }
+  return outcome.entry;
+}
+
+/** 批量外部补丁入口：写入后对受影响产品只完整重算一次问题项。 */
+export function applyExternalEntryPatches(
+  productId: string,
+  updates: readonly EntryBatchPatch[],
+  options: ApplyExternalEntryPatchOptions = {}
+): EntryRecord[] {
+  const results: EntryRecord[] = [];
+  let anyChanged = false;
+  for (const update of updates) {
+    const outcome = applyExternalEntryPatchOutcome(productId, update.entryId, update.patch, {
+      ...options,
+      skipIssueRecalc: true,
+    });
+    if (!outcome) continue;
+    if (outcome.contentChanged) anyChanged = true;
+    results.push(outcome.entry);
+  }
+  if (anyChanged && options.skipIssueRecalc !== true) {
+    recalculateProductIssueItemsInStore(productId);
+  }
+  return results;
 }
 
 /** 词条管理处审核状态写入：不计 dirty，不改快照（INV-01/INV-02）。 */
@@ -739,6 +1002,39 @@ export class MockEntriesAdapter implements EntriesPort {
     return updated;
   }
 
+  async updateEntryPatches(
+    productId: string,
+    updates: readonly EntryBatchPatch[]
+  ): Promise<EntryRecord[]> {
+    if (updates.length === 0) return [];
+    const knownIds = new Set(listProductEntriesMerged(productId).map((item) => item.id));
+    for (const update of updates) {
+      if (!knownIds.has(update.entryId)) {
+        throw new Error(`Entry ${update.entryId} not found in product ${productId}`);
+      }
+    }
+    // INV-04 写白名单：只翻译内容进入内容通道；批量写入后统一重算一次。
+    return applyExternalEntryPatches(
+      productId,
+      updates.map((update) => ({
+        entryId: update.entryId,
+        patch: { translations: update.patch.translations },
+      })),
+      { markDirty: true }
+    );
+  }
+
+  async loadIssueReportRows(productId: string): Promise<readonly EntryIssueReportRow[]> {
+    return buildMockIssueReportRows(productId);
+  }
+
+  async syncIssueReportToEntries(
+    productId: string,
+    rows?: readonly EntryIssueReportRow[]
+  ): Promise<IssueReportSyncResult> {
+    return syncIssueReportToEntriesInStore(productId, rows);
+  }
+
   async updateReviewStatuses(
     productId: string,
     entryIds: readonly string[],
@@ -757,6 +1053,7 @@ export class MockEntriesAdapter implements EntriesPort {
     let updatedCount = 0;
     let keptBlankCount = 0;
     const writtenKeys = new Set<string>();
+    const affectedProducts = new Set<string>();
     const conflictItems: NonNullable<PreTranslateOutcome["conflictItems"]> = [];
     const reviewCandidates: EntryReviewCandidate[] = [];
     const needsGlossaryIndex =
@@ -790,9 +1087,10 @@ export class MockEntriesAdapter implements EntriesPort {
           productId,
           write.entryId,
           { translations: { [write.language]: write.value } },
-          { markDirty: true }
+          { markDirty: true, skipIssueRecalc: true }
         );
         if (!updated) continue;
+        affectedProducts.add(productId);
         updatedCount += 1;
         writtenKeys.add(`${productId}::${write.entryId}`);
         if (status === "approved") {
@@ -838,6 +1136,9 @@ export class MockEntriesAdapter implements EntriesPort {
           }
         }
       }
+    }
+    for (const productId of affectedProducts) {
+      recalculateProductIssueItemsInStore(productId);
     }
     const dirtyTotal = productIds.reduce(
       (sum, productId) => sum + (entriesMockStore.get().dirtyByProduct[productId]?.length ?? 0),
@@ -996,14 +1297,18 @@ export class MockEntriesAdapter implements EntriesPort {
 
   async importTranslations(rows: readonly ImportPreviewRow[]): Promise<ImportResult> {
     const applied = rows.filter((row) => row.kind === "update");
+    const updatesByProduct = new Map<string, EntryBatchPatch[]>();
     for (const row of applied) {
       if (!row.productId || !row.entryId || !row.language) continue;
-      applyExternalEntryPatch(
-        row.productId,
-        row.entryId,
-        { translations: { [row.language]: normalizeTranslation(row.translation) } },
-        { markDirty: true }
-      );
+      const updates = updatesByProduct.get(row.productId) ?? [];
+      updates.push({
+        entryId: row.entryId,
+        patch: { translations: { [row.language]: normalizeTranslation(row.translation) } },
+      });
+      updatesByProduct.set(row.productId, updates);
+    }
+    for (const [productId, updates] of updatesByProduct) {
+      applyExternalEntryPatches(productId, updates, { markDirty: true });
     }
     const dirtyByProduct: Record<string, number> = {};
     const state = entriesMockStore.get();
@@ -1123,6 +1428,9 @@ export class MockEntriesAdapter implements EntriesPort {
       };
     }
     await this.rebaselineSnapshot(productId);
+    if (!entriesIssueItemsStore.get().imported[productId]) {
+      syncIssueReportToEntriesInStore(productId);
+    }
     return {
       message: `已同步产品「${product.name}」远端变更并推送本地提交`,
       hasConflicts: false,
@@ -1169,16 +1477,21 @@ export class MockEntriesAdapter implements EntriesPort {
     productId: string,
     resolvedItems: readonly ConflictEntryItem[]
   ): void {
+    const updates: EntryBatchPatch[] = [];
     for (const item of resolvedItems) {
       if (item.resolution !== "git") continue;
       const lang = shortLangToEntryLang(item.lang);
       if (!lang) continue;
-      applyExternalEntryPatch(
-        productId,
-        item.entryId,
-        { translations: { [lang]: item.gitValue } },
-        { markDirty: false, markModified: false }
-      );
+      updates.push({
+        entryId: item.entryId,
+        patch: { translations: { [lang]: item.gitValue } },
+      });
+    }
+    if (updates.length > 0) {
+      applyExternalEntryPatches(productId, updates, {
+        markDirty: false,
+        markModified: false,
+      });
     }
   }
 

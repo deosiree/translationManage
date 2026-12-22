@@ -4,16 +4,17 @@ import { PatternSearchInput } from "@/shared/ui/PatternSearchInput";
 import { TagMultiSelect, type TagMultiSelectOption } from "@/shared/ui/TagMultiSelect";
 import type { TextSearchOptions } from "@/shared/utils/textPatternMatch";
 import {
-  COMPLETENESS_OPTIONS,
   DIFF_STATUS_FILTER_OPTIONS,
   ENTRY_LANGUAGES,
   ENTRY_STATUS_OPTIONS,
   FILTER_CONDITION_DEFS,
   type FilterConditionKey,
+  ISSUE_RULE_FILTER_OPTIONS,
   REVIEW_STATUS_OPTIONS,
 } from "../domain/constants";
 import type {
   EntryDiffStatusFilterValue,
+  EntryIssueRuleFilterValue,
   EntryLanguageCode,
   EntryQueryFilter,
   EntryStatus,
@@ -27,11 +28,11 @@ const LANGUAGE_SELECT_OPTIONS: readonly TagMultiSelectOption[] = ENTRY_LANGUAGES
   keywords: `${lang.code} ${lang.shortLabel}`,
 }));
 
-const COMPLETENESS_SELECT_OPTIONS: readonly TagMultiSelectOption[] = COMPLETENESS_OPTIONS.map(
+const ISSUE_RULE_SELECT_OPTIONS: readonly TagMultiSelectOption[] = ISSUE_RULE_FILTER_OPTIONS.map(
   (item) => ({
     value: item.value,
     label: item.label,
-    keywords: item.value,
+    keywords: `${item.value} ${item.label}`,
   })
 );
 
@@ -161,22 +162,17 @@ export function EntryFilterBar({
           </div>
         )}
 
-        {visibleSet.has("completeness") && (
+        {visibleSet.has("issueRules") && (
           <div className="flex flex-col gap-1">
-            <span className="text-slate-600 font-medium">完整度</span>
+            <span className="text-slate-600 font-medium">问题项</span>
             <TagMultiSelect
-              ariaLabel="完整度"
-              options={COMPLETENESS_SELECT_OPTIONS}
-              value={
-                draftFilter.completenessList ??
-                (draftFilter.completeness ? [draftFilter.completeness] : [])
-              }
+              ariaLabel="问题项"
+              options={ISSUE_RULE_SELECT_OPTIONS}
+              value={draftFilter.issueRules ?? []}
               onChange={(next) =>
                 onDraftChange({
                   ...draftFilter,
-                  completenessList:
-                    next.length > 0 ? (next as ("complete" | "missing")[]) : undefined,
-                  completeness: undefined,
+                  issueRules: next.length > 0 ? (next as EntryIssueRuleFilterValue[]) : undefined,
                 })
               }
               placeholder="全部（可输入多选）"
@@ -208,9 +204,9 @@ export function EntryFilterBar({
 
         {visibleSet.has("diffStatus") && (
           <div className="flex flex-col gap-1">
-            <span className="text-slate-600 font-medium">差异状态</span>
+            <span className="text-slate-600 font-medium">变更状态</span>
             <TagMultiSelect
-              ariaLabel="差异状态"
+              ariaLabel="变更状态"
               options={DIFF_STATUS_SELECT_OPTIONS}
               value={
                 draftFilter.diffStatuses ?? (draftFilter.diffStatus ? [draftFilter.diffStatus] : [])

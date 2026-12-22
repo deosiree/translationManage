@@ -2,6 +2,7 @@ import type {
   AggregateFieldOption,
   EntryDiffStatus,
   EntryDiffStatusFilterValue,
+  EntryIssueRuleFilterValue,
   EntryLanguageCode,
   EntryStatus,
   MachineTranslateEngine,
@@ -64,15 +65,25 @@ export const ENTRY_STATUS_OPTIONS: readonly { value: EntryStatus; label: string 
   { value: "disabled", label: "禁用" },
 ];
 
-export const COMPLETENESS_OPTIONS: readonly { value: "complete" | "missing"; label: string }[] = [
-  { value: "complete", label: "完整" },
-  { value: "missing", label: "缺失" },
+/** 问题项筛选选项：任意问题项 + 7 类规则（顺序与规格一致）。 */
+export const ISSUE_RULE_FILTER_OPTIONS: readonly {
+  value: EntryIssueRuleFilterValue;
+  label: string;
+}[] = [
+  { value: "any", label: "有任意问题项" },
+  { value: "missing_translation", label: "缺少翻译" },
+  { value: "consecutive_spaces", label: "连续空格" },
+  { value: "placeholder_consistency", label: "占位符一致性" },
+  { value: "display_anomalies", label: "显示异常字符" },
+  { value: "language_purity", label: "翻译纯度" },
+  { value: "entry_uniqueness", label: "词条唯一性" },
+  { value: "entity_disambiguation", label: "实体消歧" },
 ];
 
 export type FilterConditionKey =
   | "entry"
   | "language"
-  | "completeness"
+  | "issueRules"
   | "reviewStatus"
   | "diffStatus"
   | "translate"
@@ -93,9 +104,9 @@ export interface FilterConditionDef {
 export const FILTER_CONDITION_DEFS: readonly FilterConditionDef[] = [
   { key: "entry", label: "词条", defaultVisible: true },
   { key: "language", label: "翻译语种", defaultVisible: true },
-  { key: "completeness", label: "完整度", defaultVisible: true },
+  { key: "issueRules", label: "问题项", defaultVisible: true },
   { key: "translate", label: "翻译结果", defaultVisible: true },
-  { key: "diffStatus", label: "差异状态", defaultVisible: true },
+  { key: "diffStatus", label: "变更状态", defaultVisible: true },
   { key: "reviewStatus", label: "审核状态", defaultVisible: false },
   { key: "entryStatus", label: "词条状态", defaultVisible: false },
   { key: "tag", label: "tag", defaultVisible: false },
@@ -119,6 +130,7 @@ export type EntryColumnKey =
   | "spanish"
   | "french"
   | "chinese"
+  | "issueItems"
   | `review:${EntryLanguageCode}`
   | `diff:${EntryLanguageCode}`
   | "tag"
@@ -139,20 +151,21 @@ export const TABLE_COLUMN_DEFS: readonly TableColumnDef[] = [
   { key: "comment", label: "Comment", defaultVisible: true },
   { key: "entry", label: "词条", defaultVisible: true, required: true },
   { key: "english", label: "英文翻译", defaultVisible: true },
-  { key: "review:english", label: "英文审核状态", defaultVisible: false },
-  { key: "diff:english", label: "英文差异状态", defaultVisible: false },
   { key: "russian", label: "俄文翻译", defaultVisible: true },
-  { key: "review:russian", label: "俄文审核状态", defaultVisible: false },
-  { key: "diff:russian", label: "俄文差异状态", defaultVisible: false },
   { key: "spanish", label: "西文翻译", defaultVisible: true },
-  { key: "review:spanish", label: "西文审核状态", defaultVisible: false },
-  { key: "diff:spanish", label: "西文差异状态", defaultVisible: false },
   { key: "french", label: "法文翻译", defaultVisible: true },
-  { key: "review:french", label: "法文审核状态", defaultVisible: false },
-  { key: "diff:french", label: "法文差异状态", defaultVisible: false },
   { key: "chinese", label: "中文翻译", defaultVisible: true },
+  { key: "issueItems", label: "问题项", defaultVisible: true },
+  { key: "review:english", label: "英文审核状态", defaultVisible: false },
+  { key: "diff:english", label: "英文变更状态", defaultVisible: false },
+  { key: "review:russian", label: "俄文审核状态", defaultVisible: false },
+  { key: "diff:russian", label: "俄文变更状态", defaultVisible: false },
+  { key: "review:spanish", label: "西文审核状态", defaultVisible: false },
+  { key: "diff:spanish", label: "西文变更状态", defaultVisible: false },
+  { key: "review:french", label: "法文审核状态", defaultVisible: false },
+  { key: "diff:french", label: "法文变更状态", defaultVisible: false },
   { key: "review:chinese", label: "中文审核状态", defaultVisible: false },
-  { key: "diff:chinese", label: "中文差异状态", defaultVisible: false },
+  { key: "diff:chinese", label: "中文变更状态", defaultVisible: false },
   { key: "tag", label: "tag", defaultVisible: false },
   { key: "entrySource", label: "词条来源", defaultVisible: false },
   { key: "diFileName", label: "辞典名称", defaultVisible: false },

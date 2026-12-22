@@ -101,9 +101,10 @@ describe("modules/entries workspace UX flow", () => {
     expect(await screen.findByText(/单条词条：/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "关闭预翻译弹窗" }));
 
-    // 行内编辑：只翻译字段可改，Comment 不可编辑；保存后触发本地修改计数与高亮
-    const editButtons = screen.getAllByRole("button", { name: "编辑" });
-    fireEvent.click(editButtons[0]);
+    // 双击数据行进入行内编辑：只翻译字段可改，Comment 不可编辑；保存后触发本地修改计数与高亮
+    const firstDataRow = document.querySelector("tbody tr");
+    if (!firstDataRow) throw new Error("Expected at least one entry row");
+    fireEvent.doubleClick(firstDataRow);
     expect(screen.queryByLabelText("编辑 Comment")).not.toBeInTheDocument();
     const enInput = screen.getByLabelText("编辑英文翻译");
     fireEvent.change(enInput, { target: { value: "Edited mock English" } });

@@ -7,6 +7,7 @@ import type {
   ConflictFileGroup,
   ConflictResolution,
 } from "@/shared/contracts/workspace";
+import type { EntryIssueReportRow } from "./issueReport";
 import type {
   EntryContentSnapshot,
   EntryEditablePatch,
@@ -82,6 +83,16 @@ export interface ImportResult {
   dirtyByProduct: Record<string, number>;
 }
 
+export interface EntryBatchPatch {
+  entryId: string;
+  patch: EntryEditablePatch;
+}
+
+export interface IssueReportSyncResult {
+  entryCount: number;
+  issueEntryCount: number;
+}
+
 export interface EntriesPort {
   getProductTree(): Promise<ProductTreeNode[]>;
   getProductModules(productId: string): Promise<string[]>;
@@ -99,6 +110,18 @@ export interface EntriesPort {
     entryId: string,
     patch: EntryEditablePatch
   ): Promise<EntryRecord>;
+  /** 批量写翻译内容：一次写入并对受影响产品统一重算一次问题项。 */
+  updateEntryPatches(
+    productId: string,
+    updates: readonly EntryBatchPatch[]
+  ): Promise<EntryRecord[]>;
+  /** 读取产品 CI 问题项报告行（预留真实 Excel 解析接入点）。 */
+  loadIssueReportRows(productId: string): Promise<readonly EntryIssueReportRow[]>;
+  /** 解析 CI 报告行并写回产品全部词条的问题项属性。 */
+  syncIssueReportToEntries(
+    productId: string,
+    rows?: readonly EntryIssueReportRow[]
+  ): Promise<IssueReportSyncResult>;
   /** 独立写审核状态（不计 dirtyCount，不改快照）。 */
   updateReviewStatuses(
     productId: string,

@@ -216,7 +216,7 @@ describe("entries MockEntriesAdapter", () => {
     const blank = (
       await adapter.queryEntries({
         productId: "prod-develop",
-        filter: { language: "english", completeness: "missing" },
+        filter: { language: "english", issueRules: ["missing_translation"] },
         page: 1,
         pageSize: 1,
       })
@@ -254,7 +254,7 @@ describe("entries MockEntriesAdapter", () => {
     const blank = (
       await adapter.queryEntries({
         productId: "prod-develop",
-        filter: { language: "english", completeness: "missing" },
+        filter: { language: "english", issueRules: ["missing_translation"] },
         page: 1,
         pageSize: 1,
       })
@@ -404,7 +404,7 @@ describe("entries MockEntriesAdapter", () => {
     const blank = (
       await adapter.queryEntries({
         productId: "prod-develop",
-        filter: { language: "english", completeness: "missing" },
+        filter: { language: "english", issueRules: ["missing_translation"] },
         page: 1,
         pageSize: 1,
       })

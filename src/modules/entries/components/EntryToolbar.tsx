@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Check,
   Columns3,
   Download,
   GitCommitHorizontal,
@@ -7,6 +8,7 @@ import {
   History,
   Languages,
   Layers,
+  Pencil,
   RefreshCw,
   UploadCloud,
   X,
@@ -46,6 +48,16 @@ interface EntryToolbarProps {
   onOpenHistoryDiff: () => void;
   onOpenPreTranslate: () => void;
   canEdit: boolean;
+  /** 当前正在单行/单组编辑的词条 key；非空时禁用批量编辑。 */
+  editingEntryId?: string | null;
+  /** 聚合视图已勾选的聚合组数量。 */
+  selectedGroupCount?: number;
+  /** 批量编辑进行中：工具栏表格组显示「保存 / 取消」。 */
+  batchEditing?: boolean;
+  batchSaving?: boolean;
+  onStartBatchEdit?: () => void;
+  onSaveBatchEdit?: () => void;
+  onCancelBatchEdit?: () => void;
   onOpenExport: () => void;
   /** 聚合状态：null = 取消聚合（默认）。 */
   aggregateFields: readonly string[] | null;
@@ -80,6 +92,13 @@ export function EntryToolbar({
   onOpenHistoryDiff,
   onOpenPreTranslate,
   canEdit,
+  editingEntryId = null,
+  selectedGroupCount = 0,
+  batchEditing = false,
+  batchSaving = false,
+  onStartBatchEdit,
+  onSaveBatchEdit,
+  onCancelBatchEdit,
   onOpenExport,
   aggregateFields,
   aggregateBusy = false,
@@ -90,6 +109,14 @@ export function EntryToolbar({
   const [colsOpen, setColsOpen] = useState(false);
   const colSet = new Set(visibleColumns);
   const aggregating = aggregateFields !== null && aggregateFields.length > 0;
+  const hasBatchTarget = aggregating ? selectedGroupCount > 0 : selectedCount > 0;
+  const batchEditDisabled =
+    total === 0 ||
+    disabled ||
+    !canEdit ||
+    batchSaving ||
+    Boolean(editingEntryId) ||
+    !hasBatchTarget;
 
   // Git 组按需显隐：拉取与提交/推送同时需要时合并为「同步」，横向平滑展宽进退场
   const effectiveLocalChanges = hasLocalChanges ?? (modifiedCount ?? 0) > 0;
@@ -130,7 +157,37 @@ export function EntryToolbar({
           </span>
         )}
 
-        {selectedCount === 0 ? (
+        {aggregating ? (
+          selectedGroupCount === 0 ? (
+            <span data-testid="toolbar-selection-summary" className="text-slate-600">
+              已选 <strong className="text-slate-900">0</strong> 组
+            </span>
+          ) : (
+            <>
+              <span
+                data-testid="toolbar-selection-summary"
+                className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-blue-700 font-medium"
+              >
+                <span>已选 {selectedGroupCount} 组</span>
+                <button
+                  type="button"
+                  onClick={onClearSelection}
+                  aria-label="清空选择"
+                  className="hover:text-blue-900 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+              <button
+                type="button"
+                onClick={onClearSelection}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                清空全部已选
+              </button>
+            </>
+          )
+        ) : selectedCount === 0 ? (
           <span data-testid="toolbar-selection-summary" className="text-slate-600">
             已选 <strong className="text-slate-900">0</strong> 条
           </span>
@@ -239,7 +296,7 @@ export function EntryToolbar({
         >
           <button
             type="button"
-            disabled={total === 0 || disabled || !canEdit}
+            disabled={total === 0 || disabled || !canEdit || batchEditing}
             onClick={onOpenPreTranslate}
             className={primaryBtnClass}
           >
@@ -247,9 +304,43 @@ export function EntryToolbar({
             <span>翻译</span>
           </button>
 
+          {batchEditing ? (
+            <>
+              <button
+                type="button"
+                disabled={batchSaving}
+                onClick={onSaveBatchEdit}
+                className={primaryBtnClass}
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>保存</span>
+              </button>
+              <button
+                type="button"
+                disabled={batchSaving}
+                onClick={onCancelBatchEdit}
+                className={secondaryBtnClass}
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>取消</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={batchEditDisabled}
+              title={hasBatchTarget ? "对已勾选的词条进入批量编辑" : "请先勾选要编辑的词条或聚合组"}
+              onClick={onStartBatchEdit}
+              className={secondaryBtnClass}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              <span>编辑</span>
+            </button>
+          )}
+
           <button
             type="button"
-            disabled={total === 0 || disabled}
+            disabled={total === 0 || disabled || batchEditing}
             onClick={onOpenExport}
             className={secondaryBtnClass}
           >
@@ -262,7 +353,7 @@ export function EntryToolbar({
             aria-label={aggregating ? "取消聚合" : "聚合"}
             aria-busy={aggregateBusy}
             title={aggregating ? "取消聚合，恢复逐条行" : "按所选字段聚合（只改变视图）"}
-            disabled={aggregateBusy || (aggregating ? false : total === 0)}
+            disabled={aggregateBusy || batchEditing || (aggregating ? false : total === 0)}
             onClick={aggregating ? onCancelAggregate : onOpenAggregateConfig}
             data-face={aggregating ? "cancel" : "aggregate"}
             className={`flip-btn inline-flex h-7 w-[88px] shrink-0 items-center justify-center rounded-md border text-xs font-medium disabled:opacity-40 cursor-pointer ${

@@ -250,26 +250,26 @@ describe("entries diff status UI", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "列设置" }));
     for (const label of [
-      "英文差异状态",
-      "俄文差异状态",
-      "西文差异状态",
-      "法文差异状态",
-      "中文差异状态",
+      "英文变更状态",
+      "俄文变更状态",
+      "西文变更状态",
+      "法文变更状态",
+      "中文变更状态",
     ]) {
       fireEvent.click(screen.getByLabelText(label));
     }
     fireEvent.click(screen.getByRole("button", { name: "列设置" }));
     for (const label of [
-      "英文差异状态",
-      "俄文差异状态",
-      "西文差异状态",
-      "法文差异状态",
-      "中文差异状态",
+      "英文变更状态",
+      "俄文变更状态",
+      "西文变更状态",
+      "法文变更状态",
+      "中文变更状态",
     ]) {
       expect(await screen.findByRole("columnheader", { name: label })).toBeInTheDocument();
     }
 
-    // 冲突条目：英文有冲突，中文已同步，冲突 tag 为红色高亮
+    // 冲突条目：英文有冲突，中文已同步；词条列不再显示冲突 tag
     fireEvent.change(screen.getByPlaceholderText("输入词条或 Key"), {
       target: { value: "alarm.device.offline.0001" },
     });
@@ -284,10 +284,7 @@ describe("entries diff status UI", () => {
       expect(conflictRow.querySelector('td[data-diff-status="synced"]')).toHaveTextContent(
         "已同步"
       );
-      expect(within(conflictRow as HTMLElement).getByText("冲突")).toHaveClass(
-        "bg-red-100/80",
-        "text-red-950"
-      );
+      expect(within(conflictRow as HTMLElement).queryByText("冲突")).not.toBeInTheDocument();
     }
 
     // 已提交条目
