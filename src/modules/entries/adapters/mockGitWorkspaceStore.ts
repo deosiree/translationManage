@@ -97,6 +97,8 @@ export interface GitWorkspaceState {
   createdProducts: CustomProductRecord[];
   nodeEdits: Record<string, TreeNodeEditPatch>;
   modifiedLangsByProduct: Record<string, Record<string, EntryLanguageCode[]>>;
+  /** 本地已提交但尚未推送的语种：productId -> entryId -> languages。 */
+  committedLangsByProduct: Record<string, Record<string, EntryLanguageCode[]>>;
   conflictsByProduct: Record<string, ConflictFileGroup[]>;
   /** 历史版本比对行级决策（按 productId -> itemId 持久化，保证切换/重查不丢失）。 */
   historyResolutionsByProduct: Record<string, Record<string, ConflictResolution>>;
@@ -241,9 +243,26 @@ function createInitialModifiedLangs(): Record<string, Record<string, EntryLangua
   };
 }
 
+function createInitialCommittedLangs(): Record<string, Record<string, EntryLanguageCode[]>> {
+  return {
+    "prod-develop": {
+      "prod-develop-entry-0003": ["english"],
+    },
+    "prod-mon-cn-1120": {
+      "prod-mon-cn-1120-entry-0001": ["english"],
+    },
+    "prod-gateway": {
+      "prod-gateway-entry-0001": ["english"],
+    },
+    "prod-toolbox": {
+      "prod-toolbox-entry-0001": ["english", "russian"],
+    },
+  };
+}
+
 export const entriesGitWorkspaceStore = createMockStore<GitWorkspaceState>({
   key: "tm_entries_git_workspace_v1",
-  version: 2,
+  version: 3,
   label: "词条 Git 同步与树扩展数据",
   module: "entries",
   createSeed: () => ({
@@ -251,6 +270,7 @@ export const entriesGitWorkspaceStore = createMockStore<GitWorkspaceState>({
     createdProducts: [],
     nodeEdits: {},
     modifiedLangsByProduct: createInitialModifiedLangs(),
+    committedLangsByProduct: createInitialCommittedLangs(),
     conflictsByProduct: createInitialConflicts(),
     historyResolutionsByProduct: {},
     commitsByProduct: {
@@ -274,22 +294,45 @@ export const entriesGitWorkspaceStore = createMockStore<GitWorkspaceState>({
   }),
 });
 
-export function getProductGitSnapshot(productId: string): {
+export function getProductGitSnapshot(
+  productId: string,
+  baseNode?: Pick<ProductTreeNode, "id" | "isGitBound"> | null
+): {
   modifiedLangsByEntry: Readonly<Record<string, readonly EntryLanguageCode[]>>;
+  committedLangsByEntry: Readonly<Record<string, readonly EntryLanguageCode[]>>;
+  conflictLangsByEntry: Readonly<Record<string, readonly EntryLanguageCode[]>>;
   conflictEntryIds: ReadonlySet<string>;
+  isGitBound: boolean;
 } {
   const state = entriesGitWorkspaceStore.get();
+  const isGitBound = resolveProductGitBound(
+    { id: productId, isGitBound: baseNode?.isGitBound ?? true },
+    state
+  );
   const modifiedLangsByEntry = state.modifiedLangsByProduct[productId] ?? {};
+  const committedLangsByEntry = state.committedLangsByProduct?.[productId] ?? {};
   const groups = state.conflictsByProduct[productId] ?? [];
   const conflictEntryIds = new Set<string>();
+  const conflictLangsByEntry: Record<string, EntryLanguageCode[]> = {};
   for (const group of groups) {
     for (const item of group.items) {
-      if (item.resolution === "unresolved") {
-        conflictEntryIds.add(item.entryId);
+      if (item.resolution !== "unresolved") continue;
+      conflictEntryIds.add(item.entryId);
+      const lang = shortLangToEntryLang(item.lang);
+      if (!lang) continue;
+      const existing = conflictLangsByEntry[item.entryId] ?? [];
+      if (!existing.includes(lang)) {
+        conflictLangsByEntry[item.entryId] = [...existing, lang];
       }
     }
   }
-  return { modifiedLangsByEntry, conflictEntryIds };
+  return {
+    modifiedLangsByEntry,
+    committedLangsByEntry,
+    conflictLangsByEntry,
+    conflictEntryIds,
+    isGitBound,
+  };
 }
 
 export function getModifiedLangsForEntry(
@@ -413,10 +456,12 @@ function computeProductStatus(
     return { gitStatus: "conflict", conflictCount };
   }
   const modifiedCount = Object.keys(state.modifiedLangsByProduct[productId] ?? {}).length;
+  const committedCount = Object.keys(state.committedLangsByProduct?.[productId] ?? {}).length;
   const aheadCount = state.aheadCountByProduct?.[productId] ?? 0;
   const behindCount = state.behindCountByProduct?.[productId] ?? 0;
   if (
     modifiedCount > 0 ||
+    committedCount > 0 ||
     aheadCount > 0 ||
     behindCount > 0 ||
     state.pendingPushByProduct[productId]
@@ -744,7 +789,8 @@ function applyConflictGroupsTransition(
   productId: string,
   nextGroups: ConflictFileGroup[]
 ): GitWorkspaceState {
-  const prevUnresolved = (current.conflictsByProduct[productId] ?? []).reduce(
+  const prevGroups = current.conflictsByProduct[productId] ?? [];
+  const prevUnresolved = prevGroups.reduce(
     (sum, g) => sum + g.items.filter((i) => i.resolution === "unresolved").length,
     0
   );
@@ -756,8 +802,43 @@ function applyConflictGroupsTransition(
   if (prevUnresolved > 0 && nextUnresolved === 0) {
     nextAhead[productId] = Math.max(nextAhead[productId] ?? 0, 1);
   }
+
+  // 仅将「本次由 unresolved 变为 resolved」的条目语种并入已提交集合（待推送）。
+  const nextByKey = new Map<string, ConflictEntryItem>();
+  for (const group of nextGroups) {
+    for (const item of group.items) {
+      nextByKey.set(`${group.fileId}::${item.entryId}::${item.lang}`, item);
+    }
+  }
+  const additions = new Map<string, EntryLanguageCode[]>();
+  for (const group of prevGroups) {
+    for (const item of group.items) {
+      if (item.resolution !== "unresolved") continue;
+      const next = nextByKey.get(`${group.fileId}::${item.entryId}::${item.lang}`);
+      if (!next || next.resolution === "unresolved") continue;
+      const lang = shortLangToEntryLang(item.lang);
+      if (!lang) continue;
+      const langs = additions.get(item.entryId) ?? [];
+      if (!langs.includes(lang)) langs.push(lang);
+      additions.set(item.entryId, langs);
+    }
+  }
+  let nextCommitted = current.committedLangsByProduct ?? {};
+  if (additions.size > 0) {
+    const productCommitted = { ...(nextCommitted[productId] ?? {}) };
+    for (const [entryId, langs] of additions) {
+      const existing = new Set(productCommitted[entryId] ?? []);
+      for (const lang of langs) existing.add(lang);
+      productCommitted[entryId] = [...existing];
+    }
+    nextCommitted = {
+      ...nextCommitted,
+      [productId]: productCommitted,
+    };
+  }
   return {
     ...current,
+    committedLangsByProduct: nextCommitted,
     conflictsByProduct: {
       ...current.conflictsByProduct,
       [productId]: nextGroups,
@@ -781,7 +862,7 @@ export function resolveConflictEntryInStore(
       const nextItems = group.items.map((item) => {
         if (item.entryId === entryId && item.lang === lang) {
           const updated: ConflictEntryItem = { ...item, resolution };
-          resolvedItems.push(updated);
+          if (item.resolution === "unresolved") resolvedItems.push(updated);
           return updated;
         }
         return item;
@@ -812,7 +893,7 @@ export function resolveConflictFileInStore(
       if (group.fileId !== fileId) return group;
       const nextItems = group.items.map((item) => {
         const updated: ConflictEntryItem = { ...item, resolution };
-        resolvedItems.push(updated);
+        if (item.resolution === "unresolved") resolvedItems.push(updated);
         return updated;
       });
       return {
@@ -848,7 +929,7 @@ export function resolveConflictItemsInStore(
       const nextItems = group.items.map((item) => {
         if (targetKeys.has(`${group.fileId}::${item.entryId}::${item.lang}`)) {
           const updated: ConflictEntryItem = { ...item, resolution };
-          resolvedItems.push(updated);
+          if (item.resolution === "unresolved") resolvedItems.push(updated);
           return updated;
         }
         return item;
@@ -890,13 +971,29 @@ export function commitProductChangesInStore(
   };
   entriesGitWorkspaceStore.update((current) => {
     const nextModified = { ...current.modifiedLangsByProduct };
+    const productModified = nextModified[productId] ?? {};
     delete nextModified[productId];
+    const productCommitted: Record<string, EntryLanguageCode[]> = {
+      ...(current.committedLangsByProduct?.[productId] ?? {}),
+    };
+    for (const [entryId, langs] of Object.entries(productModified)) {
+      const existing = new Set(productCommitted[entryId] ?? []);
+      for (const lang of langs) existing.add(lang);
+      if (existing.size > 0) productCommitted[entryId] = [...existing];
+    }
+    const nextCommitted = { ...(current.committedLangsByProduct ?? {}) };
+    if (Object.keys(productCommitted).length > 0) {
+      nextCommitted[productId] = productCommitted;
+    } else {
+      delete nextCommitted[productId];
+    }
     const existingCommits = current.commitsByProduct[productId] ?? [...DEFAULT_COMMITS];
     const nextAhead = { ...(current.aheadCountByProduct ?? {}) };
     nextAhead[productId] = (nextAhead[productId] ?? 0) + 1;
     return {
       ...current,
       modifiedLangsByProduct: nextModified,
+      committedLangsByProduct: nextCommitted,
       commitsByProduct: {
         ...current.commitsByProduct,
         [productId]: [commit, ...existingCommits],
@@ -930,11 +1027,14 @@ export function pushProductToGitInStore(productId: string): void {
     delete nextAhead[productId];
     const nextHistoryResolutions = { ...(current.historyResolutionsByProduct ?? {}) };
     delete nextHistoryResolutions[productId];
+    const nextCommitted = { ...(current.committedLangsByProduct ?? {}) };
+    delete nextCommitted[productId];
     return {
       ...current,
       pendingPushByProduct: nextPending,
       aheadCountByProduct: nextAhead,
       historyResolutionsByProduct: nextHistoryResolutions,
+      committedLangsByProduct: nextCommitted,
     };
   });
 }
@@ -1055,8 +1155,14 @@ export function syncProductWithGitInStore(productId: string): {
     delete nextAhead[productId];
     delete nextBehind[productId];
     delete nextPending[productId];
+    const nextCommitted = { ...(current.committedLangsByProduct ?? {}) };
+    delete nextCommitted[productId];
+    const nextModified = { ...current.modifiedLangsByProduct };
+    delete nextModified[productId];
     return {
       ...current,
+      modifiedLangsByProduct: nextModified,
+      committedLangsByProduct: nextCommitted,
       pendingPushByProduct: nextPending,
       aheadCountByProduct: nextAhead,
       behindCountByProduct: nextBehind,

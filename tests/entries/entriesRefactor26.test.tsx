@@ -71,6 +71,8 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     // 默认隐藏各类 xx状态 列
     expect(screen.queryByRole("columnheader", { name: "英文审核状态" })).not.toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "中文审核状态" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "英文差异状态" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "中文差异状态" })).not.toBeInTheDocument();
 
     // 查询区全部下拉框均为可输入多选下拉框（无原生 <select>），支持输入过滤、多选与移除标签，且与列设置完全独立
     expect(document.querySelectorAll("form select")).toHaveLength(0);
@@ -96,6 +98,17 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
       expect(cb).toBeEnabled();
       expect(cb).toBeChecked();
     }
+    for (const label of [
+      "英文差异状态",
+      "俄文差异状态",
+      "西文差异状态",
+      "法文差异状态",
+      "中文差异状态",
+    ]) {
+      const cb = screen.getByLabelText(label) as HTMLInputElement;
+      expect(cb).toBeEnabled();
+      expect(cb).not.toBeChecked();
+    }
     fireEvent.click(screen.getByRole("button", { name: "列设置" }));
 
     // 近似查询直接作用于主表格，按相似度降序展示
@@ -108,18 +121,69 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     expect((await screen.findAllByText(/相似度 \d+%/)).length).toBeGreaterThan(0);
   }, 15000);
 
-  it("AC-3: filters only modified entries when 是否修改 is checked and highlights modified cells", async () => {
+  it("AC-3: replaces 是否修改 with 差异状态 filtering and highlights conflict/modified cells", async () => {
     await useAuthStore.getState().quickLogin("admin");
     renderEntries();
     expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByLabelText("是否修改"));
-    expect(await screen.findByText(/共 4 条/)).toBeInTheDocument();
+    // 「是否修改」复选框及其条件设置项已下线
+    expect(screen.queryByLabelText("是否修改")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "条件设置" }));
+    expect(screen.queryByLabelText("是否修改")).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "差异状态" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "条件设置" }));
 
-    const modifiedRows = document.querySelectorAll('tr[data-entry-modified="true"]');
-    expect(modifiedRows.length).toBe(4);
-    const modifiedCells = document.querySelectorAll('td[data-modified="true"]');
-    expect(modifiedCells.length).toBeGreaterThanOrEqual(4);
+    // 冲突 tag 改为红色背景高亮样式
+    const conflictTags = Array.from(document.querySelectorAll("td span")).filter(
+      (el) => el.textContent === "冲突"
+    );
+    expect(conflictTags.length).toBeGreaterThan(0);
+    expect(conflictTags[0]).toHaveClass("bg-red-100/80", "font-medium", "text-red-950");
+
+    // 差异状态查询条件选项覆盖 4 原子态 + 全部 + 未同步的所有状态
+    const diffCombo = screen.getByRole("combobox", { name: "差异状态" });
+    fireEvent.click(diffCombo);
+    const diffListbox = await screen.findByRole("listbox", { name: "差异状态选项" });
+    expect(
+      within(diffListbox)
+        .getAllByRole("option")
+        .map((el) => el.textContent?.trim())
+    ).toEqual(["已同步", "已提交", "修改待提交", "有冲突", "全部", "未同步的所有状态"]);
+    fireEvent.click(within(diffListbox).getByRole("option", { name: "未同步的所有状态" }));
+    fireEvent.keyDown(diffCombo, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "查询" }));
+    expect(await screen.findByText(/共 10 条/)).toBeInTheDocument();
+
+    // 开启英文差异状态列后，未同步词条按状态渲染并高亮
+    fireEvent.click(screen.getByRole("button", { name: "列设置" }));
+    fireEvent.click(screen.getByLabelText("英文差异状态"));
+    fireEvent.click(screen.getByRole("button", { name: "列设置" }));
+    expect(await screen.findByRole("columnheader", { name: "英文差异状态" })).toBeInTheDocument();
+
+    const conflictCells = document.querySelectorAll('td[data-diff-status="conflict"]');
+    const modifiedCells = document.querySelectorAll('td[data-diff-status="modified"]');
+    const committedCells = document.querySelectorAll('td[data-diff-status="committed"]');
+    expect(conflictCells).toHaveLength(2);
+    expect(modifiedCells).toHaveLength(2);
+    expect(committedCells).toHaveLength(1);
+    expect(conflictCells[0]?.querySelector("span")).toHaveClass(
+      "bg-red-100/80",
+      "font-medium",
+      "text-red-950"
+    );
+    expect(modifiedCells[0]?.querySelector("span")).toHaveClass(
+      "bg-amber-100/80",
+      "font-medium",
+      "text-amber-950"
+    );
+    expect(committedCells[0]?.querySelector("span")).toHaveClass(
+      "bg-blue-100/80",
+      "font-medium",
+      "text-blue-950"
+    );
+    expect(conflictCells[0]).toHaveTextContent("有冲突");
+    expect(modifiedCells[0]).toHaveTextContent("修改待提交");
+    expect(committedCells[0]).toHaveTextContent("已提交");
   });
 
   it("AC-4: supports context menu create directory, create product with git toggle, and edit node", async () => {
@@ -518,9 +582,7 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     expect(commentIdx).toBeGreaterThan(-1);
     expect(entryIdx).toBeGreaterThan(commentIdx);
 
-    // 勾选「是否修改」后：词条列无「已修改」胶囊与 mono key，修改单元格无边框仅背景色高亮
-    fireEvent.click(screen.getByLabelText("是否修改"));
-    expect(await screen.findByText(/共 4 条/)).toBeInTheDocument();
+    // 词条列无「已修改」胶囊与 mono key，修改单元格无边框仅背景色高亮
     const tbody = table.querySelector("tbody");
     expect(tbody).not.toBeNull();
     if (tbody) {
@@ -532,9 +594,13 @@ describe("Issue #26 entries workspace refactor acceptance", () => {
     expect(modifiedCell).toHaveClass("bg-amber-100/80");
     expect(modifiedCell).not.toHaveClass("ring-1", "ring-amber-300");
 
-    // 恢复全部词条，测试词条、翻译结果及条件设置开启的 Comment 输入框独立的 PatternSearchInput 高级功能
-    fireEvent.click(screen.getByLabelText("是否修改"));
-    expect(await screen.findByText(/共 1001 条/)).toBeInTheDocument();
+    // 词条列冲突 tag 为红色背景高亮样式（无边框）
+    const conflictTag = Array.from(document.querySelectorAll("td span")).find(
+      (el) => el.textContent === "冲突"
+    );
+    expect(conflictTag).not.toBeUndefined();
+    expect(conflictTag).toHaveClass("bg-red-100/80", "font-medium", "text-red-950");
+    expect(conflictTag).not.toHaveClass("border", "ring-1");
 
     fireEvent.click(screen.getByRole("button", { name: "条件设置" }));
     fireEvent.click(screen.getByLabelText("Comment"));

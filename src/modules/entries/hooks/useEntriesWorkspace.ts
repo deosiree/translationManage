@@ -35,8 +35,8 @@ import type {
   ReviewStatus,
 } from "../domain/types";
 
-const FILTER_PREF_KEY = "tm_entries_filter_prefs_v3";
-const COLUMN_PREF_KEY = "tm_entries_col_prefs_v4";
+const FILTER_PREF_KEY = "tm_entries_filter_prefs_v4";
+const COLUMN_PREF_KEY = "tm_entries_col_prefs_v5";
 
 function readStoredKeys<T extends string>(
   storageKey: string,
@@ -92,9 +92,9 @@ const ALL_FILTER_KEYS: readonly FilterConditionKey[] = [
   "language",
   "completeness",
   "reviewStatus",
+  "diffStatus",
   "translate",
   "entryStatus",
-  "onlyModified",
   "tag",
   "entrySource",
   "maxByteLimit",
@@ -109,14 +109,19 @@ const ALL_COLUMN_KEYS: readonly EntryColumnKey[] = [
   "entry",
   "english",
   "review:english",
+  "diff:english",
   "russian",
   "review:russian",
+  "diff:russian",
   "spanish",
   "review:spanish",
+  "diff:spanish",
   "french",
   "review:french",
+  "diff:french",
   "chinese",
   "review:chinese",
+  "diff:chinese",
   "tag",
   "entrySource",
   "diFileName",
@@ -904,16 +909,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     setEditingEntryId(null);
   }, [draftFilter]);
 
-  const toggleOnlyModified = useCallback(
-    (checked: boolean) => {
-      const nextDraft = { ...draftFilter, onlyModified: checked || undefined };
-      setDraftFilter(nextDraft);
-      setAppliedFilter((prev) => ({ ...prev, onlyModified: checked || undefined }));
-      setPage(1);
-    },
-    [draftFilter]
-  );
-
   const resetSearch = useCallback(() => {
     setDraftFilter({});
     setAppliedFilter({});
@@ -1232,7 +1227,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     appliedFilter,
     applySearch,
     applySimilarSearch,
-    toggleOnlyModified,
     resetSearch,
     viewMode,
     setViewMode,

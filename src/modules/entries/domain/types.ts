@@ -19,6 +19,12 @@ export type TranslateStatus =
 /** 每语种审核状态（三态，独立于翻译内容，不计 dirtyCount）。 */
 export type ReviewStatus = "pending_review" | "approved" | "rejected";
 
+/** 每语种 Git 差异状态（4 个互斥原子态）。 */
+export type EntryDiffStatus = "synced" | "committed" | "modified" | "conflict";
+
+/** 差异状态筛选值：4 原子态 + 全部 + 未同步的所有状态。 */
+export type EntryDiffStatusFilterValue = EntryDiffStatus | "all" | "unsynced";
+
 export interface EntryRecord {
   id: string;
   productId: string;
@@ -29,6 +35,8 @@ export interface EntryRecord {
   translateStatus: TranslateStatus;
   /** 每语种审核状态：唯一事实源。 */
   reviewByLanguage: Record<EntryLanguageCode, ReviewStatus>;
+  /** 每语种 Git 差异状态：唯一事实源（未绑定 Git 时全部为 synced）。 */
+  diffStatusByLanguage?: Record<EntryLanguageCode, EntryDiffStatus>;
   tag: string;
   entrySource: string;
   diFileName: string;
@@ -38,7 +46,7 @@ export interface EntryRecord {
   updatedAt: string;
   translations: Record<EntryLanguageCode, string>;
   isDirty?: boolean;
-  /** 本地已修改的语种列表（用于单元格高亮与“是否修改”筛选）。 */
+  /** 本地已修改的语种列表（用于单元格高亮）。 */
   modifiedLangs?: readonly EntryLanguageCode[];
   /** 是否存在本地修改。 */
   isModified?: boolean;
@@ -108,7 +116,8 @@ export interface EntryQueryFilter {
   wholeWord?: boolean;
   useRegex?: boolean;
   fieldSearchOptions?: Partial<Record<EntryTextFilterField, TextSearchOptions>>;
-  onlyModified?: boolean;
+  diffStatus?: EntryDiffStatusFilterValue | "";
+  diffStatuses?: readonly EntryDiffStatusFilterValue[];
   similarQuery?: boolean;
 }
 

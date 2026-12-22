@@ -4,7 +4,12 @@ import {
   getProductSelection,
   type MultiProductSelection,
 } from "@/shared/selection/multiProductSelection";
-import { ENTRY_LANGUAGES, type EntryColumnKey, REVIEW_STATUS_OPTIONS } from "../domain/constants";
+import {
+  DIFF_STATUS_OPTIONS,
+  ENTRY_LANGUAGES,
+  type EntryColumnKey,
+  REVIEW_STATUS_OPTIONS,
+} from "../domain/constants";
 import { type HeaderCheckState, isRowSelected } from "../domain/selection";
 import type { EntryEditablePatch, EntryLanguageCode, EntryRecord } from "../domain/types";
 
@@ -46,6 +51,7 @@ export interface EntryTableProps {
 }
 
 const STATUS_LABEL = new Map(REVIEW_STATUS_OPTIONS.map((item) => [item.value, item.label]));
+const DIFF_STATUS_LABEL = new Map(DIFF_STATUS_OPTIONS.map((item) => [item.value, item.label]));
 
 interface RowEditDraft {
   translations: Record<EntryLanguageCode, string>;
@@ -191,6 +197,30 @@ export function EntryTable({
     );
   }
 
+  function renderDiffCell(row: EntryRecord, lang: EntryLanguageCode) {
+    const status = row.diffStatusByLanguage?.[lang] ?? "synced";
+    const tone =
+      status === "conflict"
+        ? "bg-red-100/80 font-medium text-red-950"
+        : status === "modified"
+          ? "bg-amber-100/80 font-medium text-amber-950"
+          : status === "committed"
+            ? "bg-blue-100/80 font-medium text-blue-950"
+            : "bg-slate-100 text-slate-600";
+    return (
+      <td
+        key={`diff:${lang}`}
+        data-diff-status={status}
+        className="py-2 px-3"
+        title={DIFF_STATUS_LABEL.get(status) ?? status}
+      >
+        <span className={`inline-flex rounded px-1.5 py-0.5 text-[10px] ${tone}`}>
+          {DIFF_STATUS_LABEL.get(status) ?? status}
+        </span>
+      </td>
+    );
+  }
+
   function renderRowCells(row: EntryRecord, indexLabel: string, editable: boolean) {
     const checked = isRowSelected(getProductSelection(selection, row.productId), row.id);
     const isEditing =
@@ -217,7 +247,7 @@ export function EntryTable({
             <div className="font-medium text-slate-900 flex flex-wrap items-center gap-1.5">
               <span>{row.entry}</span>
               {row.hasConflict && (
-                <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-700">
+                <span className="rounded bg-red-100/80 px-1.5 py-0.5 text-[10px] font-medium text-red-950">
                   冲突
                 </span>
               )}
@@ -252,6 +282,9 @@ export function EntryTable({
                 {renderReviewCell(row, lang.code)}
               </td>
             )
+        )}
+        {ENTRY_LANGUAGES.map(
+          (lang) => colSet.has(`diff:${lang.code}`) && renderDiffCell(row, lang.code)
         )}
         {colSet.has("tag") && <td className="py-2 px-3 text-slate-600">{row.tag}</td>}
         {colSet.has("entrySource") && (
@@ -379,6 +412,14 @@ export function EntryTable({
                     </th>
                   )
               )}
+              {ENTRY_LANGUAGES.map(
+                (lang) =>
+                  colSet.has(`diff:${lang.code}`) && (
+                    <th key={`diff:${lang.code}`} className="py-2.5 px-3 min-w-[96px]">
+                      {lang.label}差异状态
+                    </th>
+                  )
+              )}
               {colSet.has("tag") && <th className="py-2.5 px-3">tag</th>}
               {colSet.has("entrySource") && <th className="py-2.5 px-3">词条来源</th>}
               {colSet.has("diFileName") && <th className="py-2.5 px-3">辞典名称</th>}
@@ -460,6 +501,9 @@ export function EntryTable({
                             {renderReviewCell(head, lang.code)}
                           </td>
                         )
+                    )}
+                    {ENTRY_LANGUAGES.map(
+                      (lang) => colSet.has(`diff:${lang.code}`) && renderDiffCell(head, lang.code)
                     )}
                     {colSet.has("tag") && <td className="py-2 px-3 text-slate-600">{head.tag}</td>}
                     {colSet.has("entrySource") && (

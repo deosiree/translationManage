@@ -275,7 +275,6 @@ export function EntriesPage() {
               onVisibleFiltersChange={ws.setVisibleFilters}
               onSearch={ws.applySearch}
               onSimilarSearch={ws.applySimilarSearch}
-              onToggleOnlyModified={ws.toggleOnlyModified}
               onReset={ws.resetSearch}
             />
           </div>

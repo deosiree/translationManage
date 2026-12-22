@@ -18,6 +18,7 @@ import {
   type ImportTargetIndex,
   previewImportRows,
 } from "../domain/csvExchange";
+import { computeDiffStatusByLanguage, expandDiffStatusFilter } from "../domain/diffStatus";
 import { entryKeyOf } from "../domain/identity";
 import type {
   EntriesHistoryDiffResult,
@@ -42,6 +43,8 @@ import { editSimilarity } from "../domain/similarity";
 import { buildRebaselineResult, createSnapshot } from "../domain/snapshot";
 import type {
   EntryContentSnapshot,
+  EntryDiffStatus,
+  EntryDiffStatusFilterValue,
   EntryEditablePatch,
   EntryLanguageCode,
   EntryPageResult,
@@ -147,6 +150,21 @@ const ALL_ENTRY_LANGUAGES: readonly EntryLanguageCode[] = [
   "chinese",
 ];
 
+/** 种子产品静态 Git 绑定状态索引（避免每次查询都遍历产品树）。 */
+const BASE_PRODUCT_GIT_BOUND: ReadonlyMap<string, boolean> = (() => {
+  const map = new Map<string, boolean>();
+  const walk = (nodes: readonly ProductTreeNode[]) => {
+    for (const node of nodes) {
+      if (node.kind === "product" || node.type === "product") {
+        map.set(node.id, node.isGitBound ?? true);
+      }
+      if (node.children) walk(node.children);
+    }
+  };
+  walk(PRODUCT_TREE_SEED);
+  return map;
+})();
+
 function resolveLanguages(filter: EntryQueryFilter): readonly EntryLanguageCode[] {
   if (filter.languages && filter.languages.length > 0) return filter.languages;
   return filter.language ? [filter.language] : [];
@@ -167,6 +185,11 @@ function resolveReviewStatuses(filter: EntryQueryFilter): readonly ReviewStatus[
 function resolveEntryStatuses(filter: EntryQueryFilter): readonly EntryStatus[] {
   if (filter.entryStatuses && filter.entryStatuses.length > 0) return filter.entryStatuses;
   return filter.entryStatus ? [filter.entryStatus] : [];
+}
+
+function resolveDiffStatuses(filter: EntryQueryFilter): readonly EntryDiffStatusFilterValue[] {
+  if (filter.diffStatuses && filter.diffStatuses.length > 0) return filter.diffStatuses;
+  return filter.diffStatus ? [filter.diffStatus] : [];
 }
 
 function computeEntrySimilarityScore(
@@ -217,9 +240,6 @@ function matchesFilter(record: EntryRecord, filter: EntryQueryFilter): boolean {
   if (filter.includeIds !== undefined && !filter.includeIds.includes(record.id)) {
     return false;
   }
-  if (filter.onlyModified && !record.isModified) {
-    return false;
-  }
 
   const entryOptions = resolveFieldSearchOptions(filter, "entry");
   if (
@@ -237,6 +257,7 @@ function matchesFilter(record: EntryRecord, filter: EntryQueryFilter): boolean {
   const languages = resolveLanguages(filter);
   const completenessList = resolveCompleteness(filter);
   const reviewStatuses = resolveReviewStatuses(filter);
+  const allowedDiffStatuses = expandDiffStatusFilter(resolveDiffStatuses(filter));
   const targetLangs = languages.length > 0 ? languages : ALL_ENTRY_LANGUAGES;
 
   if (completenessList.length === 1) {
@@ -257,6 +278,14 @@ function matchesFilter(record: EntryRecord, filter: EntryQueryFilter): boolean {
   if (
     reviewStatuses.length > 0 &&
     !targetLangs.some((lang) => reviewStatuses.includes(record.reviewByLanguage[lang]))
+  ) {
+    return false;
+  }
+  if (
+    allowedDiffStatuses &&
+    !targetLangs.some((lang) =>
+      allowedDiffStatuses.has(record.diffStatusByLanguage?.[lang] ?? "synced")
+    )
   ) {
     return false;
   }
@@ -345,7 +374,8 @@ function applyEntryPatch(
   reviewPatch: Partial<Record<EntryLanguageCode, ReviewStatus>> | undefined,
   isDirty: boolean,
   modifiedLangs: readonly EntryLanguageCode[],
-  hasConflict: boolean
+  hasConflict: boolean,
+  diffStatusByLanguage: Record<EntryLanguageCode, EntryDiffStatus>
 ): EntryRecord {
   const translations = patch?.translations
     ? { ...base.translations, ...patch.translations }
@@ -358,6 +388,7 @@ function applyEntryPatch(
     ...base,
     translations,
     reviewByLanguage,
+    diffStatusByLanguage,
     translateStatus: deriveLegacyStatus({ translations }, reviewByLanguage),
     isDirty,
     modifiedLangs,
@@ -371,21 +402,40 @@ const EMPTY_LANGS: readonly EntryLanguageCode[] = [];
 /** Read merged product entries (deterministic seeds + content/review patches). */
 export function listProductEntriesMerged(productId: string): EntryRecord[] {
   const baseEntries = getGeneratedProductEntries(productId);
+  if (baseEntries.length === 0) return [];
   const storeState = entriesMockStore.get();
   const productPatches = storeState.patches[productId] ?? {};
   const productReviews = storeState.reviewByLanguage[productId] ?? {};
   const dirtySet = new Set(storeState.dirtyByProduct[productId] ?? []);
-  const { modifiedLangsByEntry, conflictEntryIds } = getProductGitSnapshot(productId);
-  return baseEntries.map((item) =>
-    applyEntryPatch(
+  const {
+    modifiedLangsByEntry,
+    committedLangsByEntry,
+    conflictLangsByEntry,
+    conflictEntryIds,
+    isGitBound,
+  } = getProductGitSnapshot(productId, {
+    id: productId,
+    isGitBound: BASE_PRODUCT_GIT_BOUND.get(productId) ?? true,
+  });
+  return baseEntries.map((item) => {
+    const modifiedLangs = modifiedLangsByEntry[item.id] ?? EMPTY_LANGS;
+    const committedLangs = committedLangsByEntry[item.id] ?? EMPTY_LANGS;
+    const conflictLangs = conflictLangsByEntry[item.id] ?? EMPTY_LANGS;
+    return applyEntryPatch(
       item,
       productPatches[item.id],
       productReviews[item.id],
       dirtySet.has(item.id),
-      modifiedLangsByEntry[item.id] ?? EMPTY_LANGS,
-      conflictEntryIds.has(item.id)
-    )
-  );
+      modifiedLangs,
+      conflictEntryIds.has(item.id),
+      computeDiffStatusByLanguage({
+        isGitBound,
+        conflictLangs,
+        modifiedLangs,
+        committedLangs,
+      })
+    );
+  });
 }
 
 function parseLanguagesFromPatch(patch: EntryEditablePatch): EntryLanguageCode[] {
