@@ -98,8 +98,6 @@ export interface GitWorkspaceState {
   nodeEdits: Record<string, TreeNodeEditPatch>;
   modifiedLangsByProduct: Record<string, Record<string, EntryLanguageCode[]>>;
   conflictsByProduct: Record<string, ConflictFileGroup[]>;
-  /** 历史版本比对行级决策（按 productId -> itemId 持久化，保证切换/重查不丢失）。 */
-  historyResolutionsByProduct: Record<string, Record<string, ConflictResolution>>;
   commitsByProduct: Record<string, CommitOption[]>;
   pendingPushByProduct: Record<string, boolean>;
   aheadCountByProduct: Record<string, number>;
@@ -252,7 +250,6 @@ export const entriesGitWorkspaceStore = createMockStore<GitWorkspaceState>({
     nodeEdits: {},
     modifiedLangsByProduct: createInitialModifiedLangs(),
     conflictsByProduct: createInitialConflicts(),
-    historyResolutionsByProduct: {},
     commitsByProduct: {
       "prod-develop": DEFAULT_COMMITS.map((c) => ({ ...c })),
       "prod-mon-cn-1120": DEFAULT_COMMITS.map((c) => ({ ...c })),
@@ -928,51 +925,8 @@ export function pushProductToGitInStore(productId: string): void {
     delete nextPending[productId];
     const nextAhead = { ...(current.aheadCountByProduct ?? {}) };
     delete nextAhead[productId];
-    const nextHistoryResolutions = { ...(current.historyResolutionsByProduct ?? {}) };
-    delete nextHistoryResolutions[productId];
     return {
       ...current,
-      pendingPushByProduct: nextPending,
-      aheadCountByProduct: nextAhead,
-      historyResolutionsByProduct: nextHistoryResolutions,
-    };
-  });
-}
-
-export function resolveHistoryDiffItemsInStore(
-  productId: string,
-  itemIds: readonly string[],
-  resolution: Exclude<ConflictResolution, "unresolved">
-): void {
-  if (itemIds.length === 0) return;
-  entriesGitWorkspaceStore.update((current) => {
-    const nextProductMap = {
-      ...(current.historyResolutionsByProduct?.[productId] ?? {}),
-    };
-    for (const itemId of itemIds) {
-      nextProductMap[itemId] = resolution;
-    }
-    return {
-      ...current,
-      historyResolutionsByProduct: {
-        ...(current.historyResolutionsByProduct ?? {}),
-        [productId]: nextProductMap,
-      },
-    };
-  });
-}
-
-export function pushHistoryDiffToGitInStore(productId: string): void {
-  entriesGitWorkspaceStore.update((current) => {
-    const nextHistoryResolutions = { ...(current.historyResolutionsByProduct ?? {}) };
-    delete nextHistoryResolutions[productId];
-    const nextPending = { ...current.pendingPushByProduct };
-    delete nextPending[productId];
-    const nextAhead = { ...(current.aheadCountByProduct ?? {}) };
-    delete nextAhead[productId];
-    return {
-      ...current,
-      historyResolutionsByProduct: nextHistoryResolutions,
       pendingPushByProduct: nextPending,
       aheadCountByProduct: nextAhead,
     };
@@ -1083,6 +1037,8 @@ export function buildHistoryDiffInStore(
       commits: [],
       selectedCommit: null,
       items: [],
+      unresolvedConflictCount: 0,
+      aheadCount: 0,
     };
   }
   const commits = state.commitsByProduct[productNode.id] ?? [...DEFAULT_COMMITS];
@@ -1103,35 +1059,59 @@ export function buildHistoryDiffInStore(
     ? entries.filter((e) => (e.entrySource || e.diFileName) === moduleName)
     : entries;
 
+  const allConflictGroups = state.conflictsByProduct[productNode.id] ?? [];
+  const scopedConflictGroups = moduleName
+    ? allConflictGroups.filter((group) => group.moduleName === moduleName)
+    : allConflictGroups;
+  const conflictByEntryLang = new Map<string, ConflictEntryItem>();
+  let unresolvedConflictCount = 0;
+  for (const group of scopedConflictGroups) {
+    for (const item of group.items) {
+      conflictByEntryLang.set(`${item.entryId}::${item.lang}`, item);
+      if (item.resolution === "unresolved") {
+        unresolvedConflictCount += 1;
+      }
+    }
+  }
+
   const sliceCount = Math.min(scopedEntries.length, 6 + commitIndex * 3);
-  const resolutions = state.historyResolutionsByProduct?.[productNode.id] ?? {};
-  const items: EntriesHistoryDiffItem[] = scopedEntries.slice(0, sliceCount).map((entry, idx) => {
-    const changeType: EntriesHistoryDiffItem["changeType"] =
-      idx % 5 === 0 ? "added" : idx % 7 === 6 ? "deleted" : "modified";
-    const langKey: EntryLanguageCode = idx % 2 === 0 ? "english" : "russian";
-    const shortLang = ENTRY_TO_SHORT_LANG[langKey];
-    const currentText = entry.translations[langKey] || "-";
-    const baseText =
-      changeType === "added" ? "" : `${currentText} (${selectedCommit?.shortHash ?? "base"})`;
-    const itemId = `hist-${selectedCommit?.shortHash ?? "head"}-${entry.id}`;
-    const entrySource = entry.entrySource || entry.diFileName;
-    return {
-      id: itemId,
-      entryId: entry.id,
-      key: entry.key,
-      moduleName: entrySource,
-      sourceText: entry.entry,
-      language: SHORT_LANG_LABELS[shortLang],
-      lang: shortLang,
-      tag: entry.tag,
-      comment: entry.comment,
-      entrySource,
-      changeType,
-      baseTranslation: baseText,
-      currentTranslation: changeType === "deleted" ? "" : currentText,
-      resolution: resolutions[itemId] ?? "unresolved",
-    };
-  });
+  const items: EntriesHistoryDiffItem[] = scopedEntries
+    .slice(0, sliceCount)
+    .flatMap((entry, idx) => {
+      const changeType: EntriesHistoryDiffItem["changeType"] =
+        idx % 5 === 0 ? "added" : idx % 7 === 6 ? "deleted" : "modified";
+      const langKey: EntryLanguageCode = idx % 2 === 0 ? "english" : "russian";
+      const shortLang = ENTRY_TO_SHORT_LANG[langKey];
+      const conflict = conflictByEntryLang.get(`${entry.id}::${shortLang}`);
+      // 冲突已解决为 Git：采用 Git 端内容后不再存在历史 diff，直接不显示该行。
+      if (conflict?.resolution === "git") {
+        return [];
+      }
+      const currentText = entry.translations[langKey] || "-";
+      const baseText =
+        changeType === "added" ? "" : `${currentText} (${selectedCommit?.shortHash ?? "base"})`;
+      const itemId = `hist-${selectedCommit?.shortHash ?? "head"}-${entry.id}`;
+      const entrySource = entry.entrySource || entry.diFileName;
+      return [
+        {
+          id: itemId,
+          entryId: entry.id,
+          key: entry.key,
+          moduleName: entrySource,
+          sourceText: entry.entry,
+          language: SHORT_LANG_LABELS[shortLang],
+          lang: shortLang,
+          tag: entry.tag,
+          comment: entry.comment,
+          entrySource,
+          changeType,
+          baseTranslation: baseText,
+          currentTranslation: changeType === "deleted" ? "" : currentText,
+          isConflict: Boolean(conflict),
+          resolution: conflict?.resolution,
+        },
+      ];
+    });
 
   return {
     productId: productNode.id,
@@ -1141,5 +1121,7 @@ export function buildHistoryDiffInStore(
     commits,
     selectedCommit,
     items,
+    unresolvedConflictCount,
+    aheadCount: state.aheadCountByProduct?.[productNode.id] ?? 0,
   };
 }

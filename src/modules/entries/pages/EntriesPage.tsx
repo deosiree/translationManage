@@ -219,15 +219,8 @@ export function EntriesPage() {
             moduleName={ws.selectedModuleName}
             diff={ws.historyDiff}
             loading={ws.loadingHistoryDiff}
-            busy={ws.resolvingHistoryDiff}
             onBack={() => ws.setViewMode("table")}
             onSelectCommit={(hash) => ws.setSelectedCommitHash(hash)}
-            onResolveItem={(itemId, resolution) =>
-              void ws.resolveHistoryDiffItem(itemId, resolution)
-            }
-            onResolveItems={(itemIds, resolution) =>
-              void ws.resolveHistoryDiffItems(itemIds, resolution)
-            }
             onPush={() => void ws.pushHistoryDiff()}
             pushBusy={ws.pushingHistoryDiff}
           />

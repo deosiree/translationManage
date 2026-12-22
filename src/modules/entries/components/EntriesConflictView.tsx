@@ -31,21 +31,23 @@ interface EntriesConflictViewProps {
   busy?: boolean;
   onBack?: () => void;
   headerActions?: ReactNode;
+  pushVisible?: boolean;
   onPush?: () => void;
   pushBusy?: boolean;
-  onResolveItem: (
+  onResolveItem?: (
     fileId: string,
     entryId: string,
     lang: string,
     resolution: Exclude<ConflictResolution, "unresolved">
   ) => void;
-  onResolveItems: (
+  onResolveItems?: (
     targets: readonly ConflictResolveTarget[],
     resolution: Exclude<ConflictResolution, "unresolved">
   ) => void;
 }
 
 type ConflictTextField = "entry" | "tag" | "comment" | "translation";
+type HistoryChangeFilter = "conflict" | ConflictChangeType;
 
 interface ConflictFilterState {
   entry: string;
@@ -55,6 +57,7 @@ interface ConflictFilterState {
   comment: string;
   translation: string;
   resolutions: ConflictResolution[];
+  historyChanges: HistoryChangeFilter[];
   fieldOptions: Partial<Record<ConflictTextField, TextSearchOptions>>;
 }
 
@@ -66,6 +69,7 @@ const EMPTY_FILTER: ConflictFilterState = {
   comment: "",
   translation: "",
   resolutions: [],
+  historyChanges: [],
   fieldOptions: {},
 };
 
@@ -93,6 +97,13 @@ const RESOLUTION_MULTI_OPTIONS: readonly TagMultiSelectOption[] = [
   { value: "db", label: "已选 DB", keywords: "db" },
 ];
 
+const HISTORY_CHANGE_MULTI_OPTIONS: readonly TagMultiSelectOption[] = [
+  { value: "conflict", label: "冲突", keywords: "conflict" },
+  { value: "added", label: "新增", keywords: "added" },
+  { value: "modified", label: "修改", keywords: "modified" },
+  { value: "deleted", label: "删除", keywords: "deleted" },
+];
+
 const CHANGE_TYPE_LABELS: Record<ConflictChangeType, string> = {
   added: "新增",
   modified: "修改",
@@ -109,6 +120,17 @@ function langLabel(code: string): string {
   return SHORT_LANG_LABELS[code as ShortLanguageCode] ?? code;
 }
 
+function isUnresolvedHistoryConflict(
+  row: Pick<ConflictEntryItem, "isConflict" | "resolution">
+): boolean {
+  return row.isConflict === true && row.resolution === "unresolved";
+}
+
+function historyChangeOf(row: ConflictEntryItem): HistoryChangeFilter | null {
+  if (isUnresolvedHistoryConflict(row)) return "conflict";
+  return row.changeType ?? null;
+}
+
 export function EntriesConflictView({
   mode = "conflict",
   productName,
@@ -119,6 +141,7 @@ export function EntriesConflictView({
   busy = false,
   onBack,
   headerActions,
+  pushVisible = false,
   onPush,
   pushBusy = false,
   onResolveItem,
@@ -218,7 +241,14 @@ export function EntriesConflictView({
       ) {
         return false;
       }
-      if (
+      if (isHistory) {
+        if (appliedFilter.historyChanges.length > 0) {
+          const change = historyChangeOf(row);
+          if (!change || !appliedFilter.historyChanges.includes(change)) {
+            return false;
+          }
+        }
+      } else if (
         appliedFilter.resolutions.length > 0 &&
         !appliedFilter.resolutions.includes(row.resolution)
       ) {
@@ -226,16 +256,14 @@ export function EntriesConflictView({
       }
       return true;
     });
-  }, [appliedFilter, flatRows]);
+  }, [appliedFilter, flatRows, isHistory]);
 
   const filteredUnresolvedCount = useMemo(
-    () => filteredRows.filter((row) => row.resolution === "unresolved").length,
-    [filteredRows]
-  );
-
-  const allRowsResolved = useMemo(
-    () => flatRows.length > 0 && flatRows.every((row) => row.resolution !== "unresolved"),
-    [flatRows]
+    () =>
+      isHistory
+        ? filteredRows.filter(isUnresolvedHistoryConflict).length
+        : filteredRows.filter((row) => row.resolution === "unresolved").length,
+    [filteredRows, isHistory]
   );
 
   function handleSearch(event: FormEvent) {
@@ -249,7 +277,7 @@ export function EntriesConflictView({
   }
 
   function handleBatchResolve(resolution: Exclude<ConflictResolution, "unresolved">) {
-    if (filteredRows.length === 0) return;
+    if (filteredRows.length === 0 || !onResolveItems) return;
     onResolveItems(
       filteredRows.map((row) => ({
         fileId: row.fileId,
@@ -293,9 +321,9 @@ export function EntriesConflictView({
           {headerActions}
           {isHistory && onPush && (
             <GitActionButton
-              visible={allRowsResolved}
+              visible={pushVisible}
               ariaLabel="推送"
-              title="推送历史版本比对决策"
+              title="推送历史版本比对结果"
               disabled={pushBusy}
               onClick={onPush}
               className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-40 cursor-pointer"
@@ -435,18 +463,33 @@ export function EntriesConflictView({
 
               <div className="flex flex-col gap-1">
                 <span className="text-slate-600 font-medium">变更</span>
-                <TagMultiSelect
-                  ariaLabel="变更"
-                  options={RESOLUTION_MULTI_OPTIONS}
-                  value={draftFilter.resolutions}
-                  onChange={(next) =>
-                    setDraftFilter({
-                      ...draftFilter,
-                      resolutions: next as ConflictResolution[],
-                    })
-                  }
-                  placeholder="全部变更（可输入多选）"
-                />
+                {isHistory ? (
+                  <TagMultiSelect
+                    ariaLabel="变更"
+                    options={HISTORY_CHANGE_MULTI_OPTIONS}
+                    value={draftFilter.historyChanges}
+                    onChange={(next) =>
+                      setDraftFilter({
+                        ...draftFilter,
+                        historyChanges: next as HistoryChangeFilter[],
+                      })
+                    }
+                    placeholder="全部变更（可输入多选）"
+                  />
+                ) : (
+                  <TagMultiSelect
+                    ariaLabel="变更"
+                    options={RESOLUTION_MULTI_OPTIONS}
+                    value={draftFilter.resolutions}
+                    onChange={(next) =>
+                      setDraftFilter({
+                        ...draftFilter,
+                        resolutions: next as ConflictResolution[],
+                      })
+                    }
+                    placeholder="全部变更（可输入多选）"
+                  />
+                )}
               </div>
             </div>
 
@@ -468,49 +511,47 @@ export function EntriesConflictView({
           </form>
 
           <div className="min-h-0 flex-1 flex flex-col rounded-xl border border-slate-200 bg-white overflow-hidden">
-            <div className="shrink-0 px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold text-slate-900">{scopeLabel}</span>
-                <span
-                  data-testid="conflict-table-summary"
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                    filteredUnresolvedCount > 0
-                      ? "bg-red-100 text-red-700"
-                      : "bg-emerald-100 text-emerald-700"
-                  }`}
-                >
-                  {isHistory ? (
-                    <span data-testid="history-table-summary">{summaryText}</span>
-                  ) : (
-                    summaryText
-                  )}
-                </span>
-              </div>
+            {!isHistory && (
+              <div className="shrink-0 px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-slate-900">{scopeLabel}</span>
+                  <span
+                    data-testid="conflict-table-summary"
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                      filteredUnresolvedCount > 0
+                        ? "bg-red-100 text-red-700"
+                        : "bg-emerald-100 text-emerald-700"
+                    }`}
+                  >
+                    {summaryText}
+                  </span>
+                </div>
 
-              <fieldset
-                aria-label="当前表格批量决策"
-                className="m-0 inline-flex items-center gap-1.5 border-0 p-0"
-              >
-                <button
-                  type="button"
-                  disabled={busy || filteredRows.length === 0}
-                  aria-label="当前表格批量用 Git"
-                  onClick={() => handleBatchResolve("git")}
-                  className="rounded-md border border-blue-300 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:border-blue-400 hover:bg-blue-100 disabled:opacity-40 cursor-pointer"
+                <fieldset
+                  aria-label="当前表格批量决策"
+                  className="m-0 inline-flex items-center gap-1.5 border-0 p-0"
                 >
-                  用 Git
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || filteredRows.length === 0}
-                  aria-label="当前表格批量用 DB"
-                  onClick={() => handleBatchResolve("db")}
-                  className="rounded-md border border-blue-300 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:border-blue-400 hover:bg-blue-100 disabled:opacity-40 cursor-pointer"
-                >
-                  用 DB
-                </button>
-              </fieldset>
-            </div>
+                  <button
+                    type="button"
+                    disabled={busy || filteredRows.length === 0}
+                    aria-label="当前表格批量用 Git"
+                    onClick={() => handleBatchResolve("git")}
+                    className="rounded-md border border-blue-300 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:border-blue-400 hover:bg-blue-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    用 Git
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || filteredRows.length === 0}
+                    aria-label="当前表格批量用 DB"
+                    onClick={() => handleBatchResolve("db")}
+                    className="rounded-md border border-blue-300 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:border-blue-400 hover:bg-blue-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    用 DB
+                  </button>
+                </fieldset>
+              </div>
+            )}
 
             <div className="min-h-0 flex-1 overflow-auto">
               <table className="w-full text-left border-collapse text-xs">
@@ -524,25 +565,30 @@ export function EntriesConflictView({
                     <th className="py-2.5 px-3 min-w-[210px]">Git 端翻译</th>
                     <th className="py-2.5 px-3 w-28">变更</th>
                     <th className="py-2.5 px-3 min-w-[210px]">DB 端翻译</th>
-                    <th className="py-2.5 px-4 text-right w-36">操作</th>
+                    {!isHistory && <th className="py-2.5 px-4 text-right w-36">操作</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {filteredRows.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-12 text-center text-slate-400">
-                        暂无符合筛选条件的冲突词条
+                      <td colSpan={isHistory ? 8 : 9} className="py-12 text-center text-slate-400">
+                        {isHistory ? "暂无符合筛选条件的历史差异" : "暂无符合筛选条件的冲突词条"}
                       </td>
                     </tr>
                   ) : (
                     filteredRows.map((row) => {
                       const rowKey = `${row.fileId}::${row.entryId}::${row.lang}`;
+                      const unresolved = isHistory
+                        ? isUnresolvedHistoryConflict(row)
+                        : row.resolution === "unresolved";
+                      const historyChange = isHistory ? historyChangeOf(row) : null;
                       return (
                         <tr
                           key={rowKey}
-                          data-resolution={row.resolution}
+                          data-resolution={isHistory ? undefined : row.resolution}
+                          data-change={historyChange ?? undefined}
                           className={`border-b border-slate-100 last:border-b-0 ${
-                            row.resolution === "unresolved" ? "bg-red-50/20" : "bg-white"
+                            unresolved ? "bg-red-50/20" : "bg-white"
                           }`}
                         >
                           <td className="py-2.5 px-4">
@@ -563,7 +609,7 @@ export function EntriesConflictView({
                           <td className="py-2.5 px-3 text-slate-700">{langLabel(row.lang)}</td>
                           <td
                             className={`py-2.5 px-3 ${
-                              row.resolution === "git"
+                              !isHistory && row.resolution === "git"
                                 ? "bg-blue-50/70 font-medium text-blue-900"
                                 : "text-slate-700"
                             }`}
@@ -571,74 +617,81 @@ export function EntriesConflictView({
                             {row.gitValue}
                           </td>
                           <td className="py-2.5 px-3">
-                            <div className="flex flex-col items-start gap-1">
-                              {isHistory && row.changeType && (
+                            {isHistory ? (
+                              historyChange === "conflict" ? (
+                                <span className="inline-flex rounded bg-red-100 px-2 py-0.5 text-[11px] font-medium text-red-700">
+                                  冲突
+                                </span>
+                              ) : row.changeType ? (
                                 <span
-                                  className={`inline-flex rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                  className={`inline-flex rounded px-2 py-0.5 text-[11px] font-medium ${
                                     CHANGE_TYPE_CLASSES[row.changeType]
                                   }`}
                                 >
                                   {CHANGE_TYPE_LABELS[row.changeType]}
                                 </span>
-                              )}
-                              {row.resolution === "git" ? (
-                                <span className="inline-flex rounded bg-blue-100 px-2 py-0.5 text-[11px] font-medium text-blue-800">
-                                  已选 Git
-                                </span>
-                              ) : row.resolution === "db" ? (
-                                <span className="inline-flex rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
-                                  已选 DB
-                                </span>
                               ) : (
-                                <span className="inline-flex rounded bg-red-100 px-2 py-0.5 text-[11px] font-medium text-red-700">
-                                  未解决
-                                </span>
-                              )}
-                            </div>
+                                "-"
+                              )
+                            ) : row.resolution === "git" ? (
+                              <span className="inline-flex rounded bg-blue-100 px-2 py-0.5 text-[11px] font-medium text-blue-800">
+                                已选 Git
+                              </span>
+                            ) : row.resolution === "db" ? (
+                              <span className="inline-flex rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                                已选 DB
+                              </span>
+                            ) : (
+                              <span className="inline-flex rounded bg-red-100 px-2 py-0.5 text-[11px] font-medium text-red-700">
+                                未解决
+                              </span>
+                            )}
                           </td>
                           <td
                             className={`py-2.5 px-3 ${
-                              row.resolution === "db"
+                              !isHistory && row.resolution === "db"
                                 ? "bg-emerald-50/70 font-medium text-emerald-900"
                                 : "text-slate-700"
                             }`}
                           >
                             {row.dbValue}
                           </td>
-                          <td className="py-2.5 px-4 text-right">
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                disabled={busy}
-                                aria-label={`词条 ${row.key} (${row.lang}) 用 Git`}
-                                onClick={() =>
-                                  onResolveItem(row.fileId, row.entryId, row.lang, "git")
-                                }
-                                className={`rounded px-2 py-1 text-[11px] font-medium cursor-pointer border ${
-                                  row.resolution === "git"
-                                    ? "border-blue-600 bg-blue-600 text-white"
-                                    : "border-slate-300 bg-white text-slate-700 hover:border-blue-400 hover:text-blue-600"
-                                }`}
-                              >
-                                用 Git
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                aria-label={`词条 ${row.key} (${row.lang}) 用 DB`}
-                                onClick={() =>
-                                  onResolveItem(row.fileId, row.entryId, row.lang, "db")
-                                }
-                                className={`rounded px-2 py-1 text-[11px] font-medium cursor-pointer border ${
-                                  row.resolution === "db"
-                                    ? "border-blue-600 bg-blue-600 text-white"
-                                    : "border-slate-300 bg-white text-slate-700 hover:border-blue-400 hover:text-blue-600"
-                                }`}
-                              >
-                                用 DB
-                              </button>
-                            </div>
-                          </td>
+                          {!isHistory && (
+                            <td className="py-2.5 px-4 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  aria-label={`词条 ${row.key} (${row.lang}) 用 Git`}
+                                  onClick={() =>
+                                    onResolveItem?.(row.fileId, row.entryId, row.lang, "git")
+                                  }
+                                  className={`rounded px-2 py-1 text-[11px] font-medium cursor-pointer border ${
+                                    row.resolution === "git"
+                                      ? "border-blue-600 bg-blue-600 text-white"
+                                      : "border-slate-300 bg-white text-slate-700 hover:border-blue-400 hover:text-blue-600"
+                                  }`}
+                                >
+                                  用 Git
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  aria-label={`词条 ${row.key} (${row.lang}) 用 DB`}
+                                  onClick={() =>
+                                    onResolveItem?.(row.fileId, row.entryId, row.lang, "db")
+                                  }
+                                  className={`rounded px-2 py-1 text-[11px] font-medium cursor-pointer border ${
+                                    row.resolution === "db"
+                                      ? "border-blue-600 bg-blue-600 text-white"
+                                      : "border-slate-300 bg-white text-slate-700 hover:border-blue-400 hover:text-blue-600"
+                                  }`}
+                                >
+                                  用 DB
+                                </button>
+                              </div>
+                            </td>
+                          )}
                         </tr>
                       );
                     })
