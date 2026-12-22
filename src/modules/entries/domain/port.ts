@@ -165,6 +165,21 @@ export interface EntriesPort {
     targets: readonly { fileId: string; entryId: string; lang: string }[],
     resolution: Exclude<ConflictResolution, "unresolved">
   ): Promise<ConflictFileGroup[]>;
+  resolveHistoryDiffItem(
+    productId: string,
+    itemId: string,
+    resolution: Exclude<ConflictResolution, "unresolved">
+  ): Promise<void>;
+  resolveHistoryDiffItems(
+    productId: string,
+    itemIds: readonly string[],
+    resolution: Exclude<ConflictResolution, "unresolved">
+  ): Promise<void>;
+  pushHistoryDiff(
+    productId: string,
+    commitHash?: string,
+    moduleName?: string
+  ): Promise<{ message: string }>;
   getHistoryDiff(
     productId: string,
     commitHash?: string,
@@ -186,10 +201,17 @@ export interface EntriesHistoryDiffItem {
   key: string;
   moduleName: string;
   sourceText: string;
+  /** 语种中文标签（用于导出与兼容展示）。 */
   language: string;
+  /** 短语种码（与冲突视图字段对齐，如 en/ru）。 */
+  lang?: string;
+  tag?: string;
+  comment?: string;
+  entrySource?: string;
   changeType: "added" | "modified" | "deleted";
   baseTranslation: string;
   currentTranslation: string;
+  resolution?: ConflictResolution;
 }
 
 export interface EntriesHistoryDiffResult {

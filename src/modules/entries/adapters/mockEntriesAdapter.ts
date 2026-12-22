@@ -68,11 +68,13 @@ import {
   getProductGitSnapshot,
   getProductGitSyncCounts,
   pullProductFromGitInStore,
+  pushHistoryDiffToGitInStore,
   pushProductToGitInStore,
   recordModifiedLanguages,
   resolveConflictEntryInStore,
   resolveConflictFileInStore,
   resolveConflictItemsInStore,
+  resolveHistoryDiffItemsInStore,
   shortLangToEntryLang,
   syncProductWithGitInStore,
 } from "./mockGitWorkspaceStore";
@@ -1168,6 +1170,45 @@ export class MockEntriesAdapter implements EntriesPort {
     const { groups, resolvedItems } = resolveConflictItemsInStore(productId, targets, resolution);
     this.applyResolvedGitValues(productId, resolvedItems);
     return groups;
+  }
+
+  async resolveHistoryDiffItem(
+    productId: string,
+    itemId: string,
+    resolution: Exclude<ConflictResolution, "unresolved">
+  ): Promise<void> {
+    resolveHistoryDiffItemsInStore(productId, [itemId], resolution);
+  }
+
+  async resolveHistoryDiffItems(
+    productId: string,
+    itemIds: readonly string[],
+    resolution: Exclude<ConflictResolution, "unresolved">
+  ): Promise<void> {
+    resolveHistoryDiffItemsInStore(productId, itemIds, resolution);
+  }
+
+  async pushHistoryDiff(
+    productId: string,
+    commitHash?: string,
+    moduleName?: string
+  ): Promise<{ message: string }> {
+    const tree = await this.getProductTree();
+    const product = findProductById(tree, productId);
+    if (!product?.isGitBound) {
+      throw new Error("当前产品未绑定 Git，无法执行推送");
+    }
+    const diff = await this.getHistoryDiff(productId, commitHash, moduleName);
+    const unresolved = diff.items.filter(
+      (item) => (item.resolution ?? "unresolved") === "unresolved"
+    ).length;
+    if (unresolved > 0) {
+      throw new Error(`尚有 ${unresolved} 条历史差异未解决，请先完成决策后再推送`);
+    }
+    pushHistoryDiffToGitInStore(productId);
+    return {
+      message: `已推送产品「${product.name}」历史版本比对决策至远端分支 ${product.branch ?? "main"}`,
+    };
   }
 
   async getHistoryDiff(

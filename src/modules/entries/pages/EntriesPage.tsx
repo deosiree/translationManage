@@ -41,6 +41,7 @@ export function EntriesPage() {
   const search = useSearch({ strict: false }) as EntriesJumpSearch;
   const setSubLabel = useBreadcrumbStore((s) => s.setSubLabel);
   const setBreadcrumbItems = useBreadcrumbStore((s) => s.setItems);
+  const setBreadcrumbHidden = useBreadcrumbStore((s) => s.setHidden);
   const [commitModalMode, setCommitModalMode] = useState<"commit" | "sync">("commit");
   const selectedIdsSignature = search.selectedIds?.join(",");
   const resolvedJump = useMemo(
@@ -76,24 +77,13 @@ export function EntriesPage() {
 
   useEffect(() => {
     setSubLabel(productLabel);
-    const backToTable = () => ws.setViewMode("table");
-    if (ws.viewMode === "conflict") {
-      const items = [
-        { label: "词条管理", onClick: backToTable },
-        { label: productLabel, onClick: backToTable },
-        ...(ws.selectedModuleName ? [{ label: ws.selectedModuleName, onClick: backToTable }] : []),
-        { label: "冲突解决" },
-      ];
-      setBreadcrumbItems(items);
-    } else if (ws.viewMode === "history") {
-      const items = [
-        { label: "词条管理", onClick: backToTable },
-        { label: productLabel, onClick: backToTable },
-        ...(ws.selectedModuleName ? [{ label: ws.selectedModuleName, onClick: backToTable }] : []),
-        { label: "历史版本比对" },
-      ];
-      setBreadcrumbItems(items);
-    } else if (ws.selectedModuleName) {
+    if (ws.viewMode === "conflict" || ws.viewMode === "history") {
+      setBreadcrumbHidden(true);
+      setBreadcrumbItems([]);
+      return;
+    }
+    setBreadcrumbHidden(false);
+    if (ws.selectedModuleName) {
       setBreadcrumbItems([
         { label: "词条管理" },
         { label: productLabel, onClick: () => ws.selectProduct(ws.selectedProductId) },
@@ -104,12 +94,12 @@ export function EntriesPage() {
     }
   }, [
     productLabel,
+    setBreadcrumbHidden,
     setBreadcrumbItems,
     setSubLabel,
     ws.selectProduct,
     ws.selectedModuleName,
     ws.selectedProductId,
-    ws.setViewMode,
     ws.viewMode,
   ]);
 
@@ -117,8 +107,9 @@ export function EntriesPage() {
     return () => {
       setSubLabel(null);
       setBreadcrumbItems([]);
+      setBreadcrumbHidden(false);
     };
-  }, [setBreadcrumbItems, setSubLabel]);
+  }, [setBreadcrumbHidden, setBreadcrumbItems, setSubLabel]);
 
   if (!ws.canRead) {
     return (
@@ -134,6 +125,48 @@ export function EntriesPage() {
       </section>
     );
   }
+
+  const bannerNode = ws.banner ? (
+    <div
+      role={ws.banner.tone === "error" ? "alert" : "status"}
+      className={`shrink-0 rounded-xl border px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+        ws.banner.tone === "error"
+          ? "border-red-200 bg-red-50 text-red-800"
+          : "border-emerald-200 bg-emerald-50 text-emerald-800"
+      }`}
+    >
+      <span>{ws.banner.text}</span>
+      <div className="flex items-center gap-3">
+        {(ws.banner.conflictIds?.length ?? 0) > 0 && (
+          <button
+            type="button"
+            onClick={() =>
+              void navigate({
+                to: "/glossary",
+                search: {
+                  view: "entry-qa",
+                  selectedIds: ws.banner?.conflictIds ?? [],
+                  productIds: ws.banner?.conflictProductIds ?? [],
+                  onlySelected: true,
+                },
+              })
+            }
+            className="font-semibold text-violet-700 hover:underline cursor-pointer"
+          >
+            去术语库消警 →
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label="关闭提示"
+          onClick={() => ws.setBanner(null)}
+          className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  ) : null;
 
   return (
     <section className="flex h-full min-h-0 min-w-0 items-stretch gap-4 overflow-hidden">
@@ -159,71 +192,49 @@ export function EntriesPage() {
       />
 
       {ws.viewMode === "conflict" ? (
-        <EntriesConflictView
-          productName={productLabel}
-          moduleName={ws.selectedModuleName}
-          isGitBound={ws.isGitBound}
-          groups={ws.conflictGroups}
-          loading={ws.loadingConflicts}
-          busy={ws.resolvingConflict}
-          onResolveItem={(fileId, entryId, lang, resolution) =>
-            void ws.resolveConflictItem(fileId, entryId, lang, resolution)
-          }
-          onResolveItems={(targets, resolution) =>
-            void ws.resolveConflictItems(targets, resolution)
-          }
-        />
+        <div className="flex flex-1 min-h-0 min-w-0 flex-col gap-3 overflow-hidden">
+          {bannerNode}
+          <EntriesConflictView
+            mode="conflict"
+            productName={productLabel}
+            moduleName={ws.selectedModuleName}
+            isGitBound={ws.isGitBound}
+            groups={ws.conflictGroups}
+            loading={ws.loadingConflicts}
+            busy={ws.resolvingConflict}
+            onBack={() => ws.setViewMode("table")}
+            onResolveItem={(fileId, entryId, lang, resolution) =>
+              void ws.resolveConflictItem(fileId, entryId, lang, resolution)
+            }
+            onResolveItems={(targets, resolution) =>
+              void ws.resolveConflictItems(targets, resolution)
+            }
+          />
+        </div>
       ) : ws.viewMode === "history" ? (
-        <EntriesHistoryDiffView
-          productName={productLabel}
-          moduleName={ws.selectedModuleName}
-          diff={ws.historyDiff}
-          loading={ws.loadingHistoryDiff}
-          onSelectCommit={(hash) => ws.setSelectedCommitHash(hash)}
-        />
+        <div className="flex flex-1 min-h-0 min-w-0 flex-col gap-3 overflow-hidden">
+          {bannerNode}
+          <EntriesHistoryDiffView
+            productName={productLabel}
+            moduleName={ws.selectedModuleName}
+            diff={ws.historyDiff}
+            loading={ws.loadingHistoryDiff}
+            busy={ws.resolvingHistoryDiff}
+            onBack={() => ws.setViewMode("table")}
+            onSelectCommit={(hash) => ws.setSelectedCommitHash(hash)}
+            onResolveItem={(itemId, resolution) =>
+              void ws.resolveHistoryDiffItem(itemId, resolution)
+            }
+            onResolveItems={(itemIds, resolution) =>
+              void ws.resolveHistoryDiffItems(itemIds, resolution)
+            }
+            onPush={() => void ws.pushHistoryDiff()}
+            pushBusy={ws.pushingHistoryDiff}
+          />
+        </div>
       ) : (
         <div className="flex flex-1 min-h-0 min-w-0 flex-col gap-3 overflow-hidden">
-          {ws.banner && (
-            <div
-              role={ws.banner.tone === "error" ? "alert" : "status"}
-              className={`rounded-xl border px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
-                ws.banner.tone === "error"
-                  ? "border-red-200 bg-red-50 text-red-800"
-                  : "border-emerald-200 bg-emerald-50 text-emerald-800"
-              }`}
-            >
-              <span>{ws.banner.text}</span>
-              <div className="flex items-center gap-3">
-                {(ws.banner.conflictIds?.length ?? 0) > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void navigate({
-                        to: "/glossary",
-                        search: {
-                          view: "entry-qa",
-                          selectedIds: ws.banner?.conflictIds ?? [],
-                          productIds: ws.banner?.conflictProductIds ?? [],
-                          onlySelected: true,
-                        },
-                      })
-                    }
-                    className="font-semibold text-violet-700 hover:underline cursor-pointer"
-                  >
-                    去术语库消警 →
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label="关闭提示"
-                  onClick={() => ws.setBanner(null)}
-                  className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          )}
+          {bannerNode}
 
           {ws.isJumpSelectionActive && ws.jumpIncludeIds && (
             <div className="shrink-0">
