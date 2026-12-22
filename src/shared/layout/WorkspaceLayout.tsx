@@ -1,10 +1,18 @@
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { BookOpen, ChevronRight, FileText, LayoutDashboard, LogOut, Settings } from "lucide-react";
+import {
+  BookMarked,
+  BookOpen,
+  ChevronRight,
+  FileText,
+  LayoutDashboard,
+  LogOut,
+  Settings,
+} from "lucide-react";
 import { useAuthStore } from "@/modules/auth";
 import { useBreadcrumbStore } from "./breadcrumbStore";
 
 interface NavItem {
-  to: "/dashboard" | "/entries" | "/glossary" | "/config";
+  to: "/dashboard" | "/entries" | "/public-entries" | "/glossary" | "/config";
   label: string;
   icon: typeof LayoutDashboard;
 }
@@ -12,6 +20,7 @@ interface NavItem {
 const NAV_ITEMS: readonly NavItem[] = [
   { to: "/dashboard", label: "首页", icon: LayoutDashboard },
   { to: "/entries", label: "词条管理", icon: FileText },
+  { to: "/public-entries", label: "公共词条库", icon: BookMarked },
   { to: "/glossary", label: "术语库管理", icon: BookOpen },
   { to: "/config", label: "配置管理", icon: Settings },
 ];
