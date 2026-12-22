@@ -537,8 +537,8 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
 
   const clearSelection = useCallback(() => setSelectionByProduct(new Map()), []);
 
-  const getActionEntries = useCallback(
-    async (selectedOnly: boolean): Promise<EntryRecord[]> => {
+  const computeActionEntries = useCallback(
+    (selectedOnly: boolean): EntryRecord[] => {
       if (selectedOnly) {
         const chosen: EntryRecord[] = [];
         for (const [productId, productSelection] of selectionByProduct) {
@@ -552,6 +552,11 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
       return [...allFilteredItems];
     },
     [allFilteredItems, selectionByProduct]
+  );
+
+  const getActionEntries = useCallback(
+    async (selectedOnly: boolean): Promise<EntryRecord[]> => computeActionEntries(selectedOnly),
+    [computeActionEntries]
   );
 
   useEffect(() => {
@@ -1135,6 +1140,12 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     },
   });
 
+  const preTranslateScopeEntries = useMemo<EntryRecord[]>(() => {
+    if (!preTranslateTarget) return [];
+    if (preTranslateTarget.mode === "single") return [preTranslateTarget.entry];
+    return selectedCount > 0 ? computeActionEntries(true) : computeActionEntries(false);
+  }, [preTranslateTarget, selectedCount, computeActionEntries]);
+
   const actionScope: ActionScope = useMemo(
     () =>
       preTranslateTarget?.mode === "single"
@@ -1284,6 +1295,7 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     preTranslateStage,
     preTranslateConflicts,
     preTranslateKeptBlank,
+    preTranslateScopeEntries,
     previewPreTranslate: (config: PreTranslateConfig) =>
       preTranslatePreviewMutation.mutateAsync(config),
     applyPreTranslate: (config: PreTranslateConfig, resolutions: readonly ConflictResolution[]) =>

@@ -87,6 +87,12 @@ describe("modules/entries workspace UX flow", () => {
     expect(screen.getByLabelText("组合方案")).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "自定义" })).toBeInTheDocument();
 
+    // 基于 AI：接入当前已勾选的真实词条范围（1000 条），而非演示 Mock
+    fireEvent.click(screen.getByRole("tab", { name: "基于 AI（网页协作）" }));
+    fireEvent.click(screen.getByRole("tab", { name: /5.*6,542 条工作台/ }));
+    expect(await screen.findByText(/当前真实词条范围（已勾选 1000 条词条）/)).toBeInTheDocument();
+    expect(await screen.findByText("1,000 原始行")).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: "关闭预翻译弹窗" }));
 
     // 单条预翻译
