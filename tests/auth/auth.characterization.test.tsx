@@ -12,9 +12,6 @@ describe("auth mock presets characterization", () => {
     expect(admin.permissions).toEqual([
       "entries:read",
       "entries:edit",
-      "entries:review",
-      "glossary:switchScope",
-      "glossary:delete",
       "sync:read",
       "sync:execute",
       "sync:conflict",
@@ -23,15 +20,9 @@ describe("auth mock presets characterization", () => {
 
     const reviewer = (await adapter.quickLogin("reviewer")).user;
     expect(reviewer.department).toBe("测试部");
-    expect(reviewer.roleNames).toEqual(["术语审核员"]);
+    expect(reviewer.roleNames).toEqual(["审核员"]);
     expect(reviewer.isAdmin).toBe(false);
-    expect(reviewer.permissions).toEqual([
-      "entries:read",
-      "entries:review",
-      "glossary:switchScope",
-      "sync:read",
-      "sync:conflict",
-    ]);
+    expect(reviewer.permissions).toEqual(["entries:read", "sync:read", "sync:conflict"]);
 
     const translator = (await adapter.quickLogin("translator")).user;
     expect(translator.department).toBe("通用平台部");
@@ -43,7 +34,7 @@ describe("auth mock presets characterization", () => {
       "sync:read",
       "sync:execute",
     ]);
-    expect((await adapter.quickLogin("translator")).menus.length).toBe(4);
+    expect((await adapter.quickLogin("translator")).menus.length).toBe(3);
   });
 
   it("adds businessUser and readOnlyAuditor presets with empty permissions", async () => {

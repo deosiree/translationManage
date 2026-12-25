@@ -1,4 +1,4 @@
-import type { EntryReviewLanguage } from "@/shared/contracts/entryReview";
+import type { EntryLanguageKey } from "@/shared/contracts/languages";
 import { ENTRY_TO_SHORT_LANG, type TranslationEntry } from "@/shared/contracts/workspace";
 import type { TextSearchOptions } from "@/shared/utils/textPatternMatch";
 
@@ -8,11 +8,11 @@ export type {
   ProductTreeNodeType,
 } from "@/shared/product-tree";
 
-export type EntryLanguageCode = EntryReviewLanguage;
+export type EntryLanguageCode = EntryLanguageKey;
 
 export type EntryStatus = "active" | "disabled";
 
-/** 内容完整度 + 历史单状态视图（兼容 glossary/dashboard 读取）。 */
+/** 内容完整度 + 历史单状态视图（兼容 dashboard 读取）。 */
 export type TranslateStatus =
   "translated" | "untranslated" | "pending_review" | "approved" | "rejected";
 
@@ -166,8 +166,8 @@ export interface EntryPageResult {
   dirtyCount: number;
 }
 
-/** 预翻译五来源一级入口。 */
-export type PreTranslateSourceId = "glossary" | "file" | "product" | "machine" | "combo" | "ai_rag";
+/** 预翻译来源一级入口（4 个基础来源 + 网页 AI 协作）。 */
+export type PreTranslateSourceId = "file" | "product" | "machine" | "combo" | "ai_rag";
 
 /** 基于文件的二级 Tab。 */
 export type PreTranslateFileTabId = "plain" | "aggregate";
@@ -201,7 +201,6 @@ export interface PreTranslateConfig {
   comboScheme?: string;
   comboConditions?: readonly PreTranslateComboCondition[];
   strategy: PreTranslateStrategy;
-  status: ReviewStatus;
 }
 
 export type ActionScope =
@@ -262,7 +261,6 @@ export interface SimilarityCandidate {
   similarity: number;
   matchedFragment: string;
   entryId?: string;
-  glossaryTermId?: string;
 }
 
 export interface SimilarityResult {

@@ -1,8 +1,4 @@
 import type {
-  EntryReviewApprovalResult,
-  EntryReviewCandidate,
-} from "@/shared/contracts/entryReview";
-import type {
   CommitOption,
   ConflictFileGroup,
   ConflictResolution,
@@ -33,7 +29,6 @@ export interface ProductNodeMeta {
 export interface PreTranslateOutcome {
   updatedCount: number;
   dirtyCount: number;
-  conflicts: EntryReviewApprovalResult["conflicts"];
   /** 冲突明细（词条 + 来源/自身翻译），用于预览页内联解决。 */
   conflictItems?: {
     productId: string;
@@ -55,7 +50,6 @@ export interface PreTranslateRequest {
   languages: readonly EntryLanguageCode[];
   config: PreTranslateConfig;
   strategy: PreTranslateStrategy;
-  status: ReviewStatus;
   /** 预览模式：只计算写入与冲突，不落库（预览阶段不改变任何数据）。 */
   dryRun?: boolean;
 }
@@ -130,17 +124,6 @@ export interface EntriesPort {
     status: ReviewStatus
   ): Promise<{ updatedCount: number; dirtyCount: number }>;
   preTranslate(request: PreTranslateRequest): Promise<PreTranslateOutcome>;
-  reviewEntryTranslations(
-    candidates: readonly EntryReviewCandidate[],
-    status: ReviewStatus
-  ): Promise<EntryReviewApprovalResult>;
-  /** 术语库审核不通过回写（INV-15）：只改审核态。 */
-  writebackReviewStatus(
-    productId: string,
-    entryId: string,
-    language: EntryLanguageCode,
-    status: ReviewStatus
-  ): Promise<void>;
   ensureSnapshot(productId: string): Promise<EntryContentSnapshot>;
   getSnapshot(productId: string): Promise<EntryContentSnapshot | null>;
   /** 此前是否建过快照：true 且 getSnapshot 为 null ⇒ 快照丢失，进入缺快照门禁。 */

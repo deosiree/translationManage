@@ -418,7 +418,6 @@ describe("WebAiBatchTab 五步选型与验证工作台", () => {
         scope={{ kind: "selection", count: 1, mode: "include" }}
         scopeEntries={[entry]}
         submitting={false}
-        canReview
         configView={DEFAULT_ENTRIES_CONFIG}
         blankPolicyDisabled={false}
         stage="form"

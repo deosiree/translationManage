@@ -35,13 +35,11 @@ function saveStoredSession(session: AuthSession | null): void {
   window.sessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
 }
 
-export type SafeRedirectTarget =
-  "/dashboard" | "/entries" | "/public-entries" | "/glossary" | "/config";
+export type SafeRedirectTarget = "/dashboard" | "/entries" | "/public-entries" | "/config";
 const SAFE_REDIRECT_TARGETS: readonly SafeRedirectTarget[] = [
   "/dashboard",
   "/entries",
   "/public-entries",
-  "/glossary",
   "/config",
 ];
 

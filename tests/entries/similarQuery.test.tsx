@@ -1,45 +1,25 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { queryClient } from "@/app/queryClient";
 import { EntryToolbar } from "@/modules/entries/components/EntryToolbar";
 import { PreTranslateModal } from "@/modules/entries/components/PreTranslateModal";
-import { SimilarQueryModal } from "@/modules/entries/components/SimilarQueryModal";
 import { DEFAULT_ENTRIES_CONFIG } from "@/modules/entries/domain/configConsume";
 import { resetAllMockStores } from "@/shared/mock/storage";
 
-describe("entries v0.5 相似查询与预翻译 AI Tab", () => {
+describe("entries 预翻译来源与工具栏", () => {
   afterEach(() => {
     queryClient.clear();
     resetAllMockStores();
   });
 
-  it("SimilarQueryModal asks for confirmation when rows are selected and keeps results inside the modal", async () => {
-    render(
-      <QueryClientProvider client={queryClient}>
-        <SimilarQueryModal
-          selectedEntries={[{ entryId: "e1", entry: "断路器分闸闭锁" }]}
-          userDepartment="通用平台部"
-          canSwitchScope
-          onClose={() => undefined}
-        />
-      </QueryClientProvider>
-    );
-
-    expect(screen.getByText(/相似查询将取用你当前勾选的/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "继续相似查询" }));
-    await waitFor(() => expect(screen.getByText(/查询源：已勾选 1 条词条/)).toBeInTheDocument());
-    expect(await screen.findAllByText(/断路器分闸闭锁/)).not.toHaveLength(0);
-  });
-
-  it("PreTranslateModal exposes 6 source tabs including 基于 AI（网页协作）", async () => {
+  it("PreTranslateModal exposes 5 source tabs including 基于 AI（网页协作） and hides 基于术语库", async () => {
     render(
       <QueryClientProvider client={queryClient}>
         <PreTranslateModal
           open
           scope={{ kind: "selection", count: 2, mode: "include" }}
           submitting={false}
-          canReview
           configView={DEFAULT_ENTRIES_CONFIG}
           blankPolicyDisabled={false}
           stage="form"
@@ -52,7 +32,7 @@ describe("entries v0.5 相似查询与预翻译 AI Tab", () => {
       </QueryClientProvider>
     );
 
-    expect(screen.getByRole("tab", { name: "基于术语库" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "基于术语库" })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "基于文件" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "基于产品" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "基于机翻" })).toBeInTheDocument();

@@ -6,7 +6,6 @@ import {
   MACHINE_ENGINES,
   PRETRANSLATE_FILE_TABS,
   PRETRANSLATE_SOURCES,
-  REVIEW_STATUS_OPTIONS,
 } from "../domain/constants";
 import { type ConflictResolution, conflictKeyOf } from "../domain/pretranslate";
 import type {
@@ -16,7 +15,6 @@ import type {
   PreTranslateConfig,
   PreTranslateFileTabId,
   PreTranslateSourceId,
-  ReviewStatus,
 } from "../domain/types";
 import { WebAiBatchTab } from "./WebAiBatchTab";
 
@@ -37,7 +35,6 @@ interface PreTranslateModalProps {
   /** 当前作用域内的真实词条，供「基于 AI（网页协作）」工作台作为数据源。 */
   scopeEntries?: readonly EntryRecord[];
   submitting: boolean;
-  canReview: boolean;
   configView: EntriesConfigView;
   /** 规则 1「缺译」block → 空白策略灰禁（AT-42）。 */
   blankPolicyDisabled: boolean;
@@ -67,7 +64,6 @@ export function PreTranslateModal({
   scope,
   scopeEntries,
   submitting,
-  canReview,
   configView,
   blankPolicyDisabled,
   stage,
@@ -77,7 +73,7 @@ export function PreTranslateModal({
   keptBlankCount,
   onClose,
 }: PreTranslateModalProps) {
-  const [source, setSource] = useState<PreTranslateSourceId>("glossary");
+  const [source, setSource] = useState<PreTranslateSourceId>("file");
   const [fileTab, setFileTab] = useState<PreTranslateFileTabId>("plain");
   const [languages, setLanguages] = useState<EntryLanguageCode[]>(["english", "russian"]);
   const [conflictPolicy, setConflictPolicy] = useState<"source" | "self">("source");
@@ -88,10 +84,9 @@ export function PreTranslateModal({
   const [comboConditions, setComboConditions] = useState<
     { id: string; sourceId: PreTranslateSourceId }[]
   >([
-    { id: "combo-1", sourceId: "glossary" },
+    { id: "combo-1", sourceId: "file" },
     { id: "combo-2", sourceId: "product" },
   ]);
-  const [reviewStatus, setReviewStatus] = useState<ReviewStatus>("pending_review");
   const [resolutions, setResolutions] = useState<Record<string, "source" | "self">>({});
 
   const targetLanguages = configView.targetLanguages;
@@ -133,7 +128,6 @@ export function PreTranslateModal({
             })) as never)
           : undefined,
       strategy: { conflictPolicy, blankPolicy },
-      status: canReview ? reviewStatus : "pending_review",
     };
   }
 
@@ -395,7 +389,7 @@ export function PreTranslateModal({
                           onClick={() =>
                             setComboConditions((prev) => [
                               ...prev,
-                              { id: `combo-${Date.now()}`, sourceId: "glossary" },
+                              { id: `combo-${Date.now()}`, sourceId: "file" },
                             ])
                           }
                           className="rounded-lg border border-dashed border-slate-300 px-2.5 py-1.5 text-slate-700 hover:bg-slate-50 cursor-pointer"
@@ -460,26 +454,6 @@ export function PreTranslateModal({
                       )}
                     </div>
                   </div>
-
-                  {canReview ? (
-                    <label className="flex flex-col gap-1">
-                      <span className="font-medium text-slate-700">翻译后审核状态</span>
-                      <select
-                        aria-label="翻译后审核状态"
-                        value={reviewStatus}
-                        onChange={(e) => setReviewStatus(e.target.value as ReviewStatus)}
-                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs max-w-xs"
-                      >
-                        {REVIEW_STATUS_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ) : (
-                    <div className="text-slate-500">无审核权限，新翻译默认「待审核」。</div>
-                  )}
                 </div>
 
                 <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 bg-slate-50 shrink-0">

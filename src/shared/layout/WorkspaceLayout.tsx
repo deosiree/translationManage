@@ -1,9 +1,9 @@
 import { Link, Outlet, useNavigate } from "@tanstack/react-router";
-import { BookMarked, BookOpen, FileText, LayoutDashboard, LogOut, Settings } from "lucide-react";
+import { BookMarked, FileText, LayoutDashboard, LogOut, Settings } from "lucide-react";
 import { useAuthStore } from "@/modules/auth";
 
 interface NavItem {
-  to: "/dashboard" | "/entries" | "/public-entries" | "/glossary" | "/config";
+  to: "/dashboard" | "/entries" | "/public-entries" | "/config";
   label: string;
   icon: typeof LayoutDashboard;
 }
@@ -12,7 +12,6 @@ const NAV_ITEMS: readonly NavItem[] = [
   { to: "/dashboard", label: "首页", icon: LayoutDashboard },
   { to: "/entries", label: "词条管理", icon: FileText },
   { to: "/public-entries", label: "公共词条库", icon: BookMarked },
-  { to: "/glossary", label: "术语库管理", icon: BookOpen },
   { to: "/config", label: "配置管理", icon: Settings },
 ];
 

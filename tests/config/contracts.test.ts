@@ -86,36 +86,17 @@ describe("shared/contracts/configCenter", () => {
     ).toBe(false);
     expect(VECTOR_SCENE_KEYS).toEqual([
       "entry.search_recommend",
-      "glossary.search_recommend",
-      "glossary.cluster_qc",
       "dashboard.ci_guard_disambiguation",
     ]);
     const seed = makeSeedConfigCenterData();
     const scene = seed.vectorScenes[0];
     expect(VectorSceneSchema.safeParse(scene).success).toBe(true);
     expect(VectorSceneSchema.safeParse({ ...scene, threshold: 1.5 }).success).toBe(false);
-    const clusterScene = seed.vectorScenes.find((item) => item.key === "glossary.cluster_qc");
-    if (!clusterScene || clusterScene.key !== "glossary.cluster_qc")
-      throw new Error("cluster scene missing");
-    expect(clusterScene.clusterOptions).toEqual({
-      useComment: true,
-      useLanguage: true,
-      languages: [],
-      orphanRatioThreshold: 0.5,
-    });
+    const entryScene = seed.vectorScenes.find((item) => item.key === "entry.search_recommend");
+    expect(entryScene).toBeDefined();
     expect(
       VectorSceneSchema.safeParse({
-        ...clusterScene,
-        clusterOptions: { ...clusterScene.clusterOptions, languages: ["klingon"] },
-      }).success
-    ).toBe(false);
-    const nonClusterScene = seed.vectorScenes.find(
-      (item) => item.key === "glossary.search_recommend"
-    );
-    expect(nonClusterScene).toBeDefined();
-    expect(
-      VectorSceneSchema.safeParse({
-        ...nonClusterScene,
+        ...entryScene,
         clusterOptions: {
           useComment: true,
           useLanguage: true,

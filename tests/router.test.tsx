@@ -39,7 +39,8 @@ describe("app/router guards", () => {
     expect(screen.queryByText("重置 Mock 数据")).not.toBeInTheDocument();
     expect(screen.queryByText(/底座预览/)).not.toBeInTheDocument();
     const navLinks = screen.getByLabelText("主功能导航").querySelectorAll("a");
-    expect(navLinks[4]).toHaveClass("active");
+    expect(navLinks).toHaveLength(4);
+    expect(navLinks[3]).toHaveClass("active");
     expect(screen.getByLabelText("主功能导航").parentElement).toHaveClass("w-[120px]");
     expect(screen.getByRole("main")).toHaveClass("min-h-0", "overflow-hidden");
   });
@@ -60,6 +61,20 @@ describe("app/router guards", () => {
     expect(navLinks[0]).toHaveClass("active");
     expect(navLinks[1]?.textContent).toBe("词条管理");
     expect(screen.queryByRole("link", { name: "同步管理" })).not.toBeInTheDocument();
+  });
+
+  it("renders 404 for removed /glossary route with link back to dashboard and no sidebar entry", async () => {
+    await useAuthStore.getState().quickLogin("admin");
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ["/glossary"] }));
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText("页面不存在 (404)")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "返回首页" })).toHaveAttribute("href", "/dashboard");
+    expect(screen.queryByRole("link", { name: "术语库管理" })).not.toBeInTheDocument();
   });
 
   it("redirects legacy /sync and /sync/conflict/:taskId to /entries", async () => {

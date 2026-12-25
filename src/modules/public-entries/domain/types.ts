@@ -1,7 +1,7 @@
-import type { EntryReviewLanguage } from "@/shared/contracts/entryReview";
+import type { EntryLanguageKey } from "@/shared/contracts/languages";
 import type { TextSearchOptions } from "@/shared/utils/textPatternMatch";
 
-export type PublicEntryLanguageCode = EntryReviewLanguage;
+export type PublicEntryLanguageCode = EntryLanguageKey;
 
 export type PublicEntryStatus = "active" | "disabled";
 

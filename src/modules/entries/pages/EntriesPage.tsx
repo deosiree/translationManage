@@ -1,4 +1,4 @@
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useSearch } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AggregateConfigModal } from "@/shared/aggregate/AggregateConfigModal";
@@ -36,7 +36,6 @@ const GROUP_DETAIL_COLUMNS = [
 ];
 
 export function EntriesPage() {
-  const navigate = useNavigate();
   const search = useSearch({ strict: false }) as EntriesJumpSearch;
   const [commitModalMode, setCommitModalMode] = useState<"commit" | "sync">("commit");
   const tableRef = useRef<EntryTableHandle>(null);
@@ -116,25 +115,6 @@ export function EntriesPage() {
     >
       <span>{ws.banner.text}</span>
       <div className="flex items-center gap-3">
-        {(ws.banner.conflictIds?.length ?? 0) > 0 && (
-          <button
-            type="button"
-            onClick={() =>
-              void navigate({
-                to: "/glossary",
-                search: {
-                  view: "entry-qa",
-                  selectedIds: ws.banner?.conflictIds ?? [],
-                  productIds: ws.banner?.conflictProductIds ?? [],
-                  onlySelected: true,
-                },
-              })
-            }
-            className="font-semibold text-violet-700 hover:underline cursor-pointer"
-          >
-            去术语库消警 →
-          </button>
-        )}
         <button
           type="button"
           aria-label="关闭提示"
@@ -373,7 +353,6 @@ export function EntriesPage() {
           scope={ws.actionScope}
           scopeEntries={ws.preTranslateScopeEntries}
           submitting={ws.submittingPreTranslate}
-          canReview={ws.canReview}
           configView={ws.configView}
           blankPolicyDisabled={ws.blankPolicyDisabled}
           stage={ws.preTranslateStage}
