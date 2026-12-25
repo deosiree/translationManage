@@ -31,7 +31,7 @@ describe("modules/sync route closure (Issue #26)", () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/entries");
     });
-    expect(await screen.findByRole("group", { name: "Git 组" })).toBeInTheDocument();
+    expect(await screen.findByRole("toolbar", { name: "词条工具栏" })).toBeInTheDocument();
   });
 
   it("redirects /sync/conflict/:taskId to /entries conflict mode", async () => {

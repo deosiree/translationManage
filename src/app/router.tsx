@@ -8,8 +8,9 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { LoginPage, NotPermissionPage, resolveSafeRedirect, useAuthStore } from "@/modules/auth";
-import type { ConfigTabId } from "@/modules/config/domain/types";
+import { resolveLegacyRedirectSection } from "@/modules/config/domain/configTabs";
 import type { DashboardDataSource } from "@/modules/dashboard";
+import type { ConfigSectionId } from "@/shared/contracts/configCenter";
 import type { EntriesJumpSearch } from "@/shared/contracts/dashboardJump";
 import { WorkspaceLayout } from "@/shared/layout/WorkspaceLayout";
 
@@ -17,31 +18,35 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-const CONFIG_TAB_IDS: readonly ConfigTabId[] = [
-  "permissions",
-  "rules",
-  "templates",
-  "automation",
-  "vectors",
-  "environment",
-];
-
-export type LegacyConfigTab = "tasks" | "users" | "roles" | "dictionaries";
+export type LegacyConfigTab =
+  | "permissions"
+  | "templates"
+  | "automation"
+  | "vectors"
+  | "tasks"
+  | "users"
+  | "menus"
+  | "rules"
+  | "roles"
+  | "dictionaries"
+  | "environment";
 
 export interface ConfigRouteSearch {
   product?: string;
-  tab?: ConfigTabId | LegacyConfigTab;
+  tab?: ConfigSectionId | LegacyConfigTab;
   id?: string;
   mode?: "view" | "edit";
   from?: "sync" | "dashboard";
 }
 
-function normalizeConfigTab(value: unknown): ConfigTabId | undefined {
-  if (typeof value !== "string") return undefined;
-  if (value === "roles" || value === "users") return "permissions";
-  if (value === "tasks") return "automation";
-  if (value === "dictionaries") return "templates";
-  return CONFIG_TAB_IDS.find((tab) => tab === value);
+function validateConfigSearch(search: Record<string, unknown>): ConfigRouteSearch {
+  return {
+    product: nonEmptyString(search.product),
+    tab: nonEmptyString(search.tab) as ConfigRouteSearch["tab"],
+    id: nonEmptyString(search.id),
+    mode: search.mode === "view" || search.mode === "edit" ? search.mode : undefined,
+    from: search.from === "sync" || search.from === "dashboard" ? search.from : undefined,
+  };
 }
 
 function NotFoundView() {
@@ -223,14 +228,73 @@ const publicEntriesRoute = createRoute({
 const configRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/config",
-  validateSearch: (search: Record<string, unknown>): ConfigRouteSearch => ({
-    product: nonEmptyString(search.product),
-    tab: normalizeConfigTab(search.tab),
-    id: nonEmptyString(search.id),
-    mode: search.mode === "view" || search.mode === "edit" ? search.mode : undefined,
-    from: search.from === "sync" || search.from === "dashboard" ? search.from : undefined,
-  }),
-  component: lazyRouteComponent(() => import("@/modules/config/pages/ConfigPage"), "ConfigPage"),
+  validateSearch: validateConfigSearch,
+  beforeLoad: ({ search }) => {
+    const isAdmin = Boolean(useAuthStore.getState().user?.isAdmin);
+    const target = resolveLegacyRedirectSection(search, isAdmin);
+    const nextSearch: Record<string, string | undefined> = {
+      product: search.product,
+      from: search.from,
+      id: target === "rules" ? search.id : undefined,
+      mode: target === "rules" ? search.mode : undefined,
+    };
+    throw redirect({
+      to: `/config/${target}`,
+      search: nextSearch,
+    });
+  },
+});
+
+const configUsersRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/config/users",
+  validateSearch: validateConfigSearch,
+  component: lazyRouteComponent(
+    () => import("@/modules/config/pages/ConfigPage"),
+    "ConfigUsersPage"
+  ),
+});
+
+const configMenusRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/config/menus",
+  validateSearch: validateConfigSearch,
+  component: lazyRouteComponent(
+    () => import("@/modules/config/pages/ConfigPage"),
+    "ConfigMenusPage"
+  ),
+});
+
+const configRulesRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/config/rules",
+  validateSearch: validateConfigSearch,
+  component: lazyRouteComponent(
+    () => import("@/modules/config/pages/ConfigPage"),
+    "ConfigRulesPage"
+  ),
+});
+
+const configEnvironmentRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: "/config/environment",
+  validateSearch: validateConfigSearch,
+  beforeLoad: ({ search }) => {
+    const isAdmin = Boolean(useAuthStore.getState().user?.isAdmin);
+    if (!isAdmin) {
+      throw redirect({
+        to: "/config/users",
+        search: {
+          product: search.product,
+          from: search.from,
+        },
+      });
+    }
+  },
+  component: lazyRouteComponent(
+    () => import("@/modules/config/pages/ConfigPage"),
+    "ConfigEnvironmentPage"
+  ),
 });
 
 const routeTree = rootRoute.addChildren([
@@ -244,6 +308,10 @@ const routeTree = rootRoute.addChildren([
     entriesRoute,
     publicEntriesRoute,
     configRoute,
+    configUsersRoute,
+    configMenusRoute,
+    configRulesRoute,
+    configEnvironmentRoute,
   ]),
 ]);
 
