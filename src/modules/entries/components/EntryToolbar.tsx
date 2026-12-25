@@ -1,27 +1,28 @@
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
   Columns3,
   Download,
+  FileUp,
   GitCommitHorizontal,
   GitPullRequestArrow,
   History,
   Languages,
   Layers,
   Pencil,
-  RefreshCw,
   UploadCloud,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { FIXED_AGGREGATE_RULE_TIP } from "../domain/aggregation";
 import {
   DEFAULT_VISIBLE_COLUMN_KEYS,
   type EntryColumnKey,
   TABLE_COLUMN_DEFS,
 } from "../domain/constants";
-import { GitActionButton } from "./GitActionButton";
 
-interface EntryToolbarProps {
+export interface EntryToolbarProps {
   total: number;
   /** 聚合模式下的组数；null 表示未聚合。 */
   aggregateGroupCount?: number | null;
@@ -30,43 +31,50 @@ interface EntryToolbarProps {
   selectedCount: number;
   selectedProductCount: number;
   isAllSelected: boolean;
-  modifiedCount?: number;
-  hasLocalChanges?: boolean;
-  aheadCount?: number;
-  behindCount?: number;
-  conflictCount: number;
-  isGitBound: boolean;
   gitBusy?: boolean;
   visibleColumns: readonly EntryColumnKey[];
   onVisibleColumnsChange: (next: EntryColumnKey[]) => void;
   onClearSelection: () => void;
+  /** 翻译 ▾ → 本地翻译 */
+  onOpenLocalTranslate: () => void;
+  /** 翻译 ▾ → 导入翻译 */
+  onOpenImportTranslate: () => void;
+  /** 同步与比对 ▾ → 5 项动作 */
   onPullGit: () => void;
-  onPushGit: () => void;
-  onSyncGit?: () => void;
-  onOpenCommit: () => void;
   onOpenConflict: () => void;
+  onOpenCommit: () => void;
+  onPushGit: () => void;
   onOpenHistoryDiff: () => void;
-  onOpenPreTranslate: () => void;
   canEdit: boolean;
-  /** 当前正在单行/单组编辑的词条 key；非空时禁用批量编辑。 */
+  /** 批量编辑（PR #43 保留能力） */
   editingEntryId?: string | null;
-  /** 聚合视图已勾选的聚合组数量。 */
   selectedGroupCount?: number;
-  /** 批量编辑进行中：工具栏表格组显示「保存 / 取消」。 */
   batchEditing?: boolean;
   batchSaving?: boolean;
   onStartBatchEdit?: () => void;
   onSaveBatchEdit?: () => void;
   onCancelBatchEdit?: () => void;
+  /** 导出 */
   onOpenExport: () => void;
-  /** 聚合状态：null = 取消聚合（默认）。 */
-  aggregateFields: readonly string[] | null;
+  /** 聚合状态（规则写死：词条 + Comment + 英文，一键切换无弹窗） */
+  isAggregated: boolean;
   aggregateBusy?: boolean;
-  onOpenAggregateConfig: () => void;
-  onCancelAggregate: () => void;
+  onToggleAggregate: () => void;
   disabled?: boolean;
 }
 
+type OpenMenuId = "translate" | "sync" | "columns" | null;
+
+/**
+ * 词条管理顶部工具栏（DP-01 彻底重写）：
+ * 严格对齐设计图 5 入口下拉风格：
+ *   1. 翻译 ▾（本地翻译 / 导入翻译）
+ *   2. 聚合 / 取消聚合（悬浮 tips 展示固定规则：词条 + Comment + 英文）
+ *   3. 同步与比对 ▾（拉取 / 处理冲突 / 提交 / 推送 | 历史比对）
+ *   4. 导出
+ *   5. 列设置（纯图标按钮）
+ * 并无损保留批量编辑（编辑 / 保存 / 取消）入口。
+ */
 export function EntryToolbar({
   total,
   aggregateGroupCount = null,
@@ -74,23 +82,17 @@ export function EntryToolbar({
   selectedCount,
   selectedProductCount,
   isAllSelected,
-  modifiedCount,
-  hasLocalChanges,
-  aheadCount = 0,
-  behindCount = 0,
-  conflictCount,
-  isGitBound,
   gitBusy = false,
   visibleColumns,
   onVisibleColumnsChange,
   onClearSelection,
+  onOpenLocalTranslate,
+  onOpenImportTranslate,
   onPullGit,
-  onPushGit,
-  onSyncGit,
-  onOpenCommit,
   onOpenConflict,
+  onOpenCommit,
+  onPushGit,
   onOpenHistoryDiff,
-  onOpenPreTranslate,
   canEdit,
   editingEntryId = null,
   selectedGroupCount = 0,
@@ -100,16 +102,16 @@ export function EntryToolbar({
   onSaveBatchEdit,
   onCancelBatchEdit,
   onOpenExport,
-  aggregateFields,
+  isAggregated,
   aggregateBusy = false,
-  onOpenAggregateConfig,
-  onCancelAggregate,
+  onToggleAggregate,
   disabled = false,
 }: EntryToolbarProps) {
-  const [colsOpen, setColsOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<OpenMenuId>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
   const colSet = new Set(visibleColumns);
-  const aggregating = aggregateFields !== null && aggregateFields.length > 0;
-  const hasBatchTarget = aggregating ? selectedGroupCount > 0 : selectedCount > 0;
+
+  const hasBatchTarget = isAggregated ? selectedGroupCount > 0 : selectedCount > 0;
   const batchEditDisabled =
     total === 0 ||
     disabled ||
@@ -118,26 +120,27 @@ export function EntryToolbar({
     Boolean(editingEntryId) ||
     !hasBatchTarget;
 
-  // Git 组按需显隐：拉取与提交/推送同时需要时合并为「同步」，横向平滑展宽进退场
-  const effectiveLocalChanges = hasLocalChanges ?? (modifiedCount ?? 0) > 0;
-  const hasConflict = isGitBound && conflictCount > 0;
-  const hasPendingCommit = effectiveLocalChanges && canEdit;
-  const hasLocalOutbound = hasPendingCommit || aheadCount > 0;
-  const showSync = isGitBound && !hasConflict && behindCount > 0 && hasLocalOutbound;
-  const showPull = isGitBound && !hasConflict && behindCount > 0 && !hasLocalOutbound;
-  const showCommit = isGitBound && hasPendingCommit && !showSync;
-  const showPush = isGitBound && !hasConflict && aheadCount > 0 && behindCount === 0;
-  const showConflict = hasConflict;
+  useEffect(() => {
+    if (!openMenu) return;
+    function handleOutsideClick(event: MouseEvent) {
+      if (actionsRef.current && !actionsRef.current.contains(event.target as Node)) {
+        setOpenMenu(null);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpenMenu(null);
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openMenu]);
 
-  // Ant Design / 蓝白 B 端按钮配色 SOP
-  const gitActionBtnClass =
-    "inline-flex h-7 items-center gap-1 rounded-md border border-blue-300 bg-blue-50 px-2.5 text-xs font-medium text-blue-700 hover:border-blue-400 hover:bg-blue-100 disabled:opacity-40 cursor-pointer";
-  const conflictBtnClass =
-    "inline-flex h-7 items-center gap-1 rounded-md border border-red-300 bg-red-50 px-2.5 text-xs font-medium text-red-600 hover:border-red-400 hover:bg-red-100 disabled:opacity-40 cursor-pointer";
-  const secondaryBtnClass =
-    "inline-flex h-7 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 hover:border-blue-400 hover:text-blue-600 disabled:opacity-40 cursor-pointer";
-  const primaryBtnClass =
-    "inline-flex h-7 items-center gap-1 rounded-md border border-blue-600 bg-blue-600 px-2.5 text-xs font-medium text-white hover:border-blue-700 hover:bg-blue-700 disabled:opacity-40 cursor-pointer";
+  function toggleMenu(menu: Exclude<OpenMenuId, null>) {
+    setOpenMenu((prev) => (prev === menu ? null : menu));
+  }
 
   function toggleCol(key: EntryColumnKey) {
     if (colSet.has(key)) {
@@ -147,8 +150,18 @@ export function EntryToolbar({
     }
   }
 
+  const primaryBtnClass =
+    "inline-flex h-8 items-center gap-1.5 rounded-md border border-blue-500 bg-blue-500 px-3 text-xs font-medium text-white hover:border-blue-600 hover:bg-blue-600 disabled:opacity-40 cursor-pointer transition-colors";
+  const outlineBlueBtnClass =
+    "inline-flex h-8 items-center gap-1.5 rounded-md border border-blue-400 bg-white px-3 text-xs font-medium text-blue-600 hover:border-blue-500 hover:bg-blue-50 disabled:opacity-40 cursor-pointer transition-colors";
+  const menuPanelClass =
+    "absolute left-0 top-full mt-1.5 z-30 min-w-[144px] rounded-xl border border-slate-200 bg-white py-1.5 shadow-lg";
+  const menuItemClass =
+    "flex w-full items-center gap-2 px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-40 cursor-pointer";
+
   return (
     <div className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      {/* 左侧选择摘要 */}
       <div className="flex flex-wrap items-center gap-2.5 text-xs">
         {aggregateGroupCount !== null && (
           <span className="text-slate-600">
@@ -157,7 +170,7 @@ export function EntryToolbar({
           </span>
         )}
 
-        {aggregating ? (
+        {isAggregated ? (
           selectedGroupCount === 0 ? (
             <span data-testid="toolbar-selection-summary" className="text-slate-600">
               已选 <strong className="text-slate-900">0</strong> 组
@@ -181,7 +194,7 @@ export function EntryToolbar({
               <button
                 type="button"
                 onClick={onClearSelection}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 清空全部已选
               </button>
@@ -210,7 +223,7 @@ export function EntryToolbar({
             <button
               type="button"
               onClick={onClearSelection}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               清空全部已选
             </button>
@@ -218,176 +231,225 @@ export function EntryToolbar({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        {/* Git 组：按状态按需显示（历史版本比对常驻） */}
-        <fieldset
-          aria-label="Git 组"
-          className="m-0 inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-1"
-        >
-          <GitActionButton
-            visible={showPull}
-            disabled={gitBusy}
-            title="从远端 Git 拉取最新更新"
-            onClick={onPullGit}
-            className={gitActionBtnClass}
-          >
-            <GitPullRequestArrow className="h-3.5 w-3.5" />
-            <span>拉取</span>
-          </GitActionButton>
-
-          <GitActionButton
-            visible={showPush}
-            disabled={gitBusy}
-            title="推送已提交改动至远端仓库"
-            onClick={onPushGit}
-            className={gitActionBtnClass}
-          >
-            <UploadCloud className="h-3.5 w-3.5" />
-            <span>推送</span>
-          </GitActionButton>
-
-          <GitActionButton
-            visible={showSync}
-            disabled={gitBusy}
-            title={
-              hasPendingCommit
-                ? "远端有更新且本地有未提交修改，点击提交并双向同步"
-                : "远端有更新且本地有未推送提交，点击执行双向同步"
-            }
-            onClick={() => onSyncGit?.()}
-            className={gitActionBtnClass}
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${gitBusy ? "motion-safe:animate-spin" : ""}`} />
-            <span>同步</span>
-          </GitActionButton>
-
-          <GitActionButton
-            visible={showCommit}
-            disabled={gitBusy}
-            title="提交当前产品的本地词条修改"
-            onClick={onOpenCommit}
-            className={gitActionBtnClass}
-          >
-            <GitCommitHorizontal className="h-3.5 w-3.5" />
-            <span>提交</span>
-          </GitActionButton>
-
-          <GitActionButton
-            visible={showConflict}
-            disabled={gitBusy}
-            title="查看并解决合并冲突"
-            onClick={onOpenConflict}
-            className={conflictBtnClass}
-          >
-            <AlertTriangle className="h-3.5 w-3.5" />
-            <span>冲突</span>
-          </GitActionButton>
-
-          <button type="button" onClick={onOpenHistoryDiff} className={secondaryBtnClass}>
-            <History className="h-3.5 w-3.5" />
-            <span>历史版本比对</span>
-          </button>
-        </fieldset>
-
-        {/* 表格组 */}
-        <fieldset
-          aria-label="表格组"
-          className="m-0 inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-1"
-        >
+      {/* 右侧 5 入口下拉操作栏（+ 批量编辑态） */}
+      <div
+        ref={actionsRef}
+        role="toolbar"
+        aria-label="词条工具栏"
+        className="flex flex-wrap items-center gap-2"
+      >
+        {/* 1. 翻译 ▾ */}
+        <div className="relative">
           <button
             type="button"
-            disabled={total === 0 || disabled || !canEdit || batchEditing}
-            onClick={onOpenPreTranslate}
+            aria-haspopup="menu"
+            aria-expanded={openMenu === "translate"}
+            disabled={disabled || !canEdit || batchEditing}
+            onClick={() => toggleMenu("translate")}
             className={primaryBtnClass}
           >
-            <Languages className="h-3.5 w-3.5" />
             <span>翻译</span>
+            <ChevronDown className="h-3.5 w-3.5" />
           </button>
 
-          {batchEditing ? (
-            <>
+          {openMenu === "translate" && (
+            <div role="menu" aria-label="翻译菜单" className={menuPanelClass}>
               <button
                 type="button"
-                disabled={batchSaving}
-                onClick={onSaveBatchEdit}
-                className={primaryBtnClass}
+                role="menuitem"
+                disabled={total === 0}
+                onClick={() => {
+                  setOpenMenu(null);
+                  onOpenLocalTranslate();
+                }}
+                className={menuItemClass}
               >
-                <Check className="h-3.5 w-3.5" />
-                <span>保存</span>
+                <Languages className="h-3.5 w-3.5 text-slate-500" />
+                <span>本地翻译</span>
               </button>
               <button
                 type="button"
-                disabled={batchSaving}
-                onClick={onCancelBatchEdit}
-                className={secondaryBtnClass}
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenu(null);
+                  onOpenImportTranslate();
+                }}
+                className={menuItemClass}
               >
-                <X className="h-3.5 w-3.5" />
-                <span>取消</span>
+                <FileUp className="h-3.5 w-3.5 text-slate-500" />
+                <span>导入翻译</span>
               </button>
-            </>
-          ) : (
+            </div>
+          )}
+        </div>
+
+        {/* 批量编辑（PR #43 保留能力） */}
+        {batchEditing ? (
+          <>
+            <button
+              type="button"
+              disabled={batchSaving}
+              onClick={onSaveBatchEdit}
+              className={primaryBtnClass}
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>保存</span>
+            </button>
+            <button
+              type="button"
+              disabled={batchSaving}
+              onClick={onCancelBatchEdit}
+              className={outlineBlueBtnClass}
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>取消</span>
+            </button>
+          </>
+        ) : (
+          onStartBatchEdit && (
             <button
               type="button"
               disabled={batchEditDisabled}
               title={hasBatchTarget ? "对已勾选的词条进入批量编辑" : "请先勾选要编辑的词条或聚合组"}
               onClick={onStartBatchEdit}
-              className={secondaryBtnClass}
+              className={outlineBlueBtnClass}
             >
               <Pencil className="h-3.5 w-3.5" />
               <span>编辑</span>
             </button>
+          )
+        )}
+
+        {/* 2. 聚合 / 取消聚合（规则写死：词条 + Comment + 英文，悬浮 tips 展示） */}
+        <button
+          type="button"
+          aria-label={isAggregated ? "取消聚合" : "聚合"}
+          aria-pressed={isAggregated}
+          aria-busy={aggregateBusy}
+          title={FIXED_AGGREGATE_RULE_TIP}
+          disabled={aggregateBusy || batchEditing || (!isAggregated && total === 0)}
+          onClick={onToggleAggregate}
+          className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium disabled:opacity-40 cursor-pointer transition-colors ${
+            isAggregated
+              ? "border-blue-500 bg-blue-50 text-blue-700"
+              : "border-blue-400 bg-white text-blue-600 hover:border-blue-500 hover:bg-blue-50"
+          }`}
+        >
+          <Layers className="h-3.5 w-3.5" />
+          <span>{isAggregated ? "取消聚合" : "聚合"}</span>
+        </button>
+
+        {/* 3. 同步与比对 ▾（拉取 / 处理冲突 / 提交 / 推送 | 历史比对） */}
+        <div className="relative">
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={openMenu === "sync"}
+            disabled={gitBusy || batchEditing}
+            onClick={() => toggleMenu("sync")}
+            className={outlineBlueBtnClass}
+          >
+            <span>同步与比对</span>
+            <ChevronDown className="h-3.5 w-3.5" />
+          </button>
+
+          {openMenu === "sync" && (
+            <div role="menu" aria-label="同步与比对菜单" className={menuPanelClass}>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={gitBusy}
+                onClick={() => {
+                  setOpenMenu(null);
+                  onPullGit();
+                }}
+                className={menuItemClass}
+              >
+                <GitPullRequestArrow className="h-3.5 w-3.5 text-slate-500" />
+                <span>拉取</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={gitBusy}
+                onClick={() => {
+                  setOpenMenu(null);
+                  onOpenConflict();
+                }}
+                className={menuItemClass}
+              >
+                <AlertTriangle className="h-3.5 w-3.5 text-slate-500" />
+                <span>处理冲突</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={gitBusy || !canEdit}
+                onClick={() => {
+                  setOpenMenu(null);
+                  onOpenCommit();
+                }}
+                className={menuItemClass}
+              >
+                <GitCommitHorizontal className="h-3.5 w-3.5 text-slate-500" />
+                <span>提交</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={gitBusy}
+                onClick={() => {
+                  setOpenMenu(null);
+                  onPushGit();
+                }}
+                className={menuItemClass}
+              >
+                <UploadCloud className="h-3.5 w-3.5 text-slate-500" />
+                <span>推送</span>
+              </button>
+              <hr className="my-1 border-slate-200" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenu(null);
+                  onOpenHistoryDiff();
+                }}
+                className={menuItemClass}
+              >
+                <History className="h-3.5 w-3.5 text-slate-500" />
+                <span>历史比对</span>
+              </button>
+            </div>
           )}
+        </div>
 
+        {/* 4. 导出 */}
+        <button
+          type="button"
+          disabled={total === 0 || disabled || batchEditing}
+          onClick={onOpenExport}
+          className={outlineBlueBtnClass}
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span>导出</span>
+        </button>
+
+        {/* 5. 列设置（纯图标按钮，对齐设计图） */}
+        <div className="relative">
           <button
             type="button"
-            disabled={total === 0 || disabled || batchEditing}
-            onClick={onOpenExport}
-            className={secondaryBtnClass}
+            aria-label="列设置"
+            aria-expanded={openMenu === "columns"}
+            title="列设置"
+            onClick={() => toggleMenu("columns")}
+            className="inline-flex h-8 w-9 items-center justify-center rounded-md border border-blue-400 bg-white text-blue-600 hover:border-blue-500 hover:bg-blue-50 cursor-pointer transition-colors"
           >
-            <Download className="h-3.5 w-3.5" />
-            <span>导出</span>
+            <Columns3 className="h-4 w-4" />
           </button>
 
-          <button
-            type="button"
-            aria-label={aggregating ? "取消聚合" : "聚合"}
-            aria-busy={aggregateBusy}
-            title={aggregating ? "取消聚合，恢复逐条行" : "按所选字段聚合（只改变视图）"}
-            disabled={aggregateBusy || batchEditing || (aggregating ? false : total === 0)}
-            onClick={aggregating ? onCancelAggregate : onOpenAggregateConfig}
-            data-face={aggregating ? "cancel" : "aggregate"}
-            className={`flip-btn inline-flex h-7 w-[88px] shrink-0 items-center justify-center rounded-md border text-xs font-medium disabled:opacity-40 cursor-pointer ${
-              aggregating
-                ? "border-blue-400 bg-blue-50 text-blue-700"
-                : "border-slate-300 bg-white text-slate-700 hover:border-blue-400 hover:text-blue-600"
-            } ${aggregateBusy ? "ring-2 ring-blue-300" : ""}`}
-          >
-            <span className="flip-btn-inner block h-full w-full">
-              <span className="flip-btn-face absolute inset-0 flex items-center justify-center gap-1">
-                <Layers className="h-3.5 w-3.5" />
-                <span>聚合</span>
-              </span>
-              <span className="flip-btn-face flip-btn-face-back flex items-center justify-center gap-1 text-blue-700">
-                <Layers className="h-3.5 w-3.5" />
-                <span>取消聚合</span>
-              </span>
-            </span>
-          </button>
-        </fieldset>
-
-        {/* 布局组 */}
-        <fieldset aria-label="布局组" className="relative m-0 border-0 p-0">
-          <button
-            type="button"
-            onClick={() => setColsOpen((v) => !v)}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 hover:border-blue-400 hover:text-blue-600 cursor-pointer"
-          >
-            <Columns3 className="h-3.5 w-3.5" />
-            <span>列设置</span>
-          </button>
-
-          {colsOpen && (
-            <div className="absolute right-0 top-full mt-1.5 z-20 w-52 rounded-xl border border-slate-200 bg-white p-2.5 shadow-lg space-y-2">
+          {openMenu === "columns" && (
+            <div className="absolute right-0 top-full mt-1.5 z-30 w-52 rounded-xl border border-slate-200 bg-white p-2.5 shadow-lg space-y-2">
               <div className="flex items-center justify-between pb-1 border-b border-slate-100">
                 <span className="text-[11px] font-semibold text-slate-700">表格展示列（独立）</span>
                 <button
@@ -416,7 +478,7 @@ export function EntryToolbar({
               </div>
             </div>
           )}
-        </fieldset>
+        </div>
       </div>
     </div>
   );

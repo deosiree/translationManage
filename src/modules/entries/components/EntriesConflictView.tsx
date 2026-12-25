@@ -5,7 +5,6 @@ import {
   GitMerge,
   History,
   SlidersHorizontal,
-  UploadCloud,
 } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useMemo, useState } from "react";
 import {
@@ -19,7 +18,6 @@ import {
 import { PatternSearchInput } from "@/shared/ui/PatternSearchInput";
 import { TagMultiSelect, type TagMultiSelectOption } from "@/shared/ui/TagMultiSelect";
 import { matchTextPattern, type TextSearchOptions } from "@/shared/utils/textPatternMatch";
-import { GitActionButton } from "./GitActionButton";
 
 export interface ConflictResolveTarget {
   fileId: string;
@@ -39,9 +37,6 @@ interface EntriesConflictViewProps {
   busy?: boolean;
   onBack?: () => void;
   headerActions?: ReactNode;
-  pushVisible?: boolean;
-  onPush?: () => void;
-  pushBusy?: boolean;
   onResolveItem?: (
     fileId: string,
     entryId: string,
@@ -219,9 +214,6 @@ export function EntriesConflictView({
   busy = false,
   onBack,
   headerActions,
-  pushVisible = false,
-  onPush,
-  pushBusy = false,
   onResolveItem,
   onResolveItems,
 }: EntriesConflictViewProps) {
@@ -450,19 +442,6 @@ export function EntriesConflictView({
               </div>
             )}
           </div>
-          {isHistory && onPush && (
-            <GitActionButton
-              visible={pushVisible}
-              ariaLabel="推送"
-              title="推送历史版本比对结果"
-              disabled={pushBusy}
-              onClick={onPush}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-40 cursor-pointer"
-            >
-              <UploadCloud className="h-3.5 w-3.5" />
-              <span>推送</span>
-            </GitActionButton>
-          )}
         </div>
       </div>
 

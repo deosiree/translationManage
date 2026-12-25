@@ -1,3 +1,4 @@
+import { getPublicEntriesPort } from "@/modules/public-entries/adapters";
 import type {
   CommitOption,
   ConflictEntryItem,
@@ -7,6 +8,11 @@ import type {
 import { createMockStore } from "@/shared/mock/storage";
 import { findProductById } from "@/shared/product-tree";
 import { matchTextPattern, type TextSearchOptions } from "@/shared/utils/textPatternMatch";
+import {
+  attachAggregateMetadata,
+  buildPersistedAggregateGroups,
+  type ProductAggregationState,
+} from "../domain/aggregation";
 import { getEntriesConfigView } from "../domain/configConsume";
 import {
   buildImportTargetIndex,
@@ -15,17 +21,26 @@ import {
 } from "../domain/csvExchange";
 import { computeDiffStatusByLanguage, expandDiffStatusFilter } from "../domain/diffStatus";
 import { entryKeyOf } from "../domain/identity";
+import {
+  type AutoImportPreviewResult,
+  buildAutoImportPreview,
+  detectAndParseImportContent,
+} from "../domain/importAutoDetect";
 import { ISSUE_RULE_LABELS, matchesIssueRuleFilter } from "../domain/issueItems";
 import { type EntryIssueReportRow, parseEntryIssueReportRows } from "../domain/issueReport";
 import { recalculateProductIssueItems } from "../domain/issueRules";
+import { publicEntryLookupKey, resolveLocalSourceTranslations } from "../domain/localTranslate";
 import type {
   EntriesHistoryDiffResult,
   EntriesPort,
   EntryBatchPatch,
+  GitVersionDiffResult,
   ImportPreviewRow,
   ImportResult,
   ImportRow,
   IssueReportSyncResult,
+  PendingCommitChangeItem,
+  PendingCommitValidationResult,
   PreTranslateOutcome,
   PreTranslateRequest,
   ProductGitSyncState,
@@ -63,6 +78,7 @@ import type {
 import { getGeneratedProductEntries } from "./entryGenerator";
 import {
   buildEffectiveProductTree,
+  buildGitVersionDiffInStore,
   buildHistoryDiffInStore,
   buildProductNameMap,
   commitProductChangesInStore,
@@ -126,6 +142,18 @@ export const entriesIssueItemsStore = createMockStore<EntriesIssueItemsState>({
   label: "词条问题项数据",
   module: "entries",
   createSeed: () => ({ overrides: {}, imported: {} }),
+});
+
+export interface EntriesAggregationStoreState {
+  byProduct: Record<string, ProductAggregationState>;
+}
+
+export const entriesAggregationStore = createMockStore<EntriesAggregationStoreState>({
+  key: "tm_entries_aggregation_v1",
+  version: 1,
+  label: "词条聚合态数据",
+  module: "entries",
+  createSeed: () => ({ byProduct: {} }),
 });
 
 /** 本地演示种子：不改 mock 词条文本/译文，仅给少量词条注入问题项；编辑后会被完整重算覆盖。 */
@@ -1049,6 +1077,12 @@ export class MockEntriesAdapter implements EntriesPort {
     let keptBlankCount = 0;
     const affectedProducts = new Set<string>();
     const conflictItems: NonNullable<PreTranslateOutcome["conflictItems"]> = [];
+    const needsPublicEntriesIndex =
+      config.source === "public_entries" ||
+      Boolean(config.localSteps?.some((step) => step.enabled && step.id === "public_entries"));
+    const publicIndex = needsPublicEntriesIndex
+      ? await this.loadPublicEntriesIndex(languages)
+      : null;
 
     for (const productId of productIds) {
       const entries = listProductEntriesMerged(productId).filter(
@@ -1061,7 +1095,23 @@ export class MockEntriesAdapter implements EntriesPort {
         tag: entry.tag,
         comment: entry.comment,
         selfTranslations: entry.translations,
-        sourceTranslations: buildSourceTranslations(entry, config, productId),
+        sourceTranslations: config.localSteps
+          ? resolveLocalSourceTranslations({
+              entry,
+              languages,
+              steps: config.localSteps,
+              publicIndex,
+              resolveFromProducts: (targetEntry, lang, productSourceIds) => {
+                const sourceIds = productSourceIds.filter((id) => id !== productId);
+                for (const sourceId of sourceIds) {
+                  const match = findProductSourceMatch(targetEntry, sourceId);
+                  const text = match?.translations[lang]?.trim();
+                  if (text) return text;
+                }
+                return "";
+              },
+            })
+          : buildSourceTranslations(entry, config, productId),
         languages,
         strategy,
       }));
@@ -1111,6 +1161,35 @@ export class MockEntriesAdapter implements EntriesPort {
     };
   }
 
+  /** 加载公共词条库索引（DP-02，对接 public-entries 模块，零 glossary 依赖）。 */
+  private async loadPublicEntriesIndex(
+    languages: readonly EntryLanguageCode[]
+  ): Promise<Map<string, string>> {
+    const index = new Map<string, string>();
+    try {
+      const publicPort = getPublicEntriesPort();
+      const page = await publicPort.queryEntries({
+        filter: {},
+        page: 1,
+        pageSize: 10000,
+      });
+      for (const item of page.items) {
+        if (item.entryStatus !== "active") continue;
+        for (const language of languages) {
+          const translated = (item.translations[language] ?? "").trim();
+          if (!translated) continue;
+          index.set(publicEntryLookupKey(language, item.entry, item.comment), translated);
+          const fallbackKey = publicEntryLookupKey(language, item.entry, "");
+          if (!index.has(fallbackKey)) {
+            index.set(fallbackKey, translated);
+          }
+        }
+      }
+    } catch {
+      // 公共词条库不可用时无命中，不污染写入。
+    }
+    return index;
+  }
   async ensureSnapshot(productId: string): Promise<EntryContentSnapshot> {
     const existing = entriesMockStore.get().snapshots[productId];
     if (existing) {
@@ -1173,6 +1252,26 @@ export class MockEntriesAdapter implements EntriesPort {
       validationError: validationErrorForImportRow,
     });
     return preview;
+  }
+
+  async previewAutoImport(content: string, fileName?: string): Promise<AutoImportPreviewResult> {
+    const productIds: string[] = [];
+    const walk = (nodes: readonly ProductTreeNode[]) => {
+      for (const node of nodes) {
+        if (node.kind === "product" || node.type === "product") productIds.push(node.id);
+        if (node.children) walk(node.children);
+      }
+    };
+    const tree = await this.getProductTree();
+    walk(tree);
+    const allEntries = productIds.flatMap((pid) => listProductEntriesMerged(pid));
+    const parsed = detectAndParseImportContent(content, fileName);
+    const allowedLanguages = getEntriesConfigView().targetLanguages;
+    return buildAutoImportPreview(parsed, {
+      entries: allEntries,
+      allowedLanguages,
+      validationError: validationErrorForImportRow,
+    });
   }
 
   async importTranslations(rows: readonly ImportPreviewRow[]): Promise<ImportResult> {
@@ -1450,6 +1549,113 @@ export class MockEntriesAdapter implements EntriesPort {
     const entries = listProductEntriesMerged(productId);
     return buildHistoryDiffInStore(product, entries, commitHash, moduleName);
   }
+
+  async getGitVersionDiff(
+    productId: string,
+    baseCommitHash?: string,
+    targetCommitHash?: string,
+    moduleName?: string
+  ): Promise<GitVersionDiffResult> {
+    const tree = await this.getProductTree();
+    const product = findProductById(tree, productId);
+    if (!product) {
+      throw new Error(`未找到产品节点：${productId}`);
+    }
+    // INV-06: 仅使用确定性 Git 基线词条，绝不混入本地 DB 未提交补丁
+    const gitBaseEntries = getGeneratedProductEntries(productId);
+    return buildGitVersionDiffInStore(
+      product,
+      gitBaseEntries,
+      baseCommitHash,
+      targetCommitHash,
+      moduleName
+    );
+  }
+
+  async getPendingCommitChanges(productId: string): Promise<PendingCommitValidationResult> {
+    const tree = await this.getProductTree();
+    const product = findProductById(tree, productId);
+    if (!product?.isGitBound) {
+      return {
+        productId,
+        isGitBound: false,
+        hasChanges: false,
+        changes: [],
+        blockingErrorCount: 0,
+        summaryMessage: "当前产品未绑定 Git 仓库，无法执行提交",
+      };
+    }
+
+    const baseById = new Map(getGeneratedProductEntries(productId).map((e) => [e.id, e] as const));
+    const mergedEntries = listProductEntriesMerged(productId);
+    const changes: PendingCommitChangeItem[] = [];
+
+    for (const current of mergedEntries) {
+      const modifiedLangs = current.modifiedLangs ?? [];
+      if (modifiedLangs.length === 0) continue;
+      const base = baseById.get(current.id);
+      for (const lang of modifiedLangs) {
+        const beforeValue = base?.translations[lang] ?? "";
+        const afterValue = current.translations[lang] ?? "";
+        const normalizedBefore =
+          beforeValue === afterValue ? `${beforeValue}（基线）` : beforeValue;
+        const issueLabels = (current.issueItems ?? [])
+          .filter((issue) => issue.languages.includes(lang))
+          .map((issue) => issue.ruleLabel);
+        changes.push({
+          entryId: current.id,
+          entry: current.entry,
+          comment: current.comment,
+          entrySource: current.entrySource || current.diFileName,
+          language: lang,
+          beforeValue: normalizedBefore,
+          afterValue,
+          issueLabels,
+        });
+      }
+    }
+
+    return {
+      productId,
+      isGitBound: true,
+      hasChanges: changes.length > 0,
+      changes,
+      blockingErrorCount: 0,
+      summaryMessage:
+        changes.length > 0
+          ? `校验通过，检测到 ${changes.length} 处词条变更待提交`
+          : "当前产品无待提交的词条变更",
+    };
+  }
+
+  async getProductAggregation(productId: string): Promise<ProductAggregationState | null> {
+    return entriesAggregationStore.get().byProduct[productId] ?? null;
+  }
+
+  async setProductAggregation(
+    productId: string,
+    aggregated: boolean
+  ): Promise<ProductAggregationState> {
+    const nextState: ProductAggregationState = aggregated
+      ? {
+          isAggregated: true,
+          groups: buildPersistedAggregateGroups(listProductEntriesMerged(productId)),
+          updatedAt: new Date().toISOString(),
+        }
+      : {
+          isAggregated: false,
+          groups: [],
+          updatedAt: new Date().toISOString(),
+        };
+    entriesAggregationStore.update((current) => ({
+      byProduct: {
+        ...current.byProduct,
+        [productId]: nextState,
+      },
+    }));
+    void attachAggregateMetadata;
+    return nextState;
+  }
 }
 
 /** 依据预翻译来源与策略，拼出每个词条的「来源翻译」映射。 */
@@ -1460,6 +1666,8 @@ function buildSourceTranslations(
 ): Partial<Record<EntryLanguageCode, string>> {
   const result: Partial<Record<EntryLanguageCode, string>> = {};
   switch (config.source) {
+    case "public_entries":
+      return result;
     case "product": {
       const sourceIds = (config.productSourceIds ?? []).filter((id) => id !== productId);
       for (const sourceId of sourceIds) {

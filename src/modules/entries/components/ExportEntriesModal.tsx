@@ -1,45 +1,51 @@
 import { X } from "lucide-react";
 import { useState } from "react";
 import { type EntryColumnKey, TABLE_COLUMN_DEFS } from "../domain/constants";
+import {
+  buildDualSheetExportWorkbook,
+  type DualSheetExportWorkbook,
+  triggerDualSheetWorkbookDownload,
+} from "../domain/exportWorkbook";
+import type { EntryRecord } from "../domain/types";
 
-interface ExportEntriesModalProps {
+export interface ExportEntriesModalProps {
   open: boolean;
+  productName: string;
   total: number;
   selectedCount: number;
+  isAggregated: boolean;
   visibleColumns: readonly EntryColumnKey[];
+  filteredEntries: readonly EntryRecord[];
+  selectedEntries: readonly EntryRecord[];
   onClose: () => void;
-  onConfirm: (summary: string) => void;
+  onConfirm: (summary: string, workbook: DualSheetExportWorkbook) => void;
 }
 
-/** 去重唯一键可配（默认「词条 + Comment」，C-01）。 */
-const DEDUPE_KEYS: readonly { key: string; label: string }[] = [
-  { key: "entry", label: "词条" },
-  { key: "comment", label: "Comment" },
-  { key: "tag", label: "Tag" },
-  { key: "entrySource", label: "词条来源" },
-];
-
+/**
+ * 极简导出弹窗（DP-07 彻底重写）：
+ * - 仅选导出范围（有勾选默认已勾选，未勾选默认当前筛选全部）与导出列
+ * - 无手工“去重/不去重”切换，统一导出含「完整词条」与「聚合代表项」的双 Sheet 文件，文件名按聚合/普通态自动打标
+ */
 export function ExportEntriesModal({
   open,
+  productName,
   total,
   selectedCount,
+  isAggregated,
   visibleColumns,
+  filteredEntries,
+  selectedEntries,
   onClose,
   onConfirm,
 }: ExportEntriesModalProps) {
   const [range, setRange] = useState<"selection" | "filtered">(
     selectedCount > 0 ? "selection" : "filtered"
   );
-  const [format, setFormat] = useState<"csv" | "xlsx">("xlsx");
-  const [dedupe, setDedupe] = useState<"unique" | "allow_duplicate">("unique");
-  const [dedupeKeys, setDedupeKeys] = useState<string[]>(["entry", "comment"]);
   const [fields, setFields] = useState<EntryColumnKey[]>(() =>
     visibleColumns.filter((k) => k !== "index")
   );
 
-  if (!open) {
-    return null;
-  }
+  if (!open) return null;
 
   function toggleField(key: EntryColumnKey) {
     setFields((prev) =>
@@ -47,18 +53,19 @@ export function ExportEntriesModal({
     );
   }
 
-  function toggleDedupeKey(key: string) {
-    setDedupeKeys((prev) =>
-      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
-    );
-  }
-
   function handleExport() {
-    const count = range === "selection" && selectedCount > 0 ? selectedCount : total;
-    const dedupeLabel =
-      dedupe === "unique" ? `去重(${dedupeKeys.join("+") || "未选键"})` : "不去重";
+    const targetEntries =
+      range === "selection" && selectedEntries.length > 0 ? selectedEntries : filteredEntries;
+    const workbook = buildDualSheetExportWorkbook({
+      productName,
+      entries: targetEntries,
+      columns: fields,
+      isAggregated,
+    });
+    triggerDualSheetWorkbookDownload(workbook);
     onConfirm(
-      `已触发导出（${count} 条，${format.toUpperCase()} 格式，${fields.length} 列，${dedupeLabel}，Mock 预览）`
+      `已导出 ${workbook.fileName}（Sheet1 完整词条 ${workbook.totalEntries} 条 / Sheet2 聚合代表项 ${workbook.totalAggregateGroups} 组）`,
+      workbook
     );
   }
 
@@ -83,6 +90,13 @@ export function ExportEntriesModal({
         </div>
 
         <div className="p-5 space-y-4 text-xs overflow-y-auto">
+          <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-blue-900">
+            统一导出双 Sheet 文件：<strong>Sheet 1「完整词条」</strong> +{" "}
+            <strong>Sheet 2「聚合代表项（按词条+Comment+英文去重）」</strong>
+            ，文件名自动标注当前状态（
+            <strong>{isAggregated ? "聚合" : "普通"}</strong>）。
+          </div>
+
           <div className="space-y-1.5">
             <div className="font-medium text-slate-700">导出范围</div>
             <div className="flex flex-wrap gap-4">
@@ -109,70 +123,8 @@ export function ExportEntriesModal({
           </div>
 
           <div className="space-y-1.5">
-            <div className="font-medium text-slate-700">文件格式</div>
-            <div className="flex gap-4">
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name="exportFormat"
-                  checked={format === "xlsx"}
-                  onChange={() => setFormat("xlsx")}
-                />
-                <span>Excel (.xlsx)</span>
-              </label>
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name="exportFormat"
-                  checked={format === "csv"}
-                  onChange={() => setFormat("csv")}
-                />
-                <span>CSV (.csv)</span>
-              </label>
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="font-medium text-slate-700">去重</div>
-            <div className="flex flex-wrap gap-4">
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name="exportDedupe"
-                  checked={dedupe === "unique"}
-                  onChange={() => setDedupe("unique")}
-                />
-                <span>去重 Excel</span>
-              </label>
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name="exportDedupe"
-                  checked={dedupe === "allow_duplicate"}
-                  onChange={() => setDedupe("allow_duplicate")}
-                />
-                <span>不去重 Excel</span>
-              </label>
-            </div>
-            {dedupe === "unique" && (
-              <div className="flex flex-wrap gap-3 pt-1">
-                {DEDUPE_KEYS.map((item) => (
-                  <label key={item.key} className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={dedupeKeys.includes(item.key)}
-                      onChange={() => toggleDedupeKey(item.key)}
-                    />
-                    <span>{item.label}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="space-y-1.5">
             <div className="font-medium text-slate-700">导出字段（{fields.length} 列）</div>
-            <div className="grid grid-cols-2 gap-1 max-h-40 overflow-y-auto rounded-lg border border-slate-200 p-2">
+            <div className="grid grid-cols-2 gap-1 max-h-48 overflow-y-auto rounded-lg border border-slate-200 p-2">
               {TABLE_COLUMN_DEFS.filter((def) => def.key !== "index").map((col) => (
                 <label
                   key={col.key}

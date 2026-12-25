@@ -1,7 +1,6 @@
 import { useSearch } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AggregateConfigModal } from "@/shared/aggregate/AggregateConfigModal";
 import { GroupDetailDialog } from "@/shared/aggregate/GroupDetailDialog";
 import type { EntriesJumpSearch } from "@/shared/contracts/dashboardJump";
 import { resolveEntriesJumpSearch } from "@/shared/contracts/dashboardJump";
@@ -13,13 +12,10 @@ import { EntryTable, type EntryTableHandle } from "../components/EntryTable";
 import { EntryToolbar } from "../components/EntryToolbar";
 import { ExportEntriesModal } from "../components/ExportEntriesModal";
 import { GitCommitModal } from "../components/GitCommitModal";
-import { PreTranslateModal } from "../components/PreTranslateModal";
+import { ImportTranslateModal } from "../components/ImportTranslateModal";
+import { LocalTranslateModal } from "../components/LocalTranslateModal";
 import { ProductTreeNodeModal } from "../components/ProductTreeNodeModal";
-import {
-  AGGREGATE_FIELD_OPTIONS,
-  ENTRY_LANGUAGES,
-  REVIEW_STATUS_OPTIONS,
-} from "../domain/constants";
+import { ENTRY_LANGUAGES, REVIEW_STATUS_OPTIONS } from "../domain/constants";
 import { useEntriesWorkspace } from "../hooks/useEntriesWorkspace";
 
 const STATUS_LABEL = new Map(REVIEW_STATUS_OPTIONS.map((item) => [item.value, item.label]));
@@ -37,7 +33,6 @@ const GROUP_DETAIL_COLUMNS = [
 
 export function EntriesPage() {
   const search = useSearch({ strict: false }) as EntriesJumpSearch;
-  const [commitModalMode, setCommitModalMode] = useState<"commit" | "sync">("commit");
   const tableRef = useRef<EntryTableHandle>(null);
   const [batchEditing, setBatchEditing] = useState(false);
   const selectedIdsSignature = search.selectedIds?.join(",");
@@ -78,7 +73,7 @@ export function EntriesPage() {
     ws.selectedModuleName ?? "",
     ws.page,
     ws.pageSize,
-    ws.aggregateFields?.join(",") ?? "",
+    ws.isAggregated ? "agg" : "plain",
     JSON.stringify(ws.appliedFilter),
     ws.viewMode,
   ].join("|");
@@ -104,6 +99,52 @@ export function EntriesPage() {
     );
   }
 
+  function handleOpenConflict() {
+    if (!ws.isGitBound) {
+      ws.setBanner({
+        text: `当前产品「${productLabel}」未绑定 Git 仓库，无冲突可处理。`,
+        showSyncLink: false,
+        tone: "error",
+      });
+      return;
+    }
+    if (ws.conflictCount === 0) {
+      ws.setBanner({
+        text: `当前产品「${productLabel}」无待处理的合并冲突。`,
+        showSyncLink: false,
+      });
+      return;
+    }
+    ws.setViewMode("conflict");
+  }
+
+  function handlePushGit() {
+    if (!ws.isGitBound) {
+      ws.setBanner({
+        text: `当前产品「${productLabel}」未绑定 Git 仓库，无法执行推送。`,
+        showSyncLink: false,
+        tone: "error",
+      });
+      return;
+    }
+    if (ws.conflictCount > 0) {
+      ws.setBanner({
+        text: `当前产品尚有 ${ws.conflictCount} 条未解决冲突，请先在「处理冲突」中解决后再推送。`,
+        showSyncLink: false,
+        tone: "error",
+      });
+      return;
+    }
+    if (ws.aheadCount === 0) {
+      ws.setBanner({
+        text: `当前产品「${productLabel}」无可推送的本地提交。`,
+        showSyncLink: false,
+      });
+      return;
+    }
+    void ws.pushGit();
+  }
+
   const bannerNode = ws.banner ? (
     <div
       role={ws.banner.tone === "error" ? "alert" : "status"}
@@ -114,16 +155,14 @@ export function EntriesPage() {
       }`}
     >
       <span>{ws.banner.text}</span>
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          aria-label="关闭提示"
-          onClick={() => ws.setBanner(null)}
-          className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
+      <button
+        type="button"
+        aria-label="关闭提示"
+        onClick={() => ws.setBanner(null)}
+        className="text-slate-500 hover:text-slate-900 cursor-pointer"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
     </div>
   ) : null;
 
@@ -176,12 +215,11 @@ export function EntriesPage() {
           <EntriesHistoryDiffView
             productName={productLabel}
             moduleName={ws.selectedModuleName}
-            diff={ws.historyDiff}
-            loading={ws.loadingHistoryDiff}
+            diff={ws.gitVersionDiff}
+            loading={ws.loadingGitVersionDiff}
             onBack={() => ws.setViewMode("table")}
-            onSelectCommit={(hash) => ws.setSelectedCommitHash(hash)}
-            onPush={() => void ws.pushHistoryDiff()}
-            pushBusy={ws.pushingHistoryDiff}
+            onSelectBaseCommit={(hash) => ws.setBaseCommitHash(hash)}
+            onSelectTargetCommit={(hash) => ws.setTargetCommitHash(hash)}
           />
         </div>
       ) : (
@@ -257,33 +295,17 @@ export function EntriesPage() {
               selectedCount={ws.selectedCount}
               selectedProductCount={ws.selectedProductCount}
               isAllSelected={ws.headerCheckState === "checked"}
-              modifiedCount={ws.modifiedCount}
-              hasLocalChanges={ws.hasLocalChanges}
-              aheadCount={ws.aheadCount}
-              behindCount={ws.behindCount}
-              conflictCount={ws.conflictCount}
-              isGitBound={ws.isGitBound}
               gitBusy={ws.gitBusy}
               visibleColumns={ws.visibleColumns}
               onVisibleColumnsChange={ws.setVisibleColumns}
               onClearSelection={ws.clearSelection}
+              onOpenLocalTranslate={() => ws.openPreTranslate({ mode: "batch" })}
+              onOpenImportTranslate={() => ws.setImportModalOpen(true)}
               onPullGit={() => void ws.pullGit()}
-              onPushGit={() => void ws.pushGit()}
-              onSyncGit={() => {
-                if (ws.hasLocalChanges && ws.canEdit) {
-                  setCommitModalMode("sync");
-                  ws.setCommitModalOpen(true);
-                  return;
-                }
-                void ws.syncGit();
-              }}
-              onOpenCommit={() => {
-                setCommitModalMode("commit");
-                ws.setCommitModalOpen(true);
-              }}
-              onOpenConflict={() => ws.setViewMode("conflict")}
+              onOpenConflict={handleOpenConflict}
+              onOpenCommit={() => ws.setCommitModalOpen(true)}
+              onPushGit={handlePushGit}
               onOpenHistoryDiff={() => ws.setViewMode("history")}
-              onOpenPreTranslate={() => ws.openPreTranslate({ mode: "batch" })}
               canEdit={ws.canEdit}
               editingEntryId={ws.editingEntryId}
               selectedGroupCount={ws.selectedGroupCount}
@@ -299,10 +321,9 @@ export function EntriesPage() {
                 tableRef.current?.cancelBatchEdit();
               }}
               onOpenExport={() => ws.setExportModalOpen(true)}
-              aggregateFields={ws.aggregateFields}
+              isAggregated={ws.isAggregated}
               aggregateBusy={ws.aggregateBusy}
-              onOpenAggregateConfig={() => ws.setAggregateConfigOpen(true)}
-              onCancelAggregate={ws.cancelAggregate}
+              onToggleAggregate={ws.toggleAggregate}
               disabled={!ws.canEdit || ws.snapshotMissing}
             />
           </div>
@@ -348,10 +369,10 @@ export function EntriesPage() {
       )}
 
       {ws.preTranslateTarget !== null && (
-        <PreTranslateModal
+        <LocalTranslateModal
           open
           scope={ws.actionScope}
-          scopeEntries={ws.preTranslateScopeEntries}
+          availableProducts={ws.allProducts.map((p) => ({ id: p.id, name: p.name }))}
           submitting={ws.submittingPreTranslate}
           configView={ws.configView}
           blankPolicyDisabled={ws.blankPolicyDisabled}
@@ -364,12 +385,25 @@ export function EntriesPage() {
         />
       )}
 
+      {ws.importModalOpen && (
+        <ImportTranslateModal
+          open
+          onClose={() => ws.setImportModalOpen(false)}
+          onPreview={ws.previewAutoImport}
+          onImport={ws.applyImport}
+        />
+      )}
+
       {ws.exportModalOpen && (
         <ExportEntriesModal
           open
+          productName={productLabel}
           total={ws.total}
           selectedCount={ws.selectedCount}
+          isAggregated={ws.isAggregated}
           visibleColumns={ws.visibleColumns}
+          filteredEntries={ws.allFilteredItems}
+          selectedEntries={ws.selectedEntries}
           onClose={() => ws.setExportModalOpen(false)}
           onConfirm={(summary) => {
             ws.setExportModalOpen(false);
@@ -377,13 +411,6 @@ export function EntriesPage() {
           }}
         />
       )}
-
-      <AggregateConfigModal
-        open={ws.aggregateConfigOpen}
-        fieldOptions={AGGREGATE_FIELD_OPTIONS}
-        onClose={() => ws.setAggregateConfigOpen(false)}
-        onConfirm={ws.confirmAggregate}
-      />
 
       <GroupDetailDialog
         open={ws.groupDetail !== null}
@@ -430,19 +457,13 @@ export function EntriesPage() {
 
       <GitCommitModal
         open={ws.commitModalOpen}
-        mode={commitModalMode}
         productName={productLabel}
-        modifiedCount={ws.modifiedCount}
+        validation={ws.commitValidation}
+        loading={ws.loadingCommitValidation}
         submitting={ws.gitBusy}
-        onClose={() => {
-          ws.setCommitModalOpen(false);
-          setCommitModalMode("commit");
-        }}
+        onClose={() => ws.setCommitModalOpen(false)}
         onConfirm={async (message) => {
           await ws.commitGit(message);
-          if (commitModalMode === "sync") {
-            await ws.syncGit();
-          }
         }}
       />
 
