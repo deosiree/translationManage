@@ -25,7 +25,7 @@ describe("app/router guards", () => {
     expect(router.state.location.search.redirect).toBe("/entries");
   });
 
-  it("renders /config workspace without breadcrumbs or legacy mock badges", async () => {
+  it("redirects /config to /config/users with secondary nav under 配置管理 and no 2nd left sidebar", async () => {
     await useAuthStore.getState().quickLogin("admin");
     const router = createAppRouter(createMemoryHistory({ initialEntries: ["/config"] }));
     render(
@@ -34,11 +34,12 @@ describe("app/router guards", () => {
       </QueryClientProvider>
     );
 
-    expect(await screen.findByRole("tab", { name: /权限配置/ })).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/config/users"));
+    expect(await screen.findByRole("group", { name: "配置管理二级导航" })).toBeInTheDocument();
     expect(screen.queryByLabelText("面包屑导航")).not.toBeInTheDocument();
-    expect(screen.queryByText("重置 Mock 数据")).not.toBeInTheDocument();
-    expect(screen.queryByText(/底座预览/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("tablist", { name: "配置中心主导航" })).not.toBeInTheDocument();
     const navLinks = screen.getByLabelText("主功能导航").querySelectorAll("a");
+    expect(navLinks[4]?.textContent).toBe("配置管理");
     expect(navLinks[4]).toHaveClass("active");
     expect(screen.getByLabelText("主功能导航").parentElement).toHaveClass("w-[120px]");
     expect(screen.getByRole("main")).toHaveClass("min-h-0", "overflow-hidden");

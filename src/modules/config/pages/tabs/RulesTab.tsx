@@ -1,14 +1,12 @@
 import { Download, FileText, Upload } from "lucide-react";
-import { useMemo, useState } from "react";
-import type { ProductRule, RuleTemplate } from "@/shared/contracts/configCenter";
+import { useEffect, useMemo, useState } from "react";
+import type { ProductRule } from "@/shared/contracts/configCenter";
 import { qualityRuleDefinition } from "@/shared/contracts/configCenter";
 import { listDepartments, listProductNodes } from "@/shared/product-tree";
 import { Badge, Button, cardClass, inputClass, PageHeader } from "../../components/ConfigUi";
 import { RuleEditPanel, RuleListTable } from "../../components/RuleEditor";
-import { SelectMenu } from "../../components/SelectMenu";
 import {
   applyRuleImportPlan,
-  applyTemplateToProductRules,
   buildRuleImportPlan,
   type ImportMode,
   type ImportPlan,
@@ -16,10 +14,22 @@ import {
 } from "../../domain/configLogic";
 import type { TabCtx } from "./context";
 
-export function RulesTab({ ctx }: { ctx: TabCtx }) {
+export function RulesTab({ ctx, focusedProductId }: { ctx: TabCtx; focusedProductId?: string }) {
   const products = useMemo(() => listProductNodes(), []);
   const departments = useMemo(() => listDepartments(), []);
-  const [productId, setProductId] = useState(products[0]?.id ?? "");
+  const [productId, setProductId] = useState(() => {
+    if (focusedProductId && products.some((p) => p.id === focusedProductId)) {
+      return focusedProductId;
+    }
+    return products[0]?.id ?? "";
+  });
+
+  useEffect(() => {
+    if (focusedProductId && products.some((p) => p.id === focusedProductId)) {
+      setProductId(focusedProductId);
+    }
+  }, [focusedProductId, products]);
+
   const product = products.find((p) => p.id === productId);
   const archived = ctx.data.archivedProductIds.includes(productId);
   const branch = product?.name ?? "";
@@ -70,23 +80,9 @@ export function RulesTab({ ctx }: { ctx: TabCtx }) {
     setConfirmText("");
   };
 
-  const applyTemplate = (template: RuleTemplate) => {
-    ctx.setData({
-      ...ctx.data,
-      rules: applyTemplateToProductRules(ctx.data.rules, template, productId, branch),
-    });
-    ctx.notify(`已应用模板「${template.name}」`);
-  };
-
-  const templateOptions = ctx.data.templates.map((template) => ({
-    value: template.id,
-    label: template.name,
-    description: `${template.rules.length} 条规则`,
-  }));
-
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <PageHeader eyebrow="治理 · 质量门禁" title="可信度规则" />
+      <PageHeader eyebrow="配置管理 · 质量门禁" title="规则管理" />
       <div className="flex min-h-0 flex-1 gap-4 overflow-hidden">
         <aside className={`${cardClass} w-60 shrink-0 overflow-y-auto p-3`}>
           <div className="mb-2 flex items-center gap-1.5 px-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
@@ -159,19 +155,6 @@ export function RulesTab({ ctx }: { ctx: TabCtx }) {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <SelectMenu
-                ariaLabel="选用模板"
-                value=""
-                placeholder="从模板应用…"
-                options={templateOptions}
-                onChange={(templateId) => {
-                  const template = ctx.data.templates.find((t) => t.id === templateId);
-                  if (template) applyTemplate(template);
-                }}
-                disabled={archived}
-                className="w-44"
-                menuClassName="w-72"
-              />
               <Button
                 variant="secondary"
                 size="sm"
@@ -206,7 +189,11 @@ export function RulesTab({ ctx }: { ctx: TabCtx }) {
                     <button
                       key={mode}
                       type="button"
-                      onClick={() => setImportMode(mode)}
+                      onClick={() => {
+                        setImportMode(mode);
+                        const incoming = buildSampleImport(rules, productId, branch);
+                        setImportPlan(buildRuleImportPlan(rules, incoming, mode));
+                      }}
                       className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                         importMode === mode
                           ? "bg-slate-900 text-white"

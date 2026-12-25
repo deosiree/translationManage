@@ -1,36 +1,19 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import {
-  CalendarClock,
-  ChevronRight,
-  FileStack,
-  Layers,
-  ListChecks,
-  Settings2,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useAuthStore } from "@/modules/auth";
-import type { ConfigTabId } from "@/shared/contracts/configCenter";
+import type { ConfigSectionId } from "@/shared/contracts/configCenter";
 import { findProductById, PRODUCT_TREE_SEED } from "@/shared/product-tree";
 import { getConfigPort } from "../adapters";
 import { Button } from "../components/ConfigUi";
 import { EnvironmentConfigPanel } from "../components/EnvironmentConfigPanel";
-import {
-  CONFIG_TAB_GROUPS,
-  CONFIG_TAB_META,
-  type ConfigSubpage,
-  type ConfigTabIcon,
-  getVisibleConfigTabs,
-  resolveConfigSearchTab,
-} from "../domain/configTabs";
+import type { ConfigSubpage } from "../domain/configTabs";
 import type { EditorGuard, TabCtx } from "./ConfigTabs";
-import { AutomationTab, PermissionsTab, RulesTab, TemplatesTab, VectorsTab } from "./ConfigTabs";
+import { MenusTab, RulesTab, UsersTab } from "./ConfigTabs";
 
 interface ConfigSearch {
   product?: string;
-  tab?: string;
   id?: string;
   mode?: "view" | "edit";
   from?: "sync" | "dashboard";
@@ -38,20 +21,15 @@ interface ConfigSearch {
 
 const QUERY_KEY = ["config", "center"] as const;
 
-const TAB_ICONS: Record<ConfigTabIcon, typeof ShieldCheck> = {
-  shield: ShieldCheck,
-  rules: ListChecks,
-  templates: FileStack,
-  automation: CalendarClock,
-  vectors: Layers,
-  environment: Settings2,
-};
-
 export interface ConfigWorkspaceProps {
+  section?: ConfigSectionId;
   isAdmin?: boolean;
 }
 
-export function ConfigWorkspace({ isAdmin: isAdminOverride }: ConfigWorkspaceProps) {
+export function ConfigWorkspace({
+  section = "users",
+  isAdmin: isAdminOverride,
+}: ConfigWorkspaceProps) {
   const search = useSearch({ strict: false }) as ConfigSearch;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -60,11 +38,28 @@ export function ConfigWorkspace({ isAdmin: isAdminOverride }: ConfigWorkspacePro
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
   const editorRef = useRef<EditorGuard | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
 
-  const visibleTabs = useMemo(() => getVisibleConfigTabs(isAdmin), [isAdmin]);
-  const activeTab = resolveConfigSearchTab(search.tab, isAdmin);
+  useEffect(() => {
+    if (section === "environment" && !isAdmin) {
+      void navigate({
+        to: "/config/users",
+        search: { product: search.product, from: search.from },
+        replace: true,
+      });
+    }
+  }, [isAdmin, navigate, search.from, search.product, section]);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
+
   const subpage: ConfigSubpage | null =
-    search.id && activeTab !== "environment"
+    search.id && section === "rules"
       ? { id: search.id, mode: search.mode === "edit" ? "edit" : "view" }
       : null;
 
@@ -75,16 +70,18 @@ export function ConfigWorkspace({ isAdmin: isAdminOverride }: ConfigWorkspacePro
 
   const notify = (message: string) => {
     setNotice(message);
-    window.setTimeout(() => setNotice(null), 2400);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => setNotice(null), 2400);
   };
 
-  const go = (next: { tab?: ConfigTabId; id?: string; mode?: "view" | "edit" }) => {
+  const goSection = (next: { id?: string; mode?: "view" | "edit" }) => {
     void navigate({
-      to: "/config",
+      to: `/config/${section}`,
       search: {
         product: search.product,
         from: search.from,
-        tab: next.tab ?? activeTab,
         id: next.id,
         mode: next.mode,
       },
@@ -102,19 +99,8 @@ export function ConfigWorkspace({ isAdmin: isAdminOverride }: ConfigWorkspacePro
 
   if (!data) {
     return (
-      <section className="flex h-full min-h-0 min-w-0 overflow-hidden rounded-2xl border border-slate-200/80 bg-white">
-        <div className="flex w-56 shrink-0 flex-col gap-3 border-r border-slate-200/80 bg-slate-50/60 p-4">
-          <div className="h-4 w-24 animate-pulse rounded bg-slate-200" />
-          <div className="h-3 w-40 animate-pulse rounded bg-slate-100" />
-          <div className="mt-4 space-y-2">
-            {[0, 1, 2, 3, 4].map((item) => (
-              <div key={item} className="h-10 animate-pulse rounded-lg bg-slate-100" />
-            ))}
-          </div>
-        </div>
-        <div className="flex flex-1 items-center justify-center p-6 text-xs text-slate-500">
-          正在加载配置中心…
-        </div>
+      <section className="flex h-full min-h-0 min-w-0 items-center justify-center rounded-2xl border border-slate-200/80 bg-white p-6 text-xs text-slate-500">
+        正在加载配置中心…
       </section>
     );
   }
@@ -127,7 +113,7 @@ export function ConfigWorkspace({ isAdmin: isAdminOverride }: ConfigWorkspacePro
   };
 
   const closeSubpage = () => {
-    runGuarded(() => go({ tab: activeTab }));
+    runGuarded(() => goSection({}));
   };
 
   const ctx: TabCtx = {
@@ -135,17 +121,13 @@ export function ConfigWorkspace({ isAdmin: isAdminOverride }: ConfigWorkspacePro
     setData,
     subpage,
     openSubpage: (id, mode) => {
-      runGuarded(() => go({ tab: activeTab, id, mode }));
+      runGuarded(() => goSection({ id, mode }));
     },
     closeSubpage,
     notify,
     registerEditor: (editor) => {
       editorRef.current = editor;
     },
-  };
-
-  const handleTabClick = (nextTab: ConfigTabId) => {
-    runGuarded(() => go({ tab: nextTab }));
   };
 
   const focusedProduct = search.product?.trim()
@@ -173,140 +155,57 @@ export function ConfigWorkspace({ isAdmin: isAdminOverride }: ConfigWorkspacePro
     action?.();
   };
 
-  const visibleMeta = CONFIG_TAB_META.filter((meta) => visibleTabs.includes(meta.id));
-  const activeMeta = CONFIG_TAB_META.find((meta) => meta.id === activeTab);
-
   return (
-    <section className="flex h-full min-h-0 min-w-0 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-      <aside className="flex w-56 shrink-0 flex-col border-r border-slate-200/80 bg-slate-50/70">
-        <div className="border-b border-slate-200/70 px-4 py-4">
-          <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-white shadow-sm">
-              <Sparkles className="h-3.5 w-3.5" />
+    <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+      {notice && (
+        <div className="shrink-0 px-5 pt-4">
+          <div
+            role="status"
+            className="config-popover-enter rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700"
+          >
+            {notice}
+          </div>
+        </div>
+      )}
+      {search.product?.trim() && (
+        <div className="shrink-0 px-5 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs text-slate-600">
+            <span>
+              {search.from === "sync"
+                ? `来自同步管理 · 当前配置关注产品：${focusedProduct?.name ?? search.product.trim()}`
+                : `来自首页仪表盘 · 当前配置关注产品：${focusedProduct?.name ?? search.product.trim()}`}
             </span>
-            <div className="min-w-0">
-              <div className="text-[13px] font-semibold tracking-tight text-slate-900">
-                配置中心
-              </div>
-              <div className="text-[10px] uppercase tracking-[0.12em] text-slate-400">
-                Config Center
-              </div>
-            </div>
+            {search.from === "sync" ? (
+              <Link
+                to="/sync"
+                search={{ product: focusedProduct?.name ?? search.product.trim() }}
+                className="inline-flex items-center gap-0.5 font-medium text-slate-700 transition-colors hover:text-slate-900"
+              >
+                返回同步管理
+                <ChevronRight className="h-3 w-3" />
+              </Link>
+            ) : (
+              <Link
+                to="/dashboard"
+                search={{ product: search.product.trim() }}
+                className="inline-flex items-center gap-0.5 font-medium text-slate-700 transition-colors hover:text-slate-900"
+              >
+                返回首页仪表盘
+                <ChevronRight className="h-3 w-3" />
+              </Link>
+            )}
           </div>
         </div>
-        <div
-          role="tablist"
-          aria-label="配置中心主导航"
-          aria-orientation="vertical"
-          className="min-h-0 flex-1 overflow-y-auto px-2 py-3"
-        >
-          {CONFIG_TAB_GROUPS.map((group) => {
-            const groupTabs = visibleMeta.filter((meta) => meta.group === group.id);
-            if (groupTabs.length === 0) return null;
-            return (
-              <div key={group.id} className="mb-4 last:mb-0">
-                <div className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                  {group.label}
-                </div>
-                <div className="space-y-0.5">
-                  {groupTabs.map((meta) => {
-                    const Icon = TAB_ICONS[meta.icon];
-                    const active = activeTab === meta.id;
-                    return (
-                      <button
-                        key={meta.id}
-                        type="button"
-                        role="tab"
-                        aria-label={meta.label}
-                        aria-selected={active}
-                        title={meta.description}
-                        onClick={() => handleTabClick(meta.id)}
-                        className={`group relative flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-all duration-150 cursor-pointer ${
-                          active
-                            ? "bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-slate-200"
-                            : "text-slate-600 hover:bg-white/70 hover:text-slate-900"
-                        }`}
-                      >
-                        <Icon
-                          className={`mt-0.5 h-3.5 w-3.5 shrink-0 transition-colors ${
-                            active ? "text-slate-900" : "text-slate-400 group-hover:text-slate-600"
-                          }`}
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-xs font-medium">{meta.label}</span>
-                          <span className="mt-0.5 block truncate text-[10px] leading-snug text-slate-400">
-                            {meta.description}
-                          </span>
-                        </span>
-                        {active && (
-                          <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-slate-900" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        <div className="border-t border-slate-200/70 px-4 py-3 text-[10px] leading-relaxed text-slate-400">
-          当前模块：{activeMeta?.label ?? activeTab}
-        </div>
-      </aside>
+      )}
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {notice && (
-          <div className="shrink-0 px-5 pt-4">
-            <div
-              role="status"
-              className="config-popover-enter rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700"
-            >
-              {notice}
-            </div>
-          </div>
-        )}
-        {search.product?.trim() && (
-          <div className="shrink-0 px-5 pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2 text-xs text-slate-600">
-              <span>
-                {search.from === "sync"
-                  ? `来自同步管理 · 当前配置关注产品：${focusedProduct?.name ?? search.product.trim()}`
-                  : `来自首页仪表盘 · 当前配置关注产品：${focusedProduct?.name ?? search.product.trim()}`}
-              </span>
-              {search.from === "sync" ? (
-                <Link
-                  to="/sync"
-                  search={{ product: focusedProduct?.name ?? search.product.trim() }}
-                  className="inline-flex items-center gap-0.5 font-medium text-slate-700 transition-colors hover:text-slate-900"
-                >
-                  返回同步管理
-                  <ChevronRight className="h-3 w-3" />
-                </Link>
-              ) : (
-                <Link
-                  to="/dashboard"
-                  search={{ product: search.product.trim() }}
-                  className="inline-flex items-center gap-0.5 font-medium text-slate-700 transition-colors hover:text-slate-900"
-                >
-                  返回首页仪表盘
-                  <ChevronRight className="h-3 w-3" />
-                </Link>
-              )}
-            </div>
-          </div>
-        )}
-
-        <div
-          key={activeTab}
-          className="config-hitstop flex min-h-0 flex-1 flex-col overflow-hidden p-5"
-        >
-          {activeTab === "permissions" && <PermissionsTab ctx={ctx} />}
-          {activeTab === "rules" && <RulesTab ctx={ctx} />}
-          {activeTab === "templates" && <TemplatesTab ctx={ctx} />}
-          {activeTab === "automation" && <AutomationTab ctx={ctx} />}
-          {activeTab === "vectors" && <VectorsTab ctx={ctx} />}
-          {activeTab === "environment" && isAdmin && <EnvironmentConfigPanel />}
-        </div>
+      <div
+        key={section}
+        className="config-hitstop flex min-h-0 flex-1 flex-col overflow-hidden p-5"
+      >
+        {section === "users" && <UsersTab ctx={ctx} />}
+        {section === "menus" && <MenusTab ctx={ctx} />}
+        {section === "rules" && <RulesTab ctx={ctx} focusedProductId={search.product?.trim()} />}
+        {section === "environment" && isAdmin && <EnvironmentConfigPanel />}
       </div>
 
       {pendingAction && (
@@ -343,6 +242,22 @@ export function ConfigWorkspace({ isAdmin: isAdminOverride }: ConfigWorkspacePro
   );
 }
 
-export function ConfigPage() {
-  return <ConfigWorkspace />;
+export function ConfigPage({ section = "users" }: { section?: ConfigSectionId }) {
+  return <ConfigWorkspace section={section} />;
+}
+
+export function ConfigUsersPage() {
+  return <ConfigWorkspace section="users" />;
+}
+
+export function ConfigMenusPage() {
+  return <ConfigWorkspace section="menus" />;
+}
+
+export function ConfigRulesPage() {
+  return <ConfigWorkspace section="rules" />;
+}
+
+export function ConfigEnvironmentPage() {
+  return <ConfigWorkspace section="environment" />;
 }

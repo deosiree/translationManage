@@ -55,3 +55,20 @@
 - 新规则：环境配置在开发和生产均仅 `user.isAdmin === true` 可见；左侧分组标题由「开发」改为「超管」；非超管直达 `?tab=environment` 回落到第一个可见业务 Tab（权限配置），不挂载环境面板。
 - 同步优化：移除测试科部门硬编码 `readOnly`（`DEPARTMENT_READ_ONLY_IDS` / `ConfigDepartment.readOnly` / `isDepartmentReadOnly`）及部门树「（只读）」括号、页头「全局只读」标签、部门只读提示横幅；测试科只读改由种子权限配置表达（仅保留读功能项），部门权限可正常配置编辑。
 - 涉及：`ConfigPage.tsx`、`configTabs.ts`、`configLogic.ts`、`configCenter.ts`、`product-tree/seed.ts`、`PermissionsTab.tsx`、`EnvironmentConfigPanel.tsx`、Mock 配置 Store 版本 5，以及配置/路由/产品树测试。
+
+## 2026-12-25 追评重构：配置管理精简为四模块二级导航（TDD + 公理化不变量）
+
+- **导航与布局重构（INV-16..18）**：移除 `/config` 页内第二层左侧 `<aside>` 与垂直 `tablist`，并入主框架 `WorkspaceLayout` 左侧「配置管理」可折叠二级导航（保留 `w-[120px]` 与 `navLinks[4].textContent === "配置管理"`）；注册 `/config/users`、`/config/menus`、`/config/rules`、`/config/environment`，保留 `/config?tab=...` 无 404 重定向；环境管理沿用 PR #23 口径在开发/生产均仅 `user.isAdmin` 可见（路由 `beforeLoad` + 组件双重守卫）。
+- **契约与兼容切片（INV-01..02）**：`src/shared/contracts/configCenter.ts` 升级至 `version: 3`（Mock Store 升级至 `version: 7`）；`ConfigMenuNodeSchema`（`.strict()`）移除 `apis`/`isSystemOnly`/多语言/`projectId`；`ConfigUserSchema`（`.strict()`）采用简化 2 维 RBAC（`menuIds` + `functionItemIds`，无部门上限与 `productScopes`）；保留 `vectorScenes`（含 `glossary.cluster_qc`）只读兼容切片，确保 `glossary` 模块与测试零破坏。
+- **菜单管理精简实战版（INV-03..09）**：新建 `src/modules/config/domain/menuLogic.ts`、`MenusTab.tsx`、`components/menu/{MenuTreeTable,MenuFormDialog,FunctionConfigDialog}.tsx`，实现顶级菜单横向 Tab + 目录/页面树形表 + 列显隐持久化 + 路由/权限码全局判重 + 防成环 + 父隐藏继承锁 + `systemFixed` 核心入口保护（禁删/禁隐藏/禁改类型/禁改父级/禁隐藏含固定子项的目录）+ 删除节点级联清理用户授权。
+- **用户管理简化 RBAC（INV-10..15）**：新建 `src/modules/config/domain/userPermLogic.ts`、`UsersTab.tsx`、`components/user/{UserEditDialog,MenuPermissionTree,FunctionPermissionList}.tsx`，实现用户列表筛选/启停/超管切换/批量删除、2-Tab 弹窗（基础信息 + 左右双栏菜单树与功能项权限，动态读菜单管理树）、`(x/y)` 占比、断链「补链」蓝标不误选同页他项、过滤 scope 全选/清空不越界泄漏至隐藏兄弟节点、保存清洗、至少 1 名启用超管防自锁、账号大小写不敏感唯一。
+- **规则管理收敛与清理（INV-19..20）**：精简 `RulesTab.tsx`（移除模板下拉，支持 `?product=` 聚焦，切换导入模式即时重算差异预览）；保留 `EnvironmentConfigPanel.tsx` 全部能力；删除 7 个废弃文件（`PermissionsTab.tsx`、`TemplatesTab.tsx`、`AutomationTab.tsx`、`VectorsTab.tsx`、`SchedulePicker.tsx`、`SearchableMultiSelect.tsx`、`SelectMenu.tsx`）。
+- **独立审查修复**：只读 `research` 子代理发现 2 Major + 3 Minor（搜索过滤目录时 `applyScopeMenuSelection` 泄漏至隐藏兄弟节点；`systemFixed` 子页面可改父级及父目录可级联隐藏固定子项；未使用 `SelectMenu.tsx`；提权超管未清理 `selectedIds`；`RulesTab` 切导入模式未重算 `importPlan`），已全部修复并补充回归单测；同时修复 `WorkspaceLayout` 折叠按钮 `aria-expanded` 与 `tests/glossary/glossaryPage.test.tsx` 的选择器冲突，以及用户表操作列单行排版。
+- **验证证据**：
+  - `pnpm exec biome check .`：exit 0（0 errors，1 pre-existing warning）
+  - `pnpm typecheck`：exit 0
+  - `pnpm lint`：exit 0（0 errors，1 pre-existing warning）
+  - `pnpm build`：exit 0（`✓ built in 412ms`）
+  - `pnpm exec vitest run --maxWorkers=2`：exit 0（48 test files / 313 tests 全通过）
+  - 浏览器实页验收（`ego-browser`，`Profile 2`，`http://localhost:5175`）：`/config/users` `asideCount=1`/`mainAsideCount=0`，4 项二级导航完整；`/config/menus` 新建「QA验收页」+ `qa:read` 后在 `/config/users` 弹窗实时可见；`/config/rules` 无「从模板应用」；切为普通译员后重定向 `/config/users` 且「环境管理」入口与 Mock 开关彻底消失。
+- **计划备份**：`.gemini/plan/config-center-simplify-i15-plan.md`。
