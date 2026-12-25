@@ -13,34 +13,25 @@ import { resolveLegacyRedirectSection } from "@/modules/config/domain/configTabs
 import type { ProductRule } from "@/shared/contracts/configCenter";
 import { createMockStore, resetAllMockStores } from "@/shared/mock/storage";
 
-describe("config center mock store v7", () => {
+describe("config center mock store v8", () => {
   it("persists, resets, and recovers from version mismatch", () => {
     const store = createMockStore({
-      key: "tm_config_v1_test_v7",
-      version: 7,
+      key: "tm_config_v1_test_v8",
+      version: 8,
       createSeed: makeSeedConfigCenterData,
     });
     const seed = store.get();
     expect(seed.version).toBe(3);
-    expect(seed.menus.length).toBeGreaterThanOrEqual(9);
+    expect(seed.menus.length).toBeGreaterThanOrEqual(8);
     expect(seed.users.length).toBe(4);
-    expect(seed.vectorScenes.length).toBe(4);
-    expect(
-      seed.vectorScenes.find((scene) => scene.key === "glossary.cluster_qc")?.clusterOptions
-    ).toEqual({
-      useComment: true,
-      useLanguage: true,
-      languages: [],
-      orphanRatioThreshold: 0.5,
-    });
     expect(seed.archivedProductIds.length).toBeGreaterThan(0);
 
     // Older version payload triggers clean reseed
-    window.localStorage.setItem("tm_config_v1_test_v7", JSON.stringify({ version: 6, data: {} }));
+    window.localStorage.setItem("tm_config_v1_test_v8", JSON.stringify({ version: 7, data: {} }));
     expect(store.get().version).toBe(3);
     expect(store.get().users.length).toBe(4);
     resetAllMockStores();
-    expect(store.get().vectorScenes.length).toBe(4);
+    expect(store.get().menus.length).toBeGreaterThanOrEqual(8);
   });
 });
 

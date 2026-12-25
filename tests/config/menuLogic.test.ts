@@ -19,13 +19,7 @@ describe("menuLogic pure domain engine (INV-03..09)", () => {
   it("seeds real workspace menus with top-level pages and config directory", () => {
     const menus = makeSeedMenus();
     const top = getTopLevelMenus(menus);
-    expect(top.map((m) => m.id)).toEqual([
-      "dashboard",
-      "entries",
-      "public-entries",
-      "glossary",
-      "config",
-    ]);
+    expect(top.map((m) => m.id)).toEqual(["dashboard", "entries", "public-entries", "config"]);
     const tree = buildMenuTree(menus);
     const configDir = tree.find((n) => n.id === "config");
     expect(configDir?.type).toBe("directory");
@@ -37,7 +31,7 @@ describe("menuLogic pure domain engine (INV-03..09)", () => {
       "config-environment",
     ]);
     const entryFuncs = getPageFunctions(menus, "entries");
-    expect(entryFuncs.length).toBeGreaterThanOrEqual(4);
+    expect(entryFuncs.length).toBeGreaterThanOrEqual(3);
     expect(entryFuncs.every((f) => f.type === "function" && f.parentId === "entries")).toBe(true);
     expect(entryFuncs.every((f) => !("apis" in f))).toBe(true);
   });

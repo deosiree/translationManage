@@ -1,8 +1,4 @@
-import { getGlossaryPort } from "@/modules/glossary/adapters";
-import type {
-  EntryReviewApprovalResult,
-  EntryReviewCandidate,
-} from "@/shared/contracts/entryReview";
+import { getPublicEntriesPort } from "@/modules/public-entries/adapters";
 import type {
   CommitOption,
   ConflictEntryItem,
@@ -12,6 +8,11 @@ import type {
 import { createMockStore } from "@/shared/mock/storage";
 import { findProductById } from "@/shared/product-tree";
 import { matchTextPattern, type TextSearchOptions } from "@/shared/utils/textPatternMatch";
+import {
+  attachAggregateMetadata,
+  buildPersistedAggregateGroups,
+  type ProductAggregationState,
+} from "../domain/aggregation";
 import { getEntriesConfigView } from "../domain/configConsume";
 import {
   buildImportTargetIndex,
@@ -20,17 +21,26 @@ import {
 } from "../domain/csvExchange";
 import { computeDiffStatusByLanguage, expandDiffStatusFilter } from "../domain/diffStatus";
 import { entryKeyOf } from "../domain/identity";
+import {
+  type AutoImportPreviewResult,
+  buildAutoImportPreview,
+  detectAndParseImportContent,
+} from "../domain/importAutoDetect";
 import { ISSUE_RULE_LABELS, matchesIssueRuleFilter } from "../domain/issueItems";
 import { type EntryIssueReportRow, parseEntryIssueReportRows } from "../domain/issueReport";
 import { recalculateProductIssueItems } from "../domain/issueRules";
+import { publicEntryLookupKey, resolveLocalSourceTranslations } from "../domain/localTranslate";
 import type {
   EntriesHistoryDiffResult,
   EntriesPort,
   EntryBatchPatch,
+  GitVersionDiffResult,
   ImportPreviewRow,
   ImportResult,
   ImportRow,
   IssueReportSyncResult,
+  PendingCommitChangeItem,
+  PendingCommitValidationResult,
   PreTranslateOutcome,
   PreTranslateRequest,
   ProductGitSyncState,
@@ -68,6 +78,7 @@ import type {
 import { getGeneratedProductEntries } from "./entryGenerator";
 import {
   buildEffectiveProductTree,
+  buildGitVersionDiffInStore,
   buildHistoryDiffInStore,
   buildProductNameMap,
   commitProductChangesInStore,
@@ -131,6 +142,18 @@ export const entriesIssueItemsStore = createMockStore<EntriesIssueItemsState>({
   label: "词条问题项数据",
   module: "entries",
   createSeed: () => ({ overrides: {}, imported: {} }),
+});
+
+export interface EntriesAggregationStoreState {
+  byProduct: Record<string, ProductAggregationState>;
+}
+
+export const entriesAggregationStore = createMockStore<EntriesAggregationStoreState>({
+  key: "tm_entries_aggregation_v1",
+  version: 1,
+  label: "词条聚合态数据",
+  module: "entries",
+  createSeed: () => ({ byProduct: {} }),
 });
 
 /** 本地演示种子：不改 mock 词条文本/译文，仅给少量词条注入问题项；编辑后会被完整重算覆盖。 */
@@ -649,7 +672,7 @@ function parseLanguagesFromPatch(patch: EntryEditablePatch): EntryLanguageCode[]
 }
 
 /**
- * 外部补丁入口（glossary 回写 / 兼容旧调用）。
+ * 外部补丁入口（兼容外部回写 / 旧调用）。
  * - 只允许 translations 与审核状态字段；其余字段忽略（INV-04）
  * - 写内容 → 对应语种审核态 approved/rejected 回 pending（词条管理处规则）
  * - markDirty=false 时只改审核态、不计 dirty（INV-15）
@@ -734,7 +757,7 @@ function applyExternalEntryPatchOutcome(
         prevPatch?.translations || Object.keys(incomingTranslations).length > 0
           ? { ...prevPatch?.translations, ...incomingTranslations }
           : undefined,
-      // 兼容 glossary 旧契约：patches[pid][eid].translateStatus 反映 english 审核态
+      // 兼容旧契约：patches[pid][eid].translateStatus 反映 english 审核态
       translateStatus: reviewUpdate.english ?? prevPatch?.translateStatus ?? undefined,
     };
     const prevDirty = current.dirtyByProduct[productId] ?? [];
@@ -779,7 +802,7 @@ function applyExternalEntryPatchOutcome(
 }
 
 /**
- * 外部补丁入口（glossary 回写 / 兼容旧调用）。
+ * 外部补丁入口（兼容外部回写 / 旧调用）。
  * - 只允许 translations 与审核状态字段；其余字段忽略（INV-04）
  * - 写内容 → 对应语种审核态 approved/rejected 回 pending（词条管理处规则）
  * - markDirty=false 时只改审核态、不计 dirty（INV-15）
@@ -1045,22 +1068,21 @@ export class MockEntriesAdapter implements EntriesPort {
   }
 
   async preTranslate(request: PreTranslateRequest): Promise<PreTranslateOutcome> {
-    const { productIds, entryIds, languages, config, strategy, status } = request;
+    const { productIds, entryIds, languages, config, strategy } = request;
     if (languages.length === 0) {
       throw new Error("请至少选择一个目标语种");
     }
     const targetIds = new Set(entryIds);
     let updatedCount = 0;
     let keptBlankCount = 0;
-    const writtenKeys = new Set<string>();
     const affectedProducts = new Set<string>();
     const conflictItems: NonNullable<PreTranslateOutcome["conflictItems"]> = [];
-    const reviewCandidates: EntryReviewCandidate[] = [];
-    const needsGlossaryIndex =
-      config.source === "glossary" ||
-      (config.source === "combo" &&
-        (config.comboConditions ?? []).some((condition) => condition.source === "glossary"));
-    const glossaryIndex = needsGlossaryIndex ? await this.loadGlossaryIndex(languages) : null;
+    const needsPublicEntriesIndex =
+      config.source === "public_entries" ||
+      Boolean(config.localSteps?.some((step) => step.enabled && step.id === "public_entries"));
+    const publicIndex = needsPublicEntriesIndex
+      ? await this.loadPublicEntriesIndex(languages)
+      : null;
 
     for (const productId of productIds) {
       const entries = listProductEntriesMerged(productId).filter(
@@ -1073,7 +1095,23 @@ export class MockEntriesAdapter implements EntriesPort {
         tag: entry.tag,
         comment: entry.comment,
         selfTranslations: entry.translations,
-        sourceTranslations: buildSourceTranslations(entry, config, productId, glossaryIndex),
+        sourceTranslations: config.localSteps
+          ? resolveLocalSourceTranslations({
+              entry,
+              languages,
+              steps: config.localSteps,
+              publicIndex,
+              resolveFromProducts: (targetEntry, lang, productSourceIds) => {
+                const sourceIds = productSourceIds.filter((id) => id !== productId);
+                for (const sourceId of sourceIds) {
+                  const match = findProductSourceMatch(targetEntry, sourceId);
+                  const text = match?.translations[lang]?.trim();
+                  if (text) return text;
+                }
+                return "";
+              },
+            })
+          : buildSourceTranslations(entry, config, productId),
         languages,
         strategy,
       }));
@@ -1092,20 +1130,6 @@ export class MockEntriesAdapter implements EntriesPort {
         if (!updated) continue;
         affectedProducts.add(productId);
         updatedCount += 1;
-        writtenKeys.add(`${productId}::${write.entryId}`);
-        if (status === "approved") {
-          reviewCandidates.push({
-            productId,
-            entryId: updated.id,
-            term: updated.entry,
-            language: write.language,
-            translation: write.value,
-            comment: updated.comment,
-            source: updated.entrySource,
-            updater: updated.updater,
-            updatedAt: updated.updatedAt,
-          });
-        }
       }
       keptBlankCount += plan.keptBlank.length;
       for (const conflict of plan.conflicts) {
@@ -1122,21 +1146,6 @@ export class MockEntriesAdapter implements EntriesPort {
       }
     }
 
-    if (!request.dryRun && status === "approved" && reviewCandidates.length > 0) {
-      await this.reviewEntryTranslations(reviewCandidates, status);
-    } else if (!request.dryRun && status !== "pending_review") {
-      // 仅对实际产生写入的行写审核态（Minor-5）。
-      for (const productId of productIds) {
-        const writtenEntries = listProductEntriesMerged(productId).filter((entry) =>
-          writtenKeys.has(`${productId}::${entry.id}`)
-        );
-        for (const entry of writtenEntries) {
-          for (const language of languages) {
-            writeReviewState(productId, [entry.id], language, status);
-          }
-        }
-      }
-    }
     for (const productId of affectedProducts) {
       recalculateProductIssueItemsInStore(productId);
     }
@@ -1147,90 +1156,40 @@ export class MockEntriesAdapter implements EntriesPort {
     return {
       updatedCount,
       dirtyCount: dirtyTotal,
-      conflicts: [],
       conflictItems,
       keptBlankCount,
     };
   }
 
-  /** 加载术语库标准术语索引：key = 语种 + 身份证（词条 + Comment）。 */
-  private async loadGlossaryIndex(
+  /** 加载公共词条库索引（DP-02，对接 public-entries 模块，零 glossary 依赖）。 */
+  private async loadPublicEntriesIndex(
     languages: readonly EntryLanguageCode[]
   ): Promise<Map<string, string>> {
     const index = new Map<string, string>();
     try {
-      const glossary = getGlossaryPort();
-      for (const language of languages) {
-        const page = await glossary.queryEntryTerms({
-          filter: { language },
-          page: 1,
-          pageSize: 5000,
-          userDepartment: "",
-          canSwitchScope: true,
-        });
-        for (const term of page.items) {
-          index.set(
-            `${term.language}::${JSON.stringify([term.term.trim(), term.comment.trim()])}`,
-            term.translate
-          );
+      const publicPort = getPublicEntriesPort();
+      const page = await publicPort.queryEntries({
+        filter: {},
+        page: 1,
+        pageSize: 10000,
+      });
+      for (const item of page.items) {
+        if (item.entryStatus !== "active") continue;
+        for (const language of languages) {
+          const translated = (item.translations[language] ?? "").trim();
+          if (!translated) continue;
+          index.set(publicEntryLookupKey(language, item.entry, item.comment), translated);
+          const fallbackKey = publicEntryLookupKey(language, item.entry, "");
+          if (!index.has(fallbackKey)) {
+            index.set(fallbackKey, translated);
+          }
         }
       }
     } catch {
-      // 术语库不可用时无命中，预翻译不写入。
+      // 公共词条库不可用时无命中，不污染写入。
     }
     return index;
   }
-
-  async reviewEntryTranslations(
-    candidates: readonly EntryReviewCandidate[],
-    status: ReviewStatus
-  ): Promise<EntryReviewApprovalResult> {
-    const approval: EntryReviewApprovalResult =
-      status === "approved"
-        ? await getGlossaryPort().approveEntryTranslations([...candidates])
-        : { approvedCount: 0, conflicts: [] };
-    const conflictKeys = new Set(
-      approval.conflicts.map((item) => `${item.productId}:${item.entryId}`)
-    );
-    const grouped = new Map<
-      string,
-      { productId: string; entryId: string; languages: Set<EntryLanguageCode> }
-    >();
-    for (const candidate of candidates) {
-      const key = `${candidate.productId}::${candidate.entryId}`;
-      const existing = grouped.get(key);
-      if (existing) {
-        existing.languages.add(candidate.language);
-      } else {
-        grouped.set(key, {
-          productId: candidate.productId,
-          entryId: candidate.entryId,
-          languages: new Set([candidate.language]),
-        });
-      }
-    }
-    let approvedCount = 0;
-    for (const group of grouped.values()) {
-      const isConflict = conflictKeys.has(`${group.productId}:${group.entryId}`);
-      const appliedStatus: ReviewStatus =
-        status === "approved" && isConflict ? "pending_review" : status;
-      for (const language of group.languages) {
-        writeReviewState(group.productId, [group.entryId], language, appliedStatus);
-      }
-      if (appliedStatus === "approved") approvedCount += 1;
-    }
-    return { approvedCount, conflicts: approval.conflicts };
-  }
-
-  async writebackReviewStatus(
-    productId: string,
-    entryId: string,
-    language: EntryLanguageCode,
-    status: ReviewStatus
-  ): Promise<void> {
-    writeReviewState(productId, [entryId], language, status);
-  }
-
   async ensureSnapshot(productId: string): Promise<EntryContentSnapshot> {
     const existing = entriesMockStore.get().snapshots[productId];
     if (existing) {
@@ -1293,6 +1252,26 @@ export class MockEntriesAdapter implements EntriesPort {
       validationError: validationErrorForImportRow,
     });
     return preview;
+  }
+
+  async previewAutoImport(content: string, fileName?: string): Promise<AutoImportPreviewResult> {
+    const productIds: string[] = [];
+    const walk = (nodes: readonly ProductTreeNode[]) => {
+      for (const node of nodes) {
+        if (node.kind === "product" || node.type === "product") productIds.push(node.id);
+        if (node.children) walk(node.children);
+      }
+    };
+    const tree = await this.getProductTree();
+    walk(tree);
+    const allEntries = productIds.flatMap((pid) => listProductEntriesMerged(pid));
+    const parsed = detectAndParseImportContent(content, fileName);
+    const allowedLanguages = getEntriesConfigView().targetLanguages;
+    return buildAutoImportPreview(parsed, {
+      entries: allEntries,
+      allowedLanguages,
+      validationError: validationErrorForImportRow,
+    });
   }
 
   async importTranslations(rows: readonly ImportPreviewRow[]): Promise<ImportResult> {
@@ -1570,25 +1549,125 @@ export class MockEntriesAdapter implements EntriesPort {
     const entries = listProductEntriesMerged(productId);
     return buildHistoryDiffInStore(product, entries, commitHash, moduleName);
   }
+
+  async getGitVersionDiff(
+    productId: string,
+    baseCommitHash?: string,
+    targetCommitHash?: string,
+    moduleName?: string
+  ): Promise<GitVersionDiffResult> {
+    const tree = await this.getProductTree();
+    const product = findProductById(tree, productId);
+    if (!product) {
+      throw new Error(`未找到产品节点：${productId}`);
+    }
+    // INV-06: 仅使用确定性 Git 基线词条，绝不混入本地 DB 未提交补丁
+    const gitBaseEntries = getGeneratedProductEntries(productId);
+    return buildGitVersionDiffInStore(
+      product,
+      gitBaseEntries,
+      baseCommitHash,
+      targetCommitHash,
+      moduleName
+    );
+  }
+
+  async getPendingCommitChanges(productId: string): Promise<PendingCommitValidationResult> {
+    const tree = await this.getProductTree();
+    const product = findProductById(tree, productId);
+    if (!product?.isGitBound) {
+      return {
+        productId,
+        isGitBound: false,
+        hasChanges: false,
+        changes: [],
+        blockingErrorCount: 0,
+        summaryMessage: "当前产品未绑定 Git 仓库，无法执行提交",
+      };
+    }
+
+    const baseById = new Map(getGeneratedProductEntries(productId).map((e) => [e.id, e] as const));
+    const mergedEntries = listProductEntriesMerged(productId);
+    const changes: PendingCommitChangeItem[] = [];
+
+    for (const current of mergedEntries) {
+      const modifiedLangs = current.modifiedLangs ?? [];
+      if (modifiedLangs.length === 0) continue;
+      const base = baseById.get(current.id);
+      for (const lang of modifiedLangs) {
+        const beforeValue = base?.translations[lang] ?? "";
+        const afterValue = current.translations[lang] ?? "";
+        const normalizedBefore =
+          beforeValue === afterValue ? `${beforeValue}（基线）` : beforeValue;
+        const issueLabels = (current.issueItems ?? [])
+          .filter((issue) => issue.languages.includes(lang))
+          .map((issue) => issue.ruleLabel);
+        changes.push({
+          entryId: current.id,
+          entry: current.entry,
+          comment: current.comment,
+          entrySource: current.entrySource || current.diFileName,
+          language: lang,
+          beforeValue: normalizedBefore,
+          afterValue,
+          issueLabels,
+        });
+      }
+    }
+
+    return {
+      productId,
+      isGitBound: true,
+      hasChanges: changes.length > 0,
+      changes,
+      blockingErrorCount: 0,
+      summaryMessage:
+        changes.length > 0
+          ? `校验通过，检测到 ${changes.length} 处词条变更待提交`
+          : "当前产品无待提交的词条变更",
+    };
+  }
+
+  async getProductAggregation(productId: string): Promise<ProductAggregationState | null> {
+    return entriesAggregationStore.get().byProduct[productId] ?? null;
+  }
+
+  async setProductAggregation(
+    productId: string,
+    aggregated: boolean
+  ): Promise<ProductAggregationState> {
+    const nextState: ProductAggregationState = aggregated
+      ? {
+          isAggregated: true,
+          groups: buildPersistedAggregateGroups(listProductEntriesMerged(productId)),
+          updatedAt: new Date().toISOString(),
+        }
+      : {
+          isAggregated: false,
+          groups: [],
+          updatedAt: new Date().toISOString(),
+        };
+    entriesAggregationStore.update((current) => ({
+      byProduct: {
+        ...current.byProduct,
+        [productId]: nextState,
+      },
+    }));
+    void attachAggregateMetadata;
+    return nextState;
+  }
 }
 
 /** 依据预翻译来源与策略，拼出每个词条的「来源翻译」映射。 */
 function buildSourceTranslations(
   entry: EntryRecord,
   config: PreTranslateConfig,
-  productId: string,
-  glossaryIndex: Map<string, string> | null
+  productId: string
 ): Partial<Record<EntryLanguageCode, string>> {
   const result: Partial<Record<EntryLanguageCode, string>> = {};
   switch (config.source) {
-    case "glossary": {
-      // 术语库身份证 = 词条 + Comment（命中即用，无优先级）
-      for (const language of config.languages) {
-        const key = `${language}::${JSON.stringify([entry.entry.trim(), entry.comment.trim()])}`;
-        result[language] = glossaryIndex?.get(key) ?? "";
-      }
+    case "public_entries":
       return result;
-    }
     case "product": {
       const sourceIds = (config.productSourceIds ?? []).filter((id) => id !== productId);
       for (const sourceId of sourceIds) {
@@ -1623,27 +1702,9 @@ function buildSourceTranslations(
       return result;
     }
     case "ai_rag": {
-      // AI RAG（Mock）：先按 glossary 身份证精确命中，再用检索重排找到相似术语兜底，并附引用依据。
+      // AI RAG（Mock）：本地占位回退，不耦合术语库。
       for (const language of config.languages) {
-        const key = `${language}::${JSON.stringify([entry.entry.trim(), entry.comment.trim()])}`;
-        const exact = glossaryIndex?.get(key) ?? "";
-        if (exact.trim()) {
-          result[language] = exact;
-          continue;
-        }
-        const candidates = [...(glossaryIndex?.entries() ?? [])]
-          .filter(([entryKey]) => entryKey.startsWith(`${language}::`))
-          .map(([entryKey, translation]) => {
-            const parsed = JSON.parse(entryKey.slice(language.length + 2)) as [string, string];
-            return { term: parsed[0], translation };
-          })
-          .filter(
-            (item) =>
-              item.term.includes(entry.entry) ||
-              entry.entry.includes(item.term) ||
-              item.term.toLowerCase().includes(entry.entry.toLowerCase())
-          );
-        result[language] = candidates[0]?.translation ?? `${entry.entry}`;
+        result[language] = entry.entry;
       }
       return result;
     }
@@ -1654,12 +1715,7 @@ function buildSourceTranslations(
         .filter((sourceId) => sourceId !== "combo");
       for (const language of config.languages) {
         for (const sourceId of sources) {
-          const sub = buildSourceTranslations(
-            entry,
-            { ...config, source: sourceId },
-            productId,
-            glossaryIndex
-          );
+          const sub = buildSourceTranslations(entry, { ...config, source: sourceId }, productId);
           if (sub[language]?.trim()) {
             result[language] = sub[language];
             break;

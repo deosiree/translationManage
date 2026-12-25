@@ -35,7 +35,6 @@ describe("MenusTab simplified Nebula global menu management (INV-03..09)", () =>
       "首页",
       "词条管理",
       "公共词条库",
-      "术语库管理",
       "配置管理",
     ]);
 
@@ -160,24 +159,24 @@ describe("MenusTab simplified Nebula global menu management (INV-03..09)", () =>
     if (!usersRow) throw new Error("users row missing");
     expect(within(usersRow).getByRole("button", { name: "删除" })).toBeDisabled();
 
-    // Delete non-fixed page 术语库管理 and verify user grants have zero dangling IDs
-    fireEvent.click(within(tablist).getByRole("tab", { name: "术语库管理" }));
-    const glossaryRow = (await screen.findByText("/glossary")).closest("tr");
-    if (!glossaryRow) throw new Error("glossary row missing");
-    fireEvent.click(within(glossaryRow).getByRole("button", { name: "删除" }));
+    // Delete non-fixed page 公共词条库 and verify user grants have zero dangling IDs
+    fireEvent.click(within(tablist).getByRole("tab", { name: "公共词条库" }));
+    const publicEntriesRow = (await screen.findByText("/public-entries")).closest("tr");
+    if (!publicEntriesRow) throw new Error("public-entries row missing");
+    fireEvent.click(within(publicEntriesRow).getByRole("button", { name: "删除" }));
 
     const confirmDialog = await screen.findByRole("dialog", { name: "确认删除菜单" });
     expect(within(confirmDialog).getByText(/受影响用户/)).toBeInTheDocument();
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "确认删除" }));
 
     await waitFor(() => {
-      expect(screen.queryByRole("tab", { name: "术语库管理" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: "公共词条库" })).not.toBeInTheDocument();
     });
     const after = configCenterMockStore.get();
-    expect(after.menus.some((m) => m.id === "glossary")).toBe(false);
-    expect(after.users.every((u) => !u.grants.menuIds.includes("glossary"))).toBe(true);
-    expect(after.users.every((u) => !u.grants.functionItemIds.includes("fn-glossary-read"))).toBe(
-      true
-    );
+    expect(after.menus.some((m) => m.id === "public-entries")).toBe(false);
+    expect(after.users.every((u) => !u.grants.menuIds.includes("public-entries"))).toBe(true);
+    expect(
+      after.users.every((u) => !u.grants.functionItemIds.includes("fn-public-entries-read"))
+    ).toBe(true);
   });
 });

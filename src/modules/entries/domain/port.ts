@@ -1,12 +1,10 @@
 import type {
-  EntryReviewApprovalResult,
-  EntryReviewCandidate,
-} from "@/shared/contracts/entryReview";
-import type {
   CommitOption,
   ConflictFileGroup,
   ConflictResolution,
 } from "@/shared/contracts/workspace";
+import type { ProductAggregationState } from "./aggregation";
+import type { AutoImportPreviewResult } from "./importAutoDetect";
 import type { EntryIssueReportRow } from "./issueReport";
 import type {
   EntryContentSnapshot,
@@ -33,7 +31,6 @@ export interface ProductNodeMeta {
 export interface PreTranslateOutcome {
   updatedCount: number;
   dirtyCount: number;
-  conflicts: EntryReviewApprovalResult["conflicts"];
   /** 冲突明细（词条 + 来源/自身翻译），用于预览页内联解决。 */
   conflictItems?: {
     productId: string;
@@ -55,7 +52,6 @@ export interface PreTranslateRequest {
   languages: readonly EntryLanguageCode[];
   config: PreTranslateConfig;
   strategy: PreTranslateStrategy;
-  status: ReviewStatus;
   /** 预览模式：只计算写入与冲突，不落库（预览阶段不改变任何数据）。 */
   dryRun?: boolean;
 }
@@ -130,23 +126,13 @@ export interface EntriesPort {
     status: ReviewStatus
   ): Promise<{ updatedCount: number; dirtyCount: number }>;
   preTranslate(request: PreTranslateRequest): Promise<PreTranslateOutcome>;
-  reviewEntryTranslations(
-    candidates: readonly EntryReviewCandidate[],
-    status: ReviewStatus
-  ): Promise<EntryReviewApprovalResult>;
-  /** 术语库审核不通过回写（INV-15）：只改审核态。 */
-  writebackReviewStatus(
-    productId: string,
-    entryId: string,
-    language: EntryLanguageCode,
-    status: ReviewStatus
-  ): Promise<void>;
   ensureSnapshot(productId: string): Promise<EntryContentSnapshot>;
   getSnapshot(productId: string): Promise<EntryContentSnapshot | null>;
   /** 此前是否建过快照：true 且 getSnapshot 为 null ⇒ 快照丢失，进入缺快照门禁。 */
   hasSeenSnapshot?(productId: string): boolean;
   rebaselineSnapshot(productId: string): Promise<SnapshotRebaselineResult>;
   previewImport(rows: readonly ImportRow[]): Promise<ImportPreviewRow[]>;
+  previewAutoImport(content: string, fileName?: string): Promise<AutoImportPreviewResult>;
   importTranslations(rows: readonly ImportPreviewRow[]): Promise<ImportResult>;
 
   // Issue #26: 产品树增改、Git 同步、极简二元冲突解决与历史版本比对
@@ -198,6 +184,63 @@ export interface EntriesPort {
     commitHash?: string,
     moduleName?: string
   ): Promise<EntriesHistoryDiffResult>;
+  getGitVersionDiff(
+    productId: string,
+    baseCommitHash?: string,
+    targetCommitHash?: string,
+    moduleName?: string
+  ): Promise<GitVersionDiffResult>;
+  getPendingCommitChanges(productId: string): Promise<PendingCommitValidationResult>;
+
+  // Issue #3 追评重构：轻量 Mock 持久化聚合态
+  getProductAggregation(productId: string): Promise<ProductAggregationState | null>;
+  setProductAggregation(productId: string, aggregated: boolean): Promise<ProductAggregationState>;
+}
+
+export interface PendingCommitChangeItem {
+  entryId: string;
+  entry: string;
+  comment: string;
+  entrySource: string;
+  language: EntryLanguageCode;
+  beforeValue: string;
+  afterValue: string;
+  issueLabels: string[];
+}
+
+export interface PendingCommitValidationResult {
+  productId: string;
+  isGitBound: boolean;
+  hasChanges: boolean;
+  changes: PendingCommitChangeItem[];
+  blockingErrorCount: number;
+  summaryMessage: string;
+}
+
+export interface GitVersionDiffItem {
+  id: string;
+  entryId: string;
+  key: string;
+  entry: string;
+  tag: string;
+  comment: string;
+  entrySource: string;
+  language: EntryLanguageCode;
+  lang: string;
+  changeType: "added" | "modified" | "deleted";
+  baseVersionTranslation: string;
+  targetVersionTranslation: string;
+}
+
+export interface GitVersionDiffResult {
+  productId: string;
+  productName: string;
+  isGitBound: boolean;
+  branch: string;
+  commits: CommitOption[];
+  baseCommit: CommitOption | null;
+  targetCommit: CommitOption | null;
+  items: GitVersionDiffItem[];
 }
 
 export interface ProductGitSyncState {

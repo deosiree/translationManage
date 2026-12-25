@@ -5,7 +5,7 @@ import type { ConfigPort } from "../domain/port";
 
 export const configCenterMockStore = createMockStore<ConfigCenterData>({
   key: "tm_config_v1",
-  version: 7,
+  version: 8,
   label: "配置中心数据",
   module: "config",
   createSeed: makeSeedConfigCenterData,

@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { GlossaryLanguageKeySchema } from "./glossary";
 
 // ---------------------------------------------------------------------------
 // 1. Global Dynamic Menu Tree (Nebula simplified — no apis, no projectId,
@@ -177,16 +176,7 @@ export function qualityRuleDefinition(number: number): QualityRuleDefinition | u
   return QUALITY_RULE_DEFINITIONS.find((definition) => definition.number === number);
 }
 
-export const RULE_SPACE_OPTIONS = [
-  "界面",
-  "告警",
-  "设置",
-  "菜单",
-  "同步",
-  "鉴权",
-  "术语库",
-  "首页",
-] as const;
+export const RULE_SPACE_OPTIONS = ["界面", "告警", "设置", "菜单", "同步", "鉴权", "首页"] as const;
 
 export const RULE_CONTENT_LEVEL_OPTIONS = [
   "按钮",
@@ -229,116 +219,7 @@ export type ProductRule = z.infer<typeof ProductRuleSchema>;
 export type TemplateRule = Omit<ProductRule, "productId" | "branch">;
 
 // ---------------------------------------------------------------------------
-// 4. Legacy Read-Only Compatibility Slice for glossary module (INV-01)
-//    NOT rendered in /config UI; kept strictly so mockGlossaryAdapter and
-//    tests/glossary/* remain intact until Issue #28 removes glossary.
-// ---------------------------------------------------------------------------
-
-export const VectorIndexStateSchema = z.enum([
-  "UNINDEXED",
-  "INDEXING",
-  "READY",
-  "STALE",
-  "DEGRADED",
-]);
-export type VectorIndexState = z.infer<typeof VectorIndexStateSchema>;
-
-export const VECTOR_SCENE_KEYS = [
-  "entry.search_recommend",
-  "glossary.search_recommend",
-  "glossary.cluster_qc",
-  "dashboard.ci_guard_disambiguation",
-] as const;
-export const VectorSceneKeySchema = z.string().min(1);
-export type VectorSceneKey = z.infer<typeof VectorSceneKeySchema>;
-
-export const VECTOR_GROUPS = ["entries", "glossary", "review"] as const;
-export const VectorGroupSchema = z.enum(VECTOR_GROUPS);
-export type VectorGroup = z.infer<typeof VectorGroupSchema>;
-
-export const VectorWeightsSchema = z
-  .object({
-    semanticWeight: z.number().min(0).max(1),
-    keywordWeight: z.number().min(0).max(1),
-  })
-  .refine((w) => Math.abs(w.semanticWeight + w.keywordWeight - 1) <= 0.001, {
-    message: "语义权重与关键词权重之和必须为 1",
-  });
-export type VectorWeights = z.infer<typeof VectorWeightsSchema>;
-
-export const VectorBaseSchema = z
-  .object({
-    id: z.literal("vector-base"),
-    name: z.string().min(1),
-    model: z.string().min(1),
-    semanticWeight: z.number().min(0).max(1),
-    keywordWeight: z.number().min(0).max(1),
-    topK: z.number().int().min(1).max(100),
-    timeoutMs: z.number().int().min(1),
-    indexState: VectorIndexStateSchema,
-  })
-  .refine((base) => Math.abs(base.semanticWeight + base.keywordWeight - 1) <= 0.001, {
-    message: "基座语义权重与关键词权重之和必须为 1",
-  });
-export type VectorBase = z.infer<typeof VectorBaseSchema>;
-
-const VectorSceneFields = {
-  key: VectorSceneKeySchema,
-  label: z.string().min(1),
-  description: z.string().default(""),
-  enabled: z.boolean(),
-  weights: VectorWeightsSchema,
-  topK: z.number().int().min(1).max(100),
-  threshold: z.number().min(0).max(1),
-  indexState: VectorIndexStateSchema,
-  group: VectorGroupSchema,
-  productId: z.string().optional(),
-};
-
-export const GLOSSARY_CLUSTER_OPTIONS_DEFAULT = {
-  useComment: true,
-  useLanguage: true,
-  languages: [],
-  orphanRatioThreshold: 0.5,
-};
-
-export const GlossaryClusterOptionsSchema = z.object({
-  useComment: z.boolean().default(GLOSSARY_CLUSTER_OPTIONS_DEFAULT.useComment),
-  useLanguage: z.boolean().default(GLOSSARY_CLUSTER_OPTIONS_DEFAULT.useLanguage),
-  languages: z.array(GlossaryLanguageKeySchema).default([]),
-  orphanRatioThreshold: z.number().min(0).max(1).default(0.5),
-});
-export type GlossaryClusterOptions = z.infer<typeof GlossaryClusterOptionsSchema>;
-
-const GlossaryClusterQcSceneSchema = z
-  .object({
-    ...VectorSceneFields,
-    key: z.literal("glossary.cluster_qc"),
-    clusterOptions: GlossaryClusterOptionsSchema.default(GLOSSARY_CLUSTER_OPTIONS_DEFAULT),
-  })
-  .strict();
-
-const OtherVectorSceneSchema = z
-  .object({
-    ...VectorSceneFields,
-    key: z.union([
-      z.literal("entry.search_recommend"),
-      z.literal("glossary.search_recommend"),
-      z.literal("dashboard.ci_guard_disambiguation"),
-      z.custom<`custom.${string}`>(
-        (value): value is `custom.${string}` =>
-          typeof value === "string" && value.startsWith("custom."),
-        { message: "自定义向量场景 key 必须以 custom. 开头" }
-      ),
-    ]),
-  })
-  .strict();
-
-export const VectorSceneSchema = z.union([GlossaryClusterQcSceneSchema, OtherVectorSceneSchema]);
-export type VectorScene = z.infer<typeof VectorSceneSchema>;
-
-// ---------------------------------------------------------------------------
-// 5. Config Center Sections (4 modules) & Root Payload (v3)
+// 4. Config Center Sections (4 modules) & Root Payload (v3)
 // ---------------------------------------------------------------------------
 
 export const CONFIG_SECTION_IDS = ["users", "menus", "rules", "environment"] as const;
@@ -363,6 +244,5 @@ export const ConfigCenterDataSchema = z.object({
       language: z.string().min(1),
     })
   ),
-  vectorScenes: z.array(VectorSceneSchema),
 });
 export type ConfigCenterData = z.infer<typeof ConfigCenterDataSchema>;

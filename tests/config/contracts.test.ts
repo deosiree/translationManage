@@ -6,22 +6,16 @@ import {
   ConfigSectionIdSchema,
   ConfigUserSchema,
   ProductRuleSchema,
-  VECTOR_SCENE_KEYS,
-  VectorBaseSchema,
-  VectorSceneSchema,
-  VectorWeightsSchema,
 } from "@/shared/contracts/configCenter";
 
 describe("shared/contracts/configCenter (v3 simplified)", () => {
-  it("validates seed data against the v3 Zod contract with vectorScenes compat slice", () => {
+  it("validates seed data against the v3 Zod contract", () => {
     const seed = makeSeedConfigCenterData();
     const parsed = ConfigCenterDataSchema.safeParse(seed);
     expect(parsed.success).toBe(true);
     expect(seed.version).toBe(3);
-    expect(seed.menus.length).toBeGreaterThanOrEqual(9);
+    expect(seed.menus.length).toBeGreaterThanOrEqual(8);
     expect(seed.users.length).toBe(4);
-    expect(seed.vectorScenes.length).toBe(4);
-    expect(seed.vectorScenes.find((s) => s.key === "glossary.cluster_qc")).toBeDefined();
   });
 
   it("validates ConfigMenuNodeSchema invariants (INV-03)", () => {
@@ -171,45 +165,6 @@ describe("shared/contracts/configCenter (v3 simplified)", () => {
         spaces: [],
         contentLevels: [],
         languages: [],
-      }).success
-    ).toBe(false);
-  });
-
-  it("keeps vectorSchemas compatible for glossary consumer (INV-01)", () => {
-    expect(VectorWeightsSchema.safeParse({ semanticWeight: 0.6, keywordWeight: 0.4 }).success).toBe(
-      true
-    );
-    expect(VectorWeightsSchema.safeParse({ semanticWeight: 0.6, keywordWeight: 0.6 }).success).toBe(
-      false
-    );
-    expect(
-      VectorBaseSchema.safeParse({
-        id: "vector-base",
-        name: "b",
-        model: "m",
-        semanticWeight: 0.5,
-        keywordWeight: 0.5,
-        topK: 101,
-        timeoutMs: 3000,
-        indexState: "READY",
-      }).success
-    ).toBe(false);
-    expect(VECTOR_SCENE_KEYS).toEqual([
-      "entry.search_recommend",
-      "glossary.search_recommend",
-      "glossary.cluster_qc",
-      "dashboard.ci_guard_disambiguation",
-    ]);
-    const seed = makeSeedConfigCenterData();
-    const clusterScene = seed.vectorScenes.find((item) => item.key === "glossary.cluster_qc");
-    if (clusterScene?.key !== "glossary.cluster_qc") {
-      throw new Error("cluster scene missing");
-    }
-    expect(VectorSceneSchema.safeParse(clusterScene).success).toBe(true);
-    expect(
-      VectorSceneSchema.safeParse({
-        ...clusterScene,
-        clusterOptions: { ...clusterScene.clusterOptions, languages: ["klingon"] },
       }).success
     ).toBe(false);
   });

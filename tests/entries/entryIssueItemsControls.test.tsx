@@ -17,18 +17,18 @@ function renderToolbar(overrides: Partial<Parameters<typeof EntryToolbar>[0]> = 
   const handlers = {
     onVisibleColumnsChange: vi.fn(),
     onClearSelection: vi.fn(),
+    onOpenLocalTranslate: vi.fn(),
+    onOpenImportTranslate: vi.fn(),
     onPullGit: vi.fn(),
-    onPushGit: vi.fn(),
-    onOpenCommit: vi.fn(),
     onOpenConflict: vi.fn(),
+    onOpenCommit: vi.fn(),
+    onPushGit: vi.fn(),
     onOpenHistoryDiff: vi.fn(),
-    onOpenPreTranslate: vi.fn(),
     onStartBatchEdit: vi.fn(),
     onSaveBatchEdit: vi.fn(),
     onCancelBatchEdit: vi.fn(),
     onOpenExport: vi.fn(),
-    onOpenAggregateConfig: vi.fn(),
-    onCancelAggregate: vi.fn(),
+    onToggleAggregate: vi.fn(),
   };
   render(
     <EntryToolbar
@@ -36,12 +36,9 @@ function renderToolbar(overrides: Partial<Parameters<typeof EntryToolbar>[0]> = 
       selectedCount={0}
       selectedProductCount={1}
       isAllSelected={false}
-      modifiedCount={0}
-      conflictCount={0}
-      isGitBound
       visibleColumns={DEFAULT_VISIBLE_COLUMN_KEYS}
       canEdit
-      aggregateFields={null}
+      isAggregated={false}
       {...handlers}
       {...overrides}
     />
@@ -67,24 +64,9 @@ describe("entries issue items toolbar and filter controls", () => {
     resetAllMockStores();
   });
 
-  it("renders table actions in order 翻译 | 编辑 | 导出 | 聚合 and gates batch edit availability", () => {
-    const handlers = renderToolbar({ selectedCount: 0 });
-    const group = screen.getByRole("group", { name: "表格组" });
-    const buttons = within(group).getAllByRole("button");
-    const labels = buttons.map((button) => button.textContent?.trim() ?? "");
-    const translateIndex = labels.findIndex((label) => label === "翻译");
-    const editIndex = labels.findIndex((label) => label === "编辑");
-    const exportIndex = labels.findIndex((label) => label === "导出");
-    const aggregateIndex = buttons.findIndex(
-      (button) => button.getAttribute("aria-label") === "聚合"
-    );
-    expect(translateIndex).toBeGreaterThanOrEqual(0);
-    expect(editIndex).toBeGreaterThan(translateIndex);
-    expect(exportIndex).toBeGreaterThan(editIndex);
-    expect(aggregateIndex).toBeGreaterThan(exportIndex);
-
-    const editButton = screen.getByRole("button", { name: "编辑" });
-    expect(editButton).toBeDisabled();
+  it("gates batch edit availability across plain and aggregated modes", () => {
+    renderToolbar({ selectedCount: 0 });
+    expect(screen.getByRole("button", { name: "编辑" })).toBeDisabled();
     cleanup();
 
     const enabledHandlers = renderToolbar({ selectedCount: 2 });
@@ -96,19 +78,18 @@ describe("entries issue items toolbar and filter controls", () => {
     expect(screen.getByRole("button", { name: "编辑" })).toBeDisabled();
     cleanup();
 
-    renderToolbar({ aggregateFields: ["tag"], selectedGroupCount: 0 });
+    renderToolbar({ isAggregated: true, selectedGroupCount: 0 });
     expect(screen.getByTestId("toolbar-selection-summary")).toHaveTextContent("已选 0 组");
     expect(screen.getByRole("button", { name: "编辑" })).toBeDisabled();
     cleanup();
 
     const groupHandlers = renderToolbar({
-      aggregateFields: ["tag"],
+      isAggregated: true,
       selectedGroupCount: 2,
     });
     expect(screen.getByTestId("toolbar-selection-summary")).toHaveTextContent("已选 2 组");
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
     expect(groupHandlers.onStartBatchEdit).toHaveBeenCalledTimes(1);
-    void handlers;
   });
 
   it("shows 保存 / 取消 in the toolbar during batch edit without 全部 wording", () => {
@@ -116,16 +97,16 @@ describe("entries issue items toolbar and filter controls", () => {
       selectedCount: 0,
       batchEditing: true,
     });
-    const group = screen.getByRole("group", { name: "表格组" });
-    expect(within(group).getByRole("button", { name: "保存" })).toBeInTheDocument();
-    expect(within(group).getByRole("button", { name: "取消" })).toBeInTheDocument();
-    expect(within(group).queryByRole("button", { name: "编辑" })).not.toBeInTheDocument();
+    const toolbar = screen.getByRole("toolbar", { name: "词条工具栏" });
+    expect(within(toolbar).getByRole("button", { name: "保存" })).toBeInTheDocument();
+    expect(within(toolbar).getByRole("button", { name: "取消" })).toBeInTheDocument();
+    expect(within(toolbar).queryByRole("button", { name: "编辑" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /全部/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "翻译" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "导出" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "聚合" })).toBeDisabled();
-    fireEvent.click(within(group).getByRole("button", { name: "保存" }));
-    fireEvent.click(within(group).getByRole("button", { name: "取消" }));
+    fireEvent.click(within(toolbar).getByRole("button", { name: "保存" }));
+    fireEvent.click(within(toolbar).getByRole("button", { name: "取消" }));
     expect(handlers.onSaveBatchEdit).toHaveBeenCalledTimes(1);
     expect(handlers.onCancelBatchEdit).toHaveBeenCalledTimes(1);
   });
@@ -190,15 +171,15 @@ describe("entries issue items toolbar and filter controls", () => {
     fireEvent.click(screen.getAllByLabelText(/选择词条 /)[0] as HTMLElement);
     expect(screen.getByRole("button", { name: "编辑" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
-    const tableGroup = screen.getByRole("group", { name: "表格组" });
-    expect(within(tableGroup).getByRole("button", { name: "保存" })).toBeInTheDocument();
-    expect(within(tableGroup).getByRole("button", { name: "取消" })).toBeInTheDocument();
-    expect(within(tableGroup).queryByRole("button", { name: /全部/ })).not.toBeInTheDocument();
+    const toolbar = screen.getByRole("toolbar", { name: "词条工具栏" });
+    expect(within(toolbar).getByRole("button", { name: "保存" })).toBeInTheDocument();
+    expect(within(toolbar).getByRole("button", { name: "取消" })).toBeInTheDocument();
+    expect(within(toolbar).queryByRole("button", { name: /全部/ })).not.toBeInTheDocument();
 
     const englishTextarea = screen.getByLabelText("编辑英文翻译");
     expect(englishTextarea).toHaveAttribute("rows", "5");
     fireEvent.change(englishTextarea, { target: { value: "Batch  spaced" } });
-    fireEvent.click(within(tableGroup).getByRole("button", { name: "保存" }));
+    fireEvent.click(within(toolbar).getByRole("button", { name: "保存" }));
     expect(await screen.findByText(/批量编辑已保存/)).toBeInTheDocument();
     await waitFor(() => {
       const row = document.querySelector("tbody tr");

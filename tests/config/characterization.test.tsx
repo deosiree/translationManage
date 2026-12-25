@@ -27,22 +27,6 @@ describe("Phase 0 characterization: existing real behavior before refactor", () 
     window.localStorage.removeItem("tm_mock_agg_switch_delay_ms");
   });
 
-  it("keeps glossary.cluster_qc readable in configCenterMockStore for glossary adapter", () => {
-    const store = configCenterMockStore.get();
-    const clusterScene = store.vectorScenes.find((scene) => scene.key === "glossary.cluster_qc");
-    expect(clusterScene).toBeDefined();
-    expect(clusterScene?.key).toBe("glossary.cluster_qc");
-    if (clusterScene?.key === "glossary.cluster_qc") {
-      expect(clusterScene.threshold).toBe(0.7);
-      expect(clusterScene.clusterOptions).toEqual({
-        useComment: true,
-        useLanguage: true,
-        languages: [],
-        orphanRatioThreshold: 0.5,
-      });
-    }
-  });
-
   it("supports rules list, edit subpage, dirty-leave dialog, and import CONFIRM", async () => {
     await useAuthStore.getState().quickLogin("admin");
     renderApp("/config?tab=rules");

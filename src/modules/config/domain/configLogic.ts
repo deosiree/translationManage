@@ -1,6 +1,5 @@
 import {
   type ConfigCenterData,
-  GLOSSARY_CLUSTER_OPTIONS_DEFAULT,
   type ProductRule,
   QUALITY_RULE_DEFINITIONS,
   qualityRuleDefinition,
@@ -11,8 +10,6 @@ import {
   type RuleMode,
   type RuleSeverity,
   type TemplateRule,
-  VECTOR_SCENE_KEYS,
-  type VectorScene,
 } from "@/shared/contracts/configCenter";
 import { listProductNodes, PRODUCT_TREE_SEED } from "@/shared/product-tree";
 import { makeSeedMenus } from "./menuLogic";
@@ -163,11 +160,10 @@ export function makeSeedRules(): ProductRule[] {
       let spaces = baseSpaces;
       let contentLevels = baseLevels;
       if (definition.number === 4) {
-        spaces = baseSpaces.filter((space) => space !== "术语库" && space !== "鉴权");
+        spaces = baseSpaces.filter((space) => space !== "鉴权");
         contentLevels = baseLevels.filter((level) => level !== "正文" && level !== "错误消息");
       }
       if (definition.number === 7) {
-        spaces = baseSpaces.filter((space) => space !== "术语库");
         contentLevels = baseLevels.filter((level) => level !== "正文");
       }
       if (spaces.length === 0) spaces = baseSpaces;
@@ -193,57 +189,6 @@ export function makeSeedRules(): ProductRule[] {
   });
 }
 
-/** Legacy compatibility seed for glossary module (INV-01). */
-export function makeSeedVectorScenes(): VectorScene[] {
-  return [
-    {
-      key: VECTOR_SCENE_KEYS[0],
-      label: "词条相似推荐",
-      description: "词条管理相似译文推荐",
-      enabled: true,
-      weights: { semanticWeight: 0.7, keywordWeight: 0.3 },
-      topK: 10,
-      threshold: 0.6,
-      indexState: "READY",
-      group: "entries",
-    },
-    {
-      key: VECTOR_SCENE_KEYS[1],
-      label: "术语相似推荐",
-      description: "术语库相似术语推荐",
-      enabled: true,
-      weights: { semanticWeight: 0.8, keywordWeight: 0.2 },
-      topK: 10,
-      threshold: 0.65,
-      indexState: "READY",
-      group: "glossary",
-    },
-    {
-      key: VECTOR_SCENE_KEYS[2],
-      label: "术语聚类质检",
-      description: "术语库聚类质检",
-      enabled: true,
-      weights: { semanticWeight: 0.75, keywordWeight: 0.25 },
-      topK: 15,
-      threshold: 0.7,
-      clusterOptions: { ...GLOSSARY_CLUSTER_OPTIONS_DEFAULT },
-      indexState: "READY",
-      group: "glossary",
-    },
-    {
-      key: VECTOR_SCENE_KEYS[3],
-      label: "首页 CI 护栏消歧",
-      description: "首页相似异译护栏",
-      enabled: true,
-      weights: { semanticWeight: 0.6, keywordWeight: 0.4 },
-      topK: 8,
-      threshold: 0.55,
-      indexState: "READY",
-      group: "review",
-    },
-  ];
-}
-
 const SAMPLE_ENTRY_TERMS = [
   "确认修改",
   "设备连接已断开，请检查网关状态",
@@ -255,7 +200,7 @@ const SAMPLE_ENTRY_TERMS = [
   "正在同步词条",
   "无法连接到服务器",
   "新建模板",
-  "搜索术语",
+  "搜索词条",
   "请选择目标语种",
 ];
 
@@ -293,7 +238,6 @@ export function makeSeedConfigCenterData(): ConfigCenterData {
     users: makeSeedUsers(menus),
     rules: makeSeedRules(),
     sampleEntries: makeSeedSampleEntries(),
-    vectorScenes: makeSeedVectorScenes(),
   };
 }
 

@@ -19,7 +19,6 @@ const MODULE_LABELS: readonly { key: BusinessModuleName; label: string }[] = [
   { key: "dashboard", label: "首页" },
   { key: "sync", label: "同步管理" },
   { key: "entries", label: "词条管理" },
-  { key: "glossary", label: "术语库管理" },
   { key: "config", label: "配置管理" },
 ];
 
@@ -115,9 +114,9 @@ export function EnvironmentConfigPanel() {
   async function handleSwitchIdentity(preset: MockPresetAccount) {
     await quickLogin(preset);
     const labelMap: Record<MockPresetAccount, string> = {
-      admin: "系统管理员（全术语权限）",
-      reviewer: "跨部门审核员（可切可见范围、无删除权）",
-      translator: "普通译员（锁本部门、无删除权）",
+      admin: "系统管理员",
+      reviewer: "跨部门审核员（只读体验）",
+      translator: "普通译员",
       businessUser: "普通业务用户",
       readOnlyAuditor: "测试科只读审计员",
     };
@@ -213,7 +212,7 @@ export function EnvironmentConfigPanel() {
 
         <div className="mt-4 border-t border-slate-100 pt-3">
           <SectionHeader title="分模块数据源策略" />
-          <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {MODULE_LABELS.map((item) => {
               const current = moduleProviders[item.key];
               return (

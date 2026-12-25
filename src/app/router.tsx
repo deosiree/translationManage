@@ -216,64 +216,12 @@ const entriesRoute = createRoute({
   component: lazyRouteComponent(() => import("@/modules/entries/pages/EntriesPage"), "EntriesPage"),
 });
 
-export type GlossaryRouteView =
-  "overview" | "entry-sediment" | "entry-qa" | "token-sediment" | "token-qa";
-
-export interface GlossaryRouteSearch {
-  view?: GlossaryRouteView;
-  selectedIds?: string[];
-  productIds?: string[];
-  onlySelected?: boolean;
-}
-
 const publicEntriesRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: "/public-entries",
   component: lazyRouteComponent(
     () => import("@/modules/public-entries/pages/PublicEntriesPage"),
     "PublicEntriesPage"
-  ),
-});
-
-const glossaryRoute = createRoute({
-  getParentRoute: () => workspaceRoute,
-  path: "/glossary",
-  validateSearch: (search: Record<string, unknown>): GlossaryRouteSearch => {
-    const v = search.view;
-    const selectedIds = Array.isArray(search.selectedIds)
-      ? search.selectedIds.filter((id): id is string => typeof id === "string")
-      : typeof search.selectedIds === "string"
-        ? [search.selectedIds]
-        : undefined;
-    const productIds = Array.isArray(search.productIds)
-      ? search.productIds.filter((id): id is string => typeof id === "string")
-      : typeof search.productIds === "string"
-        ? [search.productIds]
-        : undefined;
-    if (
-      v === "overview" ||
-      v === "entry-sediment" ||
-      v === "entry-qa" ||
-      v === "token-sediment" ||
-      v === "token-qa"
-    ) {
-      return {
-        view: v,
-        selectedIds,
-        productIds,
-        onlySelected: search.onlySelected === true || search.onlySelected === "true",
-      };
-    }
-    return {
-      view: undefined,
-      selectedIds,
-      productIds,
-      onlySelected: search.onlySelected === true || search.onlySelected === "true",
-    };
-  },
-  component: lazyRouteComponent(
-    () => import("@/modules/glossary/pages/GlossaryPage"),
-    "GlossaryPage"
   ),
 });
 
@@ -359,7 +307,6 @@ const routeTree = rootRoute.addChildren([
     syncConflictRoute,
     entriesRoute,
     publicEntriesRoute,
-    glossaryRoute,
     configRoute,
     configUsersRoute,
     configMenusRoute,

@@ -10,5 +10,4 @@ export type {
   RuleSeverity,
   UserPermissionGrant,
   UserStatus,
-  VectorScene,
 } from "@/shared/contracts/configCenter";

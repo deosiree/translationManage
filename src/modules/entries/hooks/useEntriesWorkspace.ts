@@ -2,12 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hasPermission, useAuthStore } from "@/modules/auth";
 import type { AggregateGroup } from "@/shared/aggregate";
-import { groupRows } from "@/shared/aggregate";
 import { readAggregateSwitchDelayMs } from "@/shared/config/mockLatency";
 import type { ConflictResolution as SharedConflictResolution } from "@/shared/contracts/workspace";
 import { getEntriesPort } from "../adapters";
-import type { PreTranslateConflictItem } from "../components/PreTranslateModal";
+import type { LocalTranslateConflictItem } from "../components/LocalTranslateModal";
 import type { TreeNodeModalState } from "../components/ProductTreeNodeModal";
+import { aggregateEntriesByFixedRule, FIXED_AGGREGATE_FIELDS } from "../domain/aggregation";
 import { getEntriesConfigView, isMissingTranslationBlocking } from "../domain/configConsume";
 import {
   DEFAULT_VISIBLE_COLUMN_KEYS,
@@ -29,12 +29,10 @@ import type {
   ActionScope,
   EntryBatchEditOperation,
   EntryEditablePatch,
-  EntryLanguageCode,
   EntryQueryFilter,
   EntryRecord,
   PreTranslateConfig,
   ProductTreeNode,
-  ReviewStatus,
 } from "../domain/types";
 
 const FILTER_PREF_KEY = "tm_entries_filter_prefs_v5";
@@ -136,8 +134,6 @@ export interface EntriesBanner {
   text: string;
   showSyncLink: boolean;
   tone?: "success" | "error";
-  conflictIds?: string[];
-  conflictProductIds?: string[];
 }
 
 export type PreTranslateTarget = { mode: "batch" } | { mode: "single"; entry: EntryRecord } | null;
@@ -190,7 +186,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   const user = useAuthStore((state) => state.user);
   const canRead = hasPermission(user, "entries:read");
   const canEdit = hasPermission(user, "entries:edit");
-  const canReview = hasPermission(user, "entries:review");
 
   const configView = getEntriesConfigView();
   const blankPolicyDisabled = isMissingTranslationBlocking(configView.qualityRules);
@@ -222,21 +217,20 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   );
   const [treeModalState, setTreeModalState] = useState<TreeNodeModalState>(null);
   const [commitModalOpen, setCommitModalOpen] = useState(false);
-  const [selectedCommitHash, setSelectedCommitHash] = useState<string | undefined>(undefined);
+  const [baseCommitHash, setBaseCommitHash] = useState<string | undefined>(undefined);
+  const [targetCommitHash, setTargetCommitHash] = useState<string | undefined>(undefined);
   const [preTranslateTarget, setPreTranslateTarget] = useState<PreTranslateTarget>(null);
   const [preTranslateStage, setPreTranslateStage] = useState<"form" | "preview">("form");
-  const [preTranslateConflicts, setPreTranslateConflicts] = useState<PreTranslateConflictItem[]>(
+  const [preTranslateConflicts, setPreTranslateConflicts] = useState<LocalTranslateConflictItem[]>(
     []
   );
   const [preTranslateKeptBlank, setPreTranslateKeptBlank] = useState(0);
-  const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [similarityOpen, setSimilarityOpen] = useState(false);
   const [similarityQuery, setSimilarityQuery] = useState("");
   const [similarityOutcome, setSimilarityOutcome] = useState<SimilarityQueryOutcome | null>(null);
-  const [aggregateFields, setAggregateFields] = useState<string[] | null>(null);
-  const [aggregateConfigOpen, setAggregateConfigOpen] = useState(false);
+  const [isAggregated, setIsAggregated] = useState(false);
   /** 聚合切换的感知延迟窗口（骨架屏 + Impact Frame）。 */
   const [aggregateBusy, setAggregateBusy] = useState(false);
   /** 每次切换自增，用于重放 Impact Frame 动画。 */
@@ -328,6 +322,16 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   const allFilteredItems = useMemo(() => listQuery.data?.items ?? [], [listQuery.data]);
   const dirtyCount = listQuery.data?.dirtyCount ?? 0;
 
+  const aggregationQuery = useQuery({
+    queryKey: ["entries", "aggregation", selectedProductId],
+    enabled: canRead && Boolean(selectedProductId),
+    queryFn: () => getEntriesPort().getProductAggregation(selectedProductId),
+  });
+
+  useEffect(() => {
+    setIsAggregated(Boolean(aggregationQuery.data?.isAggregated));
+  }, [aggregationQuery.data]);
+
   const snapshotQuery = useQuery({
     queryKey: ["entries", "snapshot", selectedProductId],
     enabled: canRead,
@@ -373,12 +377,10 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     [allFilteredItems, page, pageSize]
   );
   const total = allFilteredItems.length;
+  const aggregateFields = isAggregated ? FIXED_AGGREGATE_FIELDS : null;
   const allGroups = useMemo(
-    () =>
-      aggregateFields && aggregateFields.length > 0
-        ? groupRows(allFilteredItems, aggregateFields)
-        : null,
-    [aggregateFields, allFilteredItems]
+    () => (isAggregated ? aggregateEntriesByFixedRule(allFilteredItems) : null),
+    [isAggregated, allFilteredItems]
   );
   const aggregateGroupCount = allGroups ? allGroups.length : null;
   /** 聚合时视图行数 = 组数；分页按组切。 */
@@ -493,6 +495,8 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   const selectProduct = useCallback(
     (productId: string) => {
       setSelectedProductId(productId);
+      setBaseCommitHash(undefined);
+      setTargetCommitHash(undefined);
       setTreeSelectedIds([]);
       setSelectedModuleByProduct((current) => {
         const next = new Map(current);
@@ -507,6 +511,8 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   const selectModule = useCallback(
     (productId: string, moduleName: string) => {
       setSelectedProductId(productId);
+      setBaseCommitHash(undefined);
+      setTargetCommitHash(undefined);
       setTreeSelectedIds([]);
       setSelectedModuleByProduct((current) => new Map(current).set(productId, moduleName));
       applyProductScopeReset();
@@ -728,7 +734,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
         languages: config.languages,
         config,
         strategy: config.strategy,
-        status: canReview ? config.status : "pending_review",
         dryRun: true,
       });
       return { config, outcome, scopeCount: targetEntries.length };
@@ -776,7 +781,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
         languages: config.languages,
         config,
         strategy: config.strategy,
-        status: canReview ? config.status : "pending_review",
       });
       if (resolutions.length > 0) {
         for (const resolution of resolutions) {
@@ -824,60 +828,9 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     },
   });
 
-  const reviewMutation = useMutation({
-    mutationFn: async ({
-      language,
-      status,
-    }: {
-      language: EntryLanguageCode;
-      status: ReviewStatus;
-    }) => {
-      const selected = await getActionEntries(true);
-      if (selected.length === 0) {
-        throw new Error("请先勾选要审核的词条。");
-      }
-      const candidates = selected.map((entry) => ({
-        productId: entry.productId,
-        entryId: entry.id,
-        term: entry.entry,
-        language,
-        translation: entry.translations[language],
-        comment: entry.comment,
-        source: entry.entrySource,
-        updater: entry.updater,
-        updatedAt: entry.updatedAt,
-      }));
-      return getEntriesPort().reviewEntryTranslations(candidates, status);
-    },
-    onSuccess: async (result) => {
-      setReviewModalOpen(false);
-      await invalidate();
-      setBanner({
-        text:
-          result.conflicts.length > 0
-            ? `${result.conflicts.length} 条词条审核通过失败（术语冲突），状态仍为「待审核」。`
-            : "审核状态已更新。",
-        showSyncLink: false,
-        tone: result.conflicts.length > 0 ? "error" : "success",
-        conflictIds: result.conflicts.map((item) => item.conflictId),
-        conflictProductIds: [...new Set(result.conflicts.map((item) => item.productId))],
-      });
-    },
-    onError: (error) => {
-      setBanner({
-        text: error instanceof Error ? error.message : "审核失败，请重试。",
-        showSyncLink: false,
-        tone: "error",
-      });
-    },
-  });
-
   const importPreviewMutation = useMutation({
-    mutationFn: async (csvText: string) => {
-      const { parseImportCsv } = await import("../domain/csvExchange");
-      const rows = parseImportCsv(csvText);
-      return getEntriesPort().previewImport(rows);
-    },
+    mutationFn: async ({ content, fileName }: { content: string; fileName?: string }) =>
+      getEntriesPort().previewAutoImport(content, fileName),
   });
 
   const importApplyMutation = useMutation({
@@ -1023,15 +976,29 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     return all.filter((group) => group.moduleName === selectedModuleName);
   }, [allProductConflictsQuery.data, selectedModuleName]);
 
-  const historyDiffQuery = useQuery({
-    queryKey: ["entries", "history", selectedProductId, selectedCommitHash, selectedModuleName],
+  const gitVersionDiffQuery = useQuery({
+    queryKey: [
+      "entries",
+      "git-version-diff",
+      selectedProductId,
+      baseCommitHash,
+      targetCommitHash,
+      selectedModuleName,
+    ],
     enabled: canRead && viewMode === "history",
     queryFn: () =>
-      getEntriesPort().getHistoryDiff(
+      getEntriesPort().getGitVersionDiff(
         selectedProductId,
-        selectedCommitHash,
+        baseCommitHash,
+        targetCommitHash,
         selectedModuleName ?? undefined
       ),
+  });
+
+  const pendingCommitQuery = useQuery({
+    queryKey: ["entries", "pending-commit", selectedProductId],
+    enabled: canRead && commitModalOpen,
+    queryFn: () => getEntriesPort().getPendingCommitChanges(selectedProductId),
   });
 
   const modifiedCount = useMemo(
@@ -1224,26 +1191,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     },
   });
 
-  const pushHistoryDiffMutation = useMutation({
-    mutationFn: () =>
-      getEntriesPort().pushHistoryDiff(
-        selectedProductId,
-        selectedCommitHash,
-        selectedModuleName ?? undefined
-      ),
-    onSuccess: async (res) => {
-      await invalidate();
-      setBanner({ text: res.message, showSyncLink: false });
-    },
-    onError: (err) => {
-      setBanner({
-        text: err instanceof Error ? err.message : "推送失败",
-        showSyncLink: false,
-        tone: "error",
-      });
-    },
-  });
-
   const preTranslateScopeEntries = useMemo<EntryRecord[]>(() => {
     if (!preTranslateTarget) return [];
     if (preTranslateTarget.mode === "single") return [preTranslateTarget.entry];
@@ -1267,7 +1214,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   return {
     canRead,
     canEdit,
-    canReview,
     configView,
     blankPolicyDisabled,
     tree: treeQuery.data ?? [],
@@ -1297,8 +1243,12 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     setTreeModalState,
     commitModalOpen,
     setCommitModalOpen,
-    selectedCommitHash,
-    setSelectedCommitHash,
+    commitValidation: pendingCommitQuery.data ?? null,
+    loadingCommitValidation: pendingCommitQuery.isLoading || pendingCommitQuery.isFetching,
+    baseCommitHash,
+    setBaseCommitHash,
+    targetCommitHash,
+    setTargetCommitHash,
     isGitBound,
     modifiedCount,
     hasLocalChanges,
@@ -1307,8 +1257,10 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     conflictCount,
     conflictGroups,
     loadingConflicts: allProductConflictsQuery.isLoading,
-    historyDiff: historyDiffQuery.data ?? null,
-    loadingHistoryDiff: historyDiffQuery.isLoading,
+    gitVersionDiff: gitVersionDiffQuery.data ?? null,
+    loadingGitVersionDiff: gitVersionDiffQuery.isLoading,
+    allProducts,
+    allFilteredItems,
     createDirectory: (parentId: string, name: string) =>
       createDirectoryMutation.mutateAsync({ parentId, name }).then(() => undefined),
     createProduct: (
@@ -1360,8 +1312,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
       resolveConflictItemMutation.isPending ||
       resolveConflictFileMutation.isPending ||
       resolveConflictItemsMutation.isPending,
-    pushHistoryDiff: () => pushHistoryDiffMutation.mutateAsync(),
-    pushingHistoryDiff: pushHistoryDiffMutation.isPending,
     page,
     pageSize,
     changePage: (next: number) => setPage(Math.max(1, next)),
@@ -1417,44 +1367,31 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
       preTranslateApplyMutation.mutateAsync({ config, resolutions }),
     submittingPreTranslate:
       preTranslatePreviewMutation.isPending || preTranslateApplyMutation.isPending,
-    reviewModalOpen,
-    setReviewModalOpen,
-    submitReview: (language: EntryLanguageCode, status: ReviewStatus) =>
-      reviewMutation.mutateAsync({ language, status }),
-    submittingReview: reviewMutation.isPending,
     exportModalOpen,
     setExportModalOpen,
     importModalOpen,
     setImportModalOpen,
-    previewImport: (csvText: string) => importPreviewMutation.mutateAsync(csvText),
+    previewAutoImport: (content: string, fileName?: string) =>
+      importPreviewMutation.mutateAsync({ content, fileName }),
     applyImport: (rows: readonly ImportPreviewRow[]) => importApplyMutation.mutateAsync(rows),
+    isAggregated,
     aggregateFields,
-    aggregateConfigOpen,
-    setAggregateConfigOpen,
     aggregateBusy,
     aggregateImpactKey,
-    confirmAggregate: (fields: string[]) => {
-      // 感知延迟：先关闭配置框，短暂骨架屏后落字段并触发 Impact Frame（时长由配置管理-环境配置维护）。
-      setAggregateConfigOpen(false);
+    toggleAggregate: () => {
+      if (aggregateBusy) return;
+      const nextAggregated = !isAggregated;
       setSelectedGroupKeys(new Set());
       setAggregateBusy(true);
+      void getEntriesPort().setProductAggregation(selectedProductId, nextAggregated);
       if (aggregateTimerRef.current !== null) window.clearTimeout(aggregateTimerRef.current);
       aggregateTimerRef.current = window.setTimeout(() => {
-        setAggregateFields(fields);
+        setIsAggregated(nextAggregated);
         setAggregateBusy(false);
         setAggregateImpactKey((key) => key + 1);
-        aggregateTimerRef.current = null;
-      }, readAggregateSwitchDelayMs());
-    },
-    cancelAggregate: () => {
-      if (aggregateFields === null || aggregateBusy) return;
-      setSelectedGroupKeys(new Set());
-      setAggregateBusy(true);
-      if (aggregateTimerRef.current !== null) window.clearTimeout(aggregateTimerRef.current);
-      aggregateTimerRef.current = window.setTimeout(() => {
-        setAggregateFields(null);
-        setAggregateBusy(false);
-        setAggregateImpactKey((key) => key + 1);
+        void queryClient.invalidateQueries({
+          queryKey: ["entries", "aggregation", selectedProductId],
+        });
         aggregateTimerRef.current = null;
       }, readAggregateSwitchDelayMs());
     },

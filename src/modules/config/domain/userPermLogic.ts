@@ -29,7 +29,7 @@ export function makeSeedUsers(menus: readonly ConfigMenuNode[]): ConfigUser[] {
     .filter((n) => n.type === "function" && n.perm.endsWith(":read"))
     .map((n) => n.id);
 
-  const translatorMenuIds = ["dashboard", "entries", "public-entries", "glossary"];
+  const translatorMenuIds = ["dashboard", "entries", "public-entries"];
   const translatorFuncIds = menus
     .filter(
       (n) =>

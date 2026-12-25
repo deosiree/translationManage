@@ -72,3 +72,25 @@
   - `pnpm exec vitest run --maxWorkers=2`：exit 0（48 test files / 313 tests 全通过）
   - 浏览器实页验收（`ego-browser`，`Profile 2`，`http://localhost:5175`）：`/config/users` `asideCount=1`/`mainAsideCount=0`，4 项二级导航完整；`/config/menus` 新建「QA验收页」+ `qa:read` 后在 `/config/users` 弹窗实时可见；`/config/rules` 无「从模板应用」；切为普通译员后重定向 `/config/users` 且「环境管理」入口与 Mock 开关彻底消失。
 - **计划备份**：`.gemini/plan/config-center-simplify-i15-plan.md`。
+
+## 2026-12-25 合并 `origin/main` 与 Stripe / Vercel 混合双态左侧导航重构
+
+- **同步 `origin/main`（#28 术语库下线 & #45 词条工具栏重构）**：
+  - 解决 `configCenter.ts`、`configLogic.ts`、`types.ts`、`WorkspaceLayout.tsx` 及测试文件冲突；保持删除 `AutomationTab.tsx` 与 `VectorsTab.tsx`。
+  - 彻底清理 `glossary` 种子菜单与 4 个功能项、`fn-entries-review`（`entries:review`）、`RULE_SPACE_OPTIONS` 中的 `"术语库"`、以及旧 `vectorScenes` 兼容切片（已确认全库无消费方）；`configCenterMockStore` 版本升至 `8` 避免与 `main` 的 `version: 7` 冲突。
+  - `src/app/router.tsx` 移除 `/glossary` 路由（落入 404）；`EnvironmentConfigPanel.tsx` 采纳 `main` 的 `#28` 改动（4 列数据源矩阵，移除术语库管理）。
+  - 1 行同步修复 `tests/sync/syncPage.test.tsx:34`：将 `origin/main` PR #45 遗留的 `"Git 组"` 断言更新为 `role="toolbar", name="词条工具栏"`；`tests/public-entries/publicEntriesRoute.test.tsx` 与 `tests/entries/**` 相对 `origin/main` 零修改。
+- **Stripe / Vercel 混合双态左侧导航（`.gemini/plan/stripe-sidebar-plan.md`）**：
+  - 顶栏改为 `44px` 极简白底（`h-11 bg-white border-b border-slate-200`），配单色品牌块、动态上下文指示（无 `aria-label="面包屑导航"`）、用户胶囊与幽灵退出按钮。
+  - 默认展开态 `220px`（方案 A，`#FAFAFA` 表面、`工作区` / `系统` 分组标题、统一 `34px` 行高、`border-l` 发丝树导轨与 `2px` 蓝色激活左竖标，无嵌套白框，折叠按钮无 `aria-expanded`）。
+  - 收起态 `64px`（方案 C，紧凑 `44×40px` 图标轨，`sr-only` 保留顶级 `<a>` 精确文本，右上角 `6px` 蓝色状态点，点击「配置管理」弹出 `position: fixed` Flyout 浮层，含 1 行副标题，支持 `Escape` / 外部点击 / 跳转路由 / 展开自动关闭）。
+  - 折叠偏好持久化至 `localStorage`（`tm_sidebar_collapsed`）；`环境管理` 在展开树与收起 Flyout 中均严格受 `Boolean(user?.isAdmin)` 控制。
+- **验证证据**：
+  - `#28` 零残留扫描：`src/` 0 命中；`tests/` 正向残留 0 命中（仅保留 `tests/entries/entriesToolbarAndFlows.test.tsx:85` 反向防回归断言）。
+  - `pnpm exec biome check .`：exit 0（0 errors，17 pre-existing infos in `issueReport.ts`）
+  - `pnpm typecheck`：exit 0
+  - `pnpm lint`：exit 0（0 errors，17 pre-existing infos）
+  - `pnpm build`：exit 0（`✓ built in 398ms`）
+  - `pnpm exec vitest run --maxWorkers=2`：exit 0（46/46 files，236/236 tests passed）
+  - `git diff origin/main -- tests/public-entries/publicEntriesRoute.test.tsx tests/entries/`：空（零修改）
+  - `ego-browser`（`Profile 2`，临时 Vite `:5175`）实页验收：1440×900 展开 220px（`headerHeight=44`、`hasNestedWhiteBox=false`、`actionWrapIssues=0`、`docOverflowX=false`）与收起 64px + Flyout（`clipped=false`、4 项带副标题、跳转 `/config/rules` 自动关闭、刷新后宽度保持 `64`）、普通译员展开树与 Flyout 均无「环境管理」、`/glossary` 渲染 404、1280×720 `/entries` 收起 64px（`docOverflowX=false`、`mainOverflowX=false`、Flyout `clipped=false`），控制台 `0 error`、网络 `0` 个 `>= 400`。

@@ -3,13 +3,7 @@ import { z } from "zod";
 export const ProviderSchema = z.enum(["mock", "go"]);
 export type ProviderType = z.infer<typeof ProviderSchema>;
 
-export const BusinessModuleNameSchema = z.enum([
-  "dashboard",
-  "sync",
-  "entries",
-  "glossary",
-  "config",
-]);
+export const BusinessModuleNameSchema = z.enum(["dashboard", "sync", "entries", "config"]);
 export type BusinessModuleName = z.infer<typeof BusinessModuleNameSchema>;
 
 const StrictBooleanEnvSchema = z
@@ -29,7 +23,6 @@ const RawEnvSchema = z.object({
   VITE_DASHBOARD_PROVIDER: OptionalProviderSchema,
   VITE_SYNC_PROVIDER: OptionalProviderSchema,
   VITE_ENTRIES_PROVIDER: OptionalProviderSchema,
-  VITE_GLOSSARY_PROVIDER: OptionalProviderSchema,
   VITE_CONFIG_PROVIDER: OptionalProviderSchema,
   VITE_GO_API_TARGET: z.string().optional(),
 });
@@ -59,7 +52,6 @@ export function parseEnv(raw: Record<string, unknown>): AppEnv {
     dashboard: parsed.VITE_DASHBOARD_PROVIDER,
     sync: parsed.VITE_SYNC_PROVIDER,
     entries: parsed.VITE_ENTRIES_PROVIDER,
-    glossary: parsed.VITE_GLOSSARY_PROVIDER,
     config: parsed.VITE_CONFIG_PROVIDER,
   };
 
@@ -77,7 +69,6 @@ export function parseEnv(raw: Record<string, unknown>): AppEnv {
       dashboard: resolveModuleProvider("dashboard", base),
       sync: resolveModuleProvider("sync", base),
       entries: resolveModuleProvider("entries", base),
-      glossary: resolveModuleProvider("glossary", base),
       config: resolveModuleProvider("config", base),
     },
   };

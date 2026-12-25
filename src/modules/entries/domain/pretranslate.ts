@@ -210,11 +210,6 @@ export function moduleNameOf(entrySource: string, diFileName: string): string {
   return modulePath || diFileName;
 }
 
-/** 术语库身份证 = 词条 + Comment（AT §4.1）。 */
-export function glossaryIdentityKey(term: string, comment: string): string {
-  return JSON.stringify([term.trim(), comment.trim()]);
-}
-
 /** 「综合优先级」：多引擎取出现次数最多的结果；并列时按引擎顺序取先出现的。 */
 export function aggregateMachineResult(
   engineOutputs: readonly (readonly { engine: string; translation: string }[])[]

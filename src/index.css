@@ -66,72 +66,47 @@
   animation: config-modal-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@keyframes nav-submenu-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes nav-flyout-enter {
+  from {
+    opacity: 0;
+    transform: translateX(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
 .config-hitstop {
   animation: config-hitstop 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Git 工具栏动作按钮：横向平滑展宽与轻淡入，避免突兀缩放与硬跳位 */
-.git-action-slot {
-  display: inline-grid;
-  grid-template-columns: 0fr;
-  opacity: 0;
-  transition:
-    grid-template-columns 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 150ms ease-out;
+.nav-submenu-enter {
+  animation: nav-submenu-enter 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.git-action-slot[data-motion-state="entering"],
-.git-action-slot[data-motion-state="entered"] {
-  grid-template-columns: 1fr;
-  opacity: 1;
-}
-
-@starting-style {
-  .git-action-slot[data-motion-state="entering"] {
-    grid-template-columns: 0fr;
-    opacity: 0;
-  }
-}
-
-.git-action-slot[data-motion-state="exiting"] {
-  grid-template-columns: 0fr;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.git-action-slot-inner {
-  overflow: hidden;
-  min-width: 0;
-  display: inline-flex;
-}
-
-.git-action-btn-motion {
-  white-space: nowrap;
-  transition:
-    background-color 150ms ease-out,
-    border-color 150ms ease-out,
-    color 150ms ease-out,
-    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.git-action-slot[data-motion-state="exiting"] .git-action-btn-motion {
-  transform: translateX(4px);
-}
-
-.git-action-btn-motion:active:not(:disabled) {
-  transform: scale(0.98);
+.nav-flyout-enter {
+  animation: nav-flyout-enter 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .config-popover-enter,
   .config-modal-enter,
-  .config-hitstop {
+  .config-hitstop,
+  .nav-submenu-enter,
+  .nav-flyout-enter {
     animation: none;
-  }
-
-  .git-action-slot,
-  .git-action-btn-motion {
-    transition: none;
   }
 }
 

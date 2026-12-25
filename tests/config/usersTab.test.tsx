@@ -41,10 +41,10 @@ describe("UsersTab simplified 2D RBAC management (INV-10..15)", () => {
     expect(screen.queryByText("部门树")).not.toBeInTheDocument();
 
     // Expand summary for a user with > 3 pages
-    const linRow = screen.getByText("林译员").closest("tr");
-    if (!linRow) throw new Error("lin row missing");
-    fireEvent.click(within(linRow).getByRole("button", { name: "展开" }));
-    expect(within(linRow).getByRole("button", { name: "收起" })).toBeInTheDocument();
+    const auditRow = within(table).getByText("测试审计员").closest("tr");
+    if (!auditRow) throw new Error("audit row missing");
+    fireEvent.click(within(auditRow).getByRole("button", { name: "展开" }));
+    expect(within(auditRow).getByRole("button", { name: "收起" })).toBeInTheDocument();
 
     // Keyword filter
     fireEvent.change(screen.getByLabelText("搜索用户"), { target: { value: "chen.business" } });
