@@ -1,6 +1,10 @@
-import type { ConfigCenterData, ConfigTabId, VectorScene } from "@/shared/contracts/configCenter";
+import type {
+  ConfigCenterData,
+  ConfigSectionId,
+  VectorScene,
+} from "@/shared/contracts/configCenter";
 
-export type { ConfigTabId, VectorScene };
+export type { ConfigSectionId, VectorScene };
 
 export interface ConfigPort {
   getData(): Promise<ConfigCenterData>;

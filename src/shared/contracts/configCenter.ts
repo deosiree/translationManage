@@ -1,144 +1,95 @@
 import { z } from "zod";
 import { GlossaryLanguageKeySchema } from "./glossary";
 
-export const MENU_IDS = ["dashboard", "sync", "entries", "glossary", "config"] as const;
-export const MenuIdSchema = z.enum(MENU_IDS);
-export type MenuId = z.infer<typeof MenuIdSchema>;
+// ---------------------------------------------------------------------------
+// 1. Global Dynamic Menu Tree (Nebula simplified — no apis, no projectId,
+//    no isSystemOnly, no multi-language object)
+// ---------------------------------------------------------------------------
 
-export const FunctionItemSchema = z.object({
-  id: z.string().min(1),
-  label: z.string().min(1),
-  module: MenuIdSchema,
-  action: z.string().min(1),
-});
-export type FunctionItem = z.infer<typeof FunctionItemSchema>;
+export const CONFIG_MENU_NODE_TYPES = ["directory", "page", "function"] as const;
+export const ConfigMenuNodeTypeSchema = z.enum(CONFIG_MENU_NODE_TYPES);
+export type ConfigMenuNodeType = z.infer<typeof ConfigMenuNodeTypeSchema>;
 
-export const MenuNodeSchema = z.object({
-  id: MenuIdSchema,
-  label: z.string().min(1),
-  needsProduct: z.boolean(),
-  functionItems: z.array(FunctionItemSchema).min(1),
-});
-export type MenuNode = z.infer<typeof MenuNodeSchema>;
+export const ConfigMenuNodeSchema = z
+  .object({
+    id: z.string().min(1),
+    parentId: z.string().min(1).nullable().default(null),
+    name: z.string().trim().min(1, "菜单名称不能为空"),
+    type: ConfigMenuNodeTypeSchema,
+    routePath: z.string().trim().default(""),
+    perm: z.string().trim().default(""),
+    icon: z.string().trim().default(""),
+    sort: z.number().int().min(0).default(0),
+    isVisible: z.boolean().default(true),
+    systemFixed: z.boolean().default(false),
+  })
+  .strict()
+  .superRefine((node, ctx) => {
+    if (node.type === "directory" || node.type === "page") {
+      if (!node.routePath?.startsWith("/")) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["routePath"],
+          message: "目录或页面节点必须填写以 / 开头的路由路径",
+        });
+      }
+    } else {
+      if (!node.parentId) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["parentId"],
+          message: "功能项必须挂载在所属页面下",
+        });
+      }
+      if (!node.perm) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["perm"],
+          message: "功能项必须填写权限标识",
+        });
+      }
+    }
+  });
+export type ConfigMenuNode = z.infer<typeof ConfigMenuNodeSchema>;
 
-export const PRODUCT_SCOPED_MENU_IDS: readonly MenuId[] = ["sync", "entries", "glossary"];
+// ---------------------------------------------------------------------------
+// 2. Simplified 2D RBAC User Model (one user = one role; no dept ceiling,
+//    no productScopes)
+// ---------------------------------------------------------------------------
 
-export const MENU_TREE: readonly MenuNode[] = [
-  {
-    id: "dashboard",
-    label: "首页",
-    needsProduct: false,
-    functionItems: [{ id: "dashboard:read", label: "读", module: "dashboard", action: "读" }],
-  },
-  {
-    id: "sync",
-    label: "同步管理",
-    needsProduct: true,
-    functionItems: [
-      { id: "sync:read", label: "读", module: "sync", action: "读" },
-      { id: "sync:submit", label: "提交", module: "sync", action: "提交" },
-      { id: "sync:push", label: "推送", module: "sync", action: "推送" },
-      { id: "sync:conflict", label: "处理冲突", module: "sync", action: "处理冲突" },
-      { id: "sync:terminate", label: "安全终止", module: "sync", action: "安全终止" },
-      { id: "sync:unlock", label: "解锁", module: "sync", action: "解锁" },
-    ],
-  },
-  {
-    id: "entries",
-    label: "词条管理",
-    needsProduct: true,
-    functionItems: [
-      { id: "entries:read", label: "读", module: "entries", action: "读" },
-      { id: "entries:write", label: "写", module: "entries", action: "写" },
-      { id: "entries:review", label: "审核", module: "entries", action: "审核" },
-      { id: "entries:vectorize", label: "向量化", module: "entries", action: "向量化" },
-    ],
-  },
-  {
-    id: "glossary",
-    label: "术语库管理",
-    needsProduct: true,
-    functionItems: [
-      { id: "glossary:read", label: "读", module: "glossary", action: "读" },
-      { id: "glossary:write", label: "写", module: "glossary", action: "写" },
-      { id: "glossary:vectorize", label: "向量化", module: "glossary", action: "向量化" },
-    ],
-  },
-  {
-    id: "config",
-    label: "配置管理",
-    needsProduct: false,
-    functionItems: [
-      { id: "config:read", label: "读", module: "config", action: "读" },
-      {
-        id: "config:permissions:write",
-        label: "权限配置写",
-        module: "config",
-        action: "权限配置写",
-      },
-      { id: "config:rules:write", label: "规则配置写", module: "config", action: "规则配置写" },
-      { id: "config:templates:write", label: "模板配置写", module: "config", action: "模板配置写" },
-      {
-        id: "config:automation:write",
-        label: "自动化配置写",
-        module: "config",
-        action: "自动化配置写",
-      },
-      {
-        id: "config:vectors:write",
-        label: "向量化配置写",
-        module: "config",
-        action: "向量化配置写",
-      },
-    ],
-  },
-];
+export const UserStatusSchema = z.enum(["active", "disabled"]);
+export type UserStatus = z.infer<typeof UserStatusSchema>;
 
-export const ProductScopeSchema = z.object({
-  departmentId: z.string().min(1),
-  productIds: z.array(z.string().min(1)),
-});
-export type ProductScope = z.infer<typeof ProductScopeSchema>;
+export const UserPermissionGrantSchema = z
+  .object({
+    menuIds: z.array(z.string().min(1)),
+    functionItemIds: z.array(z.string().min(1)),
+  })
+  .strict();
+export type UserPermissionGrant = z.infer<typeof UserPermissionGrantSchema>;
 
-export const PermissionGrantSchema = z.object({
-  menuIds: z.array(MenuIdSchema),
-  functionItemIds: z.array(z.string().min(1)),
-  productScopes: z.array(ProductScopeSchema),
-});
-export type PermissionGrant = z.infer<typeof PermissionGrantSchema>;
-
-export const EMPTY_GRANT: PermissionGrant = {
+export const EMPTY_USER_GRANT: UserPermissionGrant = {
   menuIds: [],
   functionItemIds: [],
-  productScopes: [],
 };
 
-export const ConfigDepartmentSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  companyName: z.string().min(1),
-  grants: PermissionGrantSchema,
-});
-export type ConfigDepartment = z.infer<typeof ConfigDepartmentSchema>;
-
-export const ConfigUserSchema = z.object({
-  userId: z.string().min(1),
-  displayName: z.string().min(1),
-  departmentId: z.string().min(1),
-  gitlabAccount: z.string().min(1),
-  isSuperAdmin: z.boolean().default(false),
-  grants: PermissionGrantSchema,
-});
+export const ConfigUserSchema = z
+  .object({
+    id: z.string().min(1),
+    username: z.string().trim().min(1, "登录账号不能为空"),
+    displayName: z.string().trim().min(1, "用户姓名不能为空"),
+    department: z.string().trim().default(""),
+    email: z.string().trim().default(""),
+    status: UserStatusSchema.default("active"),
+    isSuperAdmin: z.boolean().default(false),
+    grants: UserPermissionGrantSchema,
+  })
+  .strict();
 export type ConfigUser = z.infer<typeof ConfigUserSchema>;
 
-export const ProductRepoInfoSchema = z.object({
-  productId: z.string().min(1),
-  repository: z.string().min(1),
-  branch: z.string().min(1),
-  path: z.string().min(1),
-  mapped: z.boolean(),
-});
-export type ProductRepoInfo = z.infer<typeof ProductRepoInfoSchema>;
+// ---------------------------------------------------------------------------
+// 3. Product Quality Rules (0..7)
+// ---------------------------------------------------------------------------
 
 export const RuleModeSchema = z.enum(["whitelist", "blacklist"]);
 export type RuleMode = z.infer<typeof RuleModeSchema>;
@@ -275,57 +226,13 @@ export const ProductRuleSchema = z.object({
   parameters: RuleParametersSchema.default({}),
 });
 export type ProductRule = z.infer<typeof ProductRuleSchema>;
+export type TemplateRule = Omit<ProductRule, "productId" | "branch">;
 
-export const RuleTemplateSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  description: z.string().default(""),
-  ruleNumbers: z.array(z.number().int().min(0).max(7)),
-  rules: z.array(ProductRuleSchema.omit({ productId: true, branch: true })),
-  selectedByProductIds: z.array(z.string()).optional(),
-});
-export type RuleTemplate = z.infer<typeof RuleTemplateSchema>;
-export type TemplateRule = RuleTemplate["rules"][number];
-
-export const AutomationScriptSchema = z.object({
-  id: z.string().min(1),
-  label: z.string().min(1),
-  needsProduct: z.boolean(),
-  channel: z.enum(["glossary-check", "sync"]),
-});
-export type AutomationScript = z.infer<typeof AutomationScriptSchema>;
-
-export const AutomationScripts: readonly AutomationScript[] = [
-  {
-    id: "script-glossary-check",
-    label: "术语检查和索引",
-    needsProduct: false,
-    channel: "glossary-check",
-  },
-  { id: "script-sync-fallback", label: "同步和兜底提交", needsProduct: true, channel: "sync" },
-];
-
-export const CadenceSchema = z.enum(["daily", "weekday", "weekly", "monthly", "custom"]);
-export type Cadence = z.infer<typeof CadenceSchema>;
-
-export const DEFAULT_TIMEZONE = "Asia/Shanghai";
-
-export const AutomationTaskSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  description: z.string().default(""),
-  enabled: z.boolean(),
-  scriptId: z.string().min(1),
-  productIds: z.array(z.string()),
-  cadence: CadenceSchema,
-  weekday: z.number().int().min(1).max(7).optional(),
-  monthDay: z.number().int().min(1).max(31).optional(),
-  customSchedule: z.string().default(""),
-  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "时间必须是 HH:mm"),
-  timezone: z.string().min(1).default(DEFAULT_TIMEZONE),
-  params: z.array(z.object({ key: z.string(), value: z.string() })),
-});
-export type AutomationTask = z.infer<typeof AutomationTaskSchema>;
+// ---------------------------------------------------------------------------
+// 4. Legacy Read-Only Compatibility Slice for glossary module (INV-01)
+//    NOT rendered in /config UI; kept strictly so mockGlossaryAdapter and
+//    tests/glossary/* remain intact until Issue #28 removes glossary.
+// ---------------------------------------------------------------------------
 
 export const VectorIndexStateSchema = z.enum([
   "UNINDEXED",
@@ -430,27 +337,22 @@ const OtherVectorSceneSchema = z
 export const VectorSceneSchema = z.union([GlossaryClusterQcSceneSchema, OtherVectorSceneSchema]);
 export type VectorScene = z.infer<typeof VectorSceneSchema>;
 
-export const ConfigTabsSchema = z.enum([
-  "permissions",
-  "rules",
-  "templates",
-  "automation",
-  "vectors",
-  "environment",
-]);
-export type ConfigTabId = z.infer<typeof ConfigTabsSchema>;
+// ---------------------------------------------------------------------------
+// 5. Config Center Sections (4 modules) & Root Payload (v3)
+// ---------------------------------------------------------------------------
+
+export const CONFIG_SECTION_IDS = ["users", "menus", "rules", "environment"] as const;
+export const ConfigSectionIdSchema = z.enum(CONFIG_SECTION_IDS);
+export type ConfigSectionId = z.infer<typeof ConfigSectionIdSchema>;
+/** Alias retained for minimal import churn across routes/adapters. */
+export type ConfigTabId = ConfigSectionId;
 
 export const ConfigCenterDataSchema = z.object({
-  version: z.literal(2),
+  version: z.literal(3),
   archivedProductIds: z.array(z.string()).default([]),
-  departments: z.array(ConfigDepartmentSchema),
+  menus: z.array(ConfigMenuNodeSchema),
   users: z.array(ConfigUserSchema),
-  productRepoInfos: z.array(ProductRepoInfoSchema),
   rules: z.array(ProductRuleSchema),
-  templates: z.array(RuleTemplateSchema),
-  tasks: z.array(AutomationTaskSchema),
-  vectorBase: VectorBaseSchema,
-  vectorScenes: z.array(VectorSceneSchema),
   sampleEntries: z.array(
     z.object({
       id: z.string().min(1),
@@ -461,14 +363,6 @@ export const ConfigCenterDataSchema = z.object({
       language: z.string().min(1),
     })
   ),
+  vectorScenes: z.array(VectorSceneSchema),
 });
 export type ConfigCenterData = z.infer<typeof ConfigCenterDataSchema>;
-
-export const CONFIG_PERMISSION_LABELS: Readonly<Record<string, string>> = {
-  "config:read": "配置读",
-  "config:permissions:write": "权限配置写",
-  "config:rules:write": "规则配置写",
-  "config:templates:write": "模板配置写",
-  "config:automation:write": "自动化配置写",
-  "config:vectors:write": "向量化配置写",
-};

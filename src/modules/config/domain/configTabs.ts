@@ -1,80 +1,92 @@
-import type { ConfigTabId } from "@/shared/contracts/configCenter";
-import { getVisibleConfigTabs, normalizeLegacyConfigTab, resolveVisibleTab } from "./configLogic";
+import type { ConfigSectionId } from "@/shared/contracts/configCenter";
 
-export type ConfigTabGroup = "governance" | "operations" | "admin";
-
-export type ConfigTabIcon =
-  "shield" | "rules" | "templates" | "automation" | "vectors" | "environment";
-
-export interface ConfigTabMeta {
-  id: ConfigTabId;
+export interface ConfigSectionMeta {
+  id: ConfigSectionId;
+  path: `/config/${ConfigSectionId}`;
   label: string;
   description: string;
-  group: ConfigTabGroup;
-  icon: ConfigTabIcon;
 }
 
-export const CONFIG_TAB_GROUPS: readonly { id: ConfigTabGroup; label: string }[] = [
-  { id: "governance", label: "治理" },
-  { id: "operations", label: "运行" },
-  { id: "admin", label: "超管" },
-];
-
-export const CONFIG_TAB_META: readonly ConfigTabMeta[] = [
+export const CONFIG_SECTION_META: readonly ConfigSectionMeta[] = [
   {
-    id: "permissions",
-    label: "权限配置",
-    description: "部门与用户授权",
-    group: "governance",
-    icon: "shield",
+    id: "users",
+    path: "/config/users",
+    label: "用户管理",
+    description: "维护用户账号与菜单/功能权限",
+  },
+  {
+    id: "menus",
+    path: "/config/menus",
+    label: "菜单管理",
+    description: "维护全局菜单树与页面功能项",
   },
   {
     id: "rules",
-    label: "可信度规则",
-    description: "按产品维护质量门禁",
-    group: "governance",
-    icon: "rules",
-  },
-  {
-    id: "templates",
-    label: "规则模板",
-    description: "复用规则组合",
-    group: "governance",
-    icon: "templates",
-  },
-  {
-    id: "automation",
-    label: "自动化",
-    description: "定时任务与调度",
-    group: "operations",
-    icon: "automation",
-  },
-  {
-    id: "vectors",
-    label: "向量化",
-    description: "基座与业务场景",
-    group: "operations",
-    icon: "vectors",
+    path: "/config/rules",
+    label: "规则管理",
+    description: "按产品维护 0–7 质量校验规则",
   },
   {
     id: "environment",
-    label: "环境配置",
-    description: "Mock 数据与数据源",
-    group: "admin",
-    icon: "environment",
+    path: "/config/environment",
+    label: "环境管理",
+    description: "Mock 开关、数据源与快捷身份",
   },
 ];
 
-export function tabLabel(tab: ConfigTabId): string {
-  return CONFIG_TAB_META.find((t) => t.id === tab)?.label ?? tab;
+export function getVisibleConfigSections(isAdmin: boolean): ConfigSectionId[] {
+  const base: ConfigSectionId[] = ["users", "menus", "rules"];
+  return isAdmin ? [...base, "environment"] : base;
 }
 
-export function resolveConfigSearchTab(raw: unknown, isAdmin: boolean): ConfigTabId {
-  const normalized = normalizeLegacyConfigTab(typeof raw === "string" ? raw : undefined);
-  return resolveVisibleTab(normalized, isAdmin);
+export function sectionLabel(section: ConfigSectionId): string {
+  return CONFIG_SECTION_META.find((item) => item.id === section)?.label ?? section;
 }
 
-export { getVisibleConfigTabs };
+export function normalizeLegacyConfigTab(raw: unknown): ConfigSectionId | undefined {
+  if (typeof raw !== "string") return undefined;
+  const value = raw.trim();
+  if (
+    value === "users" ||
+    value === "roles" ||
+    value === "permissions" ||
+    value === "templates" ||
+    value === "automation" ||
+    value === "vectors" ||
+    value === "tasks" ||
+    value === "dictionaries"
+  ) {
+    return "users";
+  }
+  if (value === "menus") return "menus";
+  if (value === "rules") return "rules";
+  if (value === "environment") return "environment";
+  return undefined;
+}
+
+export function resolveVisibleSection(
+  section: ConfigSectionId | undefined,
+  isAdmin: boolean
+): ConfigSectionId {
+  const visible = getVisibleConfigSections(isAdmin);
+  if (section && visible.includes(section)) return section;
+  return visible[0];
+}
+
+export function resolveLegacyRedirectSection(
+  search: { tab?: unknown; product?: unknown; from?: unknown },
+  isAdmin: boolean
+): ConfigSectionId {
+  const normalized = normalizeLegacyConfigTab(search.tab);
+  if (normalized) {
+    return resolveVisibleSection(normalized, isAdmin);
+  }
+  const hasProduct = typeof search.product === "string" && search.product.trim().length > 0;
+  if (hasProduct && search.from !== "sync") {
+    return "rules";
+  }
+  return "users";
+}
 
 export type SubpageMode = "view" | "edit";
 export interface ConfigSubpage {
