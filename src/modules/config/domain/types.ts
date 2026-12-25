@@ -55,6 +55,6 @@ export interface ConfigSummary {
     indexState: "UNINDEXED" | "BUILDING" | "READY" | "STALE" | "DEGRADED";
     timeoutMs: number;
   };
-  /** 术语库管理配置的组合方案（预翻译「基于组合」下拉）。 */
+  /** 预翻译「基于组合」下拉可选的组合方案。 */
   comboSchemes?: readonly string[];
 }

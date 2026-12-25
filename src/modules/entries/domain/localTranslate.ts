@@ -72,7 +72,6 @@ export function buildLocalTranslateConfig(input: {
     machineEngine: machineStep?.machineEngine,
     localSteps: input.steps,
     strategy: input.strategy,
-    status: "pending_review",
   };
 }
 

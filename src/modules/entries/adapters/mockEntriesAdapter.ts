@@ -1,9 +1,4 @@
-import { getGlossaryPort } from "@/modules/glossary/adapters";
 import { getPublicEntriesPort } from "@/modules/public-entries/adapters";
-import type {
-  EntryReviewApprovalResult,
-  EntryReviewCandidate,
-} from "@/shared/contracts/entryReview";
 import type {
   CommitOption,
   ConflictEntryItem,
@@ -677,7 +672,7 @@ function parseLanguagesFromPatch(patch: EntryEditablePatch): EntryLanguageCode[]
 }
 
 /**
- * 外部补丁入口（glossary 回写 / 兼容旧调用）。
+ * 外部补丁入口（兼容外部回写 / 旧调用）。
  * - 只允许 translations 与审核状态字段；其余字段忽略（INV-04）
  * - 写内容 → 对应语种审核态 approved/rejected 回 pending（词条管理处规则）
  * - markDirty=false 时只改审核态、不计 dirty（INV-15）
@@ -762,7 +757,7 @@ function applyExternalEntryPatchOutcome(
         prevPatch?.translations || Object.keys(incomingTranslations).length > 0
           ? { ...prevPatch?.translations, ...incomingTranslations }
           : undefined,
-      // 兼容 glossary 旧契约：patches[pid][eid].translateStatus 反映 english 审核态
+      // 兼容旧契约：patches[pid][eid].translateStatus 反映 english 审核态
       translateStatus: reviewUpdate.english ?? prevPatch?.translateStatus ?? undefined,
     };
     const prevDirty = current.dirtyByProduct[productId] ?? [];
@@ -807,7 +802,7 @@ function applyExternalEntryPatchOutcome(
 }
 
 /**
- * 外部补丁入口（glossary 回写 / 兼容旧调用）。
+ * 外部补丁入口（兼容外部回写 / 旧调用）。
  * - 只允许 translations 与审核状态字段；其余字段忽略（INV-04）
  * - 写内容 → 对应语种审核态 approved/rejected 回 pending（词条管理处规则）
  * - markDirty=false 时只改审核态、不计 dirty（INV-15）
@@ -1073,30 +1068,21 @@ export class MockEntriesAdapter implements EntriesPort {
   }
 
   async preTranslate(request: PreTranslateRequest): Promise<PreTranslateOutcome> {
-    const { productIds, entryIds, languages, config, strategy, status } = request;
+    const { productIds, entryIds, languages, config, strategy } = request;
     if (languages.length === 0) {
       throw new Error("请至少选择一个目标语种");
     }
     const targetIds = new Set(entryIds);
     let updatedCount = 0;
     let keptBlankCount = 0;
-    const writtenKeys = new Set<string>();
     const affectedProducts = new Set<string>();
     const conflictItems: NonNullable<PreTranslateOutcome["conflictItems"]> = [];
-    const reviewCandidates: EntryReviewCandidate[] = [];
     const needsPublicEntriesIndex =
       config.source === "public_entries" ||
       Boolean(config.localSteps?.some((step) => step.enabled && step.id === "public_entries"));
     const publicIndex = needsPublicEntriesIndex
       ? await this.loadPublicEntriesIndex(languages)
       : null;
-
-    const needsGlossaryIndex =
-      !config.localSteps &&
-      (config.source === "glossary" ||
-        (config.source === "combo" &&
-          (config.comboConditions ?? []).some((condition) => condition.source === "glossary")));
-    const glossaryIndex = needsGlossaryIndex ? await this.loadGlossaryIndex(languages) : null;
 
     for (const productId of productIds) {
       const entries = listProductEntriesMerged(productId).filter(
@@ -1125,7 +1111,7 @@ export class MockEntriesAdapter implements EntriesPort {
                 return "";
               },
             })
-          : buildSourceTranslations(entry, config, productId, glossaryIndex),
+          : buildSourceTranslations(entry, config, productId),
         languages,
         strategy,
       }));
@@ -1144,20 +1130,6 @@ export class MockEntriesAdapter implements EntriesPort {
         if (!updated) continue;
         affectedProducts.add(productId);
         updatedCount += 1;
-        writtenKeys.add(`${productId}::${write.entryId}`);
-        if (status === "approved") {
-          reviewCandidates.push({
-            productId,
-            entryId: updated.id,
-            term: updated.entry,
-            language: write.language,
-            translation: write.value,
-            comment: updated.comment,
-            source: updated.entrySource,
-            updater: updated.updater,
-            updatedAt: updated.updatedAt,
-          });
-        }
       }
       keptBlankCount += plan.keptBlank.length;
       for (const conflict of plan.conflicts) {
@@ -1174,21 +1146,6 @@ export class MockEntriesAdapter implements EntriesPort {
       }
     }
 
-    if (!request.dryRun && status === "approved" && reviewCandidates.length > 0) {
-      await this.reviewEntryTranslations(reviewCandidates, status);
-    } else if (!request.dryRun && status !== "pending_review") {
-      // 仅对实际产生写入的行写审核态（Minor-5）。
-      for (const productId of productIds) {
-        const writtenEntries = listProductEntriesMerged(productId).filter((entry) =>
-          writtenKeys.has(`${productId}::${entry.id}`)
-        );
-        for (const entry of writtenEntries) {
-          for (const language of languages) {
-            writeReviewState(productId, [entry.id], language, status);
-          }
-        }
-      }
-    }
     for (const productId of affectedProducts) {
       recalculateProductIssueItemsInStore(productId);
     }
@@ -1199,7 +1156,6 @@ export class MockEntriesAdapter implements EntriesPort {
     return {
       updatedCount,
       dirtyCount: dirtyTotal,
-      conflicts: [],
       conflictItems,
       keptBlankCount,
     };
@@ -1234,85 +1190,6 @@ export class MockEntriesAdapter implements EntriesPort {
     }
     return index;
   }
-
-  /** 加载术语库标准术语索引：key = 语种 + 身份证（词条 + Comment）。 */
-  private async loadGlossaryIndex(
-    languages: readonly EntryLanguageCode[]
-  ): Promise<Map<string, string>> {
-    const index = new Map<string, string>();
-    try {
-      const glossary = getGlossaryPort();
-      for (const language of languages) {
-        const page = await glossary.queryEntryTerms({
-          filter: { language },
-          page: 1,
-          pageSize: 5000,
-          userDepartment: "",
-          canSwitchScope: true,
-        });
-        for (const term of page.items) {
-          index.set(
-            `${term.language}::${JSON.stringify([term.term.trim(), term.comment.trim()])}`,
-            term.translate
-          );
-        }
-      }
-    } catch {
-      // 术语库不可用时无命中，预翻译不写入。
-    }
-    return index;
-  }
-
-  async reviewEntryTranslations(
-    candidates: readonly EntryReviewCandidate[],
-    status: ReviewStatus
-  ): Promise<EntryReviewApprovalResult> {
-    const approval: EntryReviewApprovalResult =
-      status === "approved"
-        ? await getGlossaryPort().approveEntryTranslations([...candidates])
-        : { approvedCount: 0, conflicts: [] };
-    const conflictKeys = new Set(
-      approval.conflicts.map((item) => `${item.productId}:${item.entryId}`)
-    );
-    const grouped = new Map<
-      string,
-      { productId: string; entryId: string; languages: Set<EntryLanguageCode> }
-    >();
-    for (const candidate of candidates) {
-      const key = `${candidate.productId}::${candidate.entryId}`;
-      const existing = grouped.get(key);
-      if (existing) {
-        existing.languages.add(candidate.language);
-      } else {
-        grouped.set(key, {
-          productId: candidate.productId,
-          entryId: candidate.entryId,
-          languages: new Set([candidate.language]),
-        });
-      }
-    }
-    let approvedCount = 0;
-    for (const group of grouped.values()) {
-      const isConflict = conflictKeys.has(`${group.productId}:${group.entryId}`);
-      const appliedStatus: ReviewStatus =
-        status === "approved" && isConflict ? "pending_review" : status;
-      for (const language of group.languages) {
-        writeReviewState(group.productId, [group.entryId], language, appliedStatus);
-      }
-      if (appliedStatus === "approved") approvedCount += 1;
-    }
-    return { approvedCount, conflicts: approval.conflicts };
-  }
-
-  async writebackReviewStatus(
-    productId: string,
-    entryId: string,
-    language: EntryLanguageCode,
-    status: ReviewStatus
-  ): Promise<void> {
-    writeReviewState(productId, [entryId], language, status);
-  }
-
   async ensureSnapshot(productId: string): Promise<EntryContentSnapshot> {
     const existing = entriesMockStore.get().snapshots[productId];
     if (existing) {
@@ -1785,21 +1662,12 @@ export class MockEntriesAdapter implements EntriesPort {
 function buildSourceTranslations(
   entry: EntryRecord,
   config: PreTranslateConfig,
-  productId: string,
-  glossaryIndex: Map<string, string> | null
+  productId: string
 ): Partial<Record<EntryLanguageCode, string>> {
   const result: Partial<Record<EntryLanguageCode, string>> = {};
   switch (config.source) {
     case "public_entries":
       return result;
-    case "glossary": {
-      // 术语库身份证 = 词条 + Comment（命中即用，无优先级）
-      for (const language of config.languages) {
-        const key = `${language}::${JSON.stringify([entry.entry.trim(), entry.comment.trim()])}`;
-        result[language] = glossaryIndex?.get(key) ?? "";
-      }
-      return result;
-    }
     case "product": {
       const sourceIds = (config.productSourceIds ?? []).filter((id) => id !== productId);
       for (const sourceId of sourceIds) {
@@ -1834,27 +1702,9 @@ function buildSourceTranslations(
       return result;
     }
     case "ai_rag": {
-      // AI RAG（Mock）：先按 glossary 身份证精确命中，再用检索重排找到相似术语兜底，并附引用依据。
+      // AI RAG（Mock）：本地占位回退，不耦合术语库。
       for (const language of config.languages) {
-        const key = `${language}::${JSON.stringify([entry.entry.trim(), entry.comment.trim()])}`;
-        const exact = glossaryIndex?.get(key) ?? "";
-        if (exact.trim()) {
-          result[language] = exact;
-          continue;
-        }
-        const candidates = [...(glossaryIndex?.entries() ?? [])]
-          .filter(([entryKey]) => entryKey.startsWith(`${language}::`))
-          .map(([entryKey, translation]) => {
-            const parsed = JSON.parse(entryKey.slice(language.length + 2)) as [string, string];
-            return { term: parsed[0], translation };
-          })
-          .filter(
-            (item) =>
-              item.term.includes(entry.entry) ||
-              entry.entry.includes(item.term) ||
-              item.term.toLowerCase().includes(entry.entry.toLowerCase())
-          );
-        result[language] = candidates[0]?.translation ?? `${entry.entry}`;
+        result[language] = entry.entry;
       }
       return result;
     }
@@ -1865,12 +1715,7 @@ function buildSourceTranslations(
         .filter((sourceId) => sourceId !== "combo");
       for (const language of config.languages) {
         for (const sourceId of sources) {
-          const sub = buildSourceTranslations(
-            entry,
-            { ...config, source: sourceId },
-            productId,
-            glossaryIndex
-          );
+          const sub = buildSourceTranslations(entry, { ...config, source: sourceId }, productId);
           if (sub[language]?.trim()) {
             result[language] = sub[language];
             break;

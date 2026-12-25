@@ -28,9 +28,6 @@ const PRESET_PROFILES: Record<
     permissions: [
       "entries:read",
       "entries:edit",
-      "entries:review",
-      "glossary:switchScope",
-      "glossary:delete",
       "sync:read",
       "sync:execute",
       "sync:conflict",
@@ -41,15 +38,9 @@ const PRESET_PROFILES: Record<
     username: "reviewer",
     displayName: "跨部门审核员",
     department: "测试部",
-    roleNames: ["术语审核员"],
+    roleNames: ["审核员"],
     isAdmin: false,
-    permissions: [
-      "entries:read",
-      "entries:review",
-      "glossary:switchScope",
-      "sync:read",
-      "sync:conflict",
-    ],
+    permissions: ["entries:read", "sync:read", "sync:conflict"],
   },
   translator: {
     username: "translator",

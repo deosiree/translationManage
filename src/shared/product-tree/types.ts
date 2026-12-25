@@ -1,4 +1,4 @@
-import type { EntryReviewLanguage } from "@/shared/contracts/entryReview";
+import type { EntryLanguageKey } from "@/shared/contracts/languages";
 import type { GitSyncStatus, ProductTreeNodeType } from "@/shared/contracts/workspace";
 
 export type ProductTreeNodeKind = "company" | "department" | "classify" | "product" | "module";
@@ -25,6 +25,6 @@ export interface ProductTreeNode {
   /** 由分支绝对路径自动拆解的仓库地址。 */
   repoUrl?: string;
   /** 产品支持的目标语种列表。 */
-  languages?: readonly EntryReviewLanguage[];
+  languages?: readonly EntryLanguageKey[];
   children?: readonly ProductTreeNode[];
 }

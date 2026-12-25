@@ -28,7 +28,6 @@ export interface SimilaritySource {
   term: string;
   translation: string;
   entryId?: string;
-  glossaryTermId?: string;
 }
 
 export interface SimilarityQueryOptions {
@@ -83,7 +82,6 @@ export function querySimilarity(
         similarity,
         matchedFragment: query,
         entryId: item.entryId,
-        glossaryTermId: item.glossaryTermId,
       };
     })
     .filter((candidate) => candidate.similarity >= options.threshold)

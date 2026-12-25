@@ -45,7 +45,7 @@ export const DEFAULT_ENTRIES_CONFIG: EntriesConfigView = {
     indexState: "READY",
     timeoutMs: 3000,
   },
-  comboSchemes: ["术语库->develop", "术语库->mon-cn-1.12.0"],
+  comboSchemes: ["develop->mon-cn-1.12.0"],
 };
 
 let currentConfig: EntriesConfigView = {

@@ -226,10 +226,8 @@ describe("entries issue items adapter integration", () => {
         languages: ["english"],
         machineEngine: "deepl",
         strategy: { conflictPolicy: "source", blankPolicy: "fill_non_blank" },
-        status: "pending_review",
       },
       strategy: { conflictPolicy: "source", blankPolicy: "fill_non_blank" },
-      status: "pending_review",
     });
     const afterAll = await queryAll(adapter, {});
     const after = afterAll.items.find((item) => item.id === "prod-develop-entry-0004");

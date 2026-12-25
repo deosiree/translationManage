@@ -12,7 +12,6 @@ describe("shared/config/env", () => {
       dashboard: "mock",
       sync: "mock",
       entries: "mock",
-      glossary: "mock",
       config: "mock",
     });
   });
@@ -34,7 +33,7 @@ describe("shared/config/env", () => {
     expect(resolveModuleProvider("dashboard", parsed)).toBe("go");
     expect(resolveModuleProvider("sync", parsed)).toBe("go");
     expect(resolveModuleProvider("entries", parsed)).toBe("mock");
-    expect(parsed.moduleProviders.glossary).toBe("mock");
+    expect(resolveModuleProvider("config", parsed)).toBe("mock");
   });
 
   it("throws on invalid boolean or provider values", () => {

@@ -166,7 +166,6 @@ describe("DP-02 local priority translation engine (INV-01)", () => {
       languages: ["english", "russian"],
       config,
       strategy: config.strategy,
-      status: "pending_review",
       dryRun: true,
     });
     expect(dryRun.updatedCount).toBe(1);
@@ -180,7 +179,6 @@ describe("DP-02 local priority translation engine (INV-01)", () => {
       languages: ["russian"],
       config,
       strategy: config.strategy,
-      status: "pending_review",
       dryRun: false,
     });
 

@@ -1,10 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MockEntriesAdapter } from "@/modules/entries/adapters/mockEntriesAdapter";
 import { afterContentEdit } from "@/modules/entries/domain/reviewStatus";
-import {
-  glossaryMockStore,
-  MockGlossaryAdapter,
-} from "@/modules/glossary/adapters/mockGlossaryAdapter";
 import { resetAllMockStores } from "@/shared/mock/storage";
 
 describe("entries MockEntriesAdapter", () => {
@@ -192,10 +188,8 @@ describe("entries MockEntriesAdapter", () => {
         languages: ["english"],
         machineEngine: "deepl",
         strategy: { conflictPolicy: "source", blankPolicy: "fill_non_blank" },
-        status: "pending_review",
       },
       strategy: { conflictPolicy: "source", blankPolicy: "fill_non_blank" },
-      status: "pending_review",
     });
     // entry has english text; machine result differs → conflict, not auto-written (INV-12)
     expect(outcome.conflictItems?.length).toBe(1);
@@ -233,10 +227,8 @@ describe("entries MockEntriesAdapter", () => {
         languages: ["english"],
         machineEngine: "deepl",
         strategy: { conflictPolicy: "source", blankPolicy: "fill_non_blank" },
-        status: "pending_review",
       },
       strategy: { conflictPolicy: "source", blankPolicy: "fill_non_blank" },
-      status: "pending_review",
     });
     expect(outcome.updatedCount).toBe(1);
 
@@ -271,10 +263,8 @@ describe("entries MockEntriesAdapter", () => {
         languages: ["english"],
         machineEngine: "deepl",
         strategy: { conflictPolicy: "self", blankPolicy: "keep_blank" },
-        status: "pending_review",
       },
       strategy: { conflictPolicy: "self", blankPolicy: "keep_blank" },
-      status: "pending_review",
     });
     expect(outcome.keptBlankCount).toBe(1);
     expect(outcome.updatedCount).toBe(0);
@@ -296,75 +286,10 @@ describe("entries MockEntriesAdapter", () => {
           source: "machine",
           languages: [],
           strategy: { conflictPolicy: "source", blankPolicy: "fill_non_blank" },
-          status: "pending_review",
         },
         strategy: { conflictPolicy: "source", blankPolicy: "fill_non_blank" },
-        status: "pending_review",
       })
     ).rejects.toThrow();
-  });
-
-  it("checks every selected language before approving a pre-translation", async () => {
-    const adapter = new MockEntriesAdapter();
-    const glossary = new MockGlossaryAdapter();
-    const entry = (
-      await adapter.queryEntries({ productId: "prod-develop", filter: {}, page: 1, pageSize: 1 })
-    ).items[0];
-    expect(entry).toBeDefined();
-    if (!entry) return;
-
-    const languages = ["english", "russian"] as const;
-    const injectedTerms = languages.map((language) => ({
-      id: `review-multilang-${language}`,
-      term: entry.entry,
-      translate: `Standard ${language}`,
-      language,
-      visibleScope: "通用平台部" as const,
-      reviewer: "审核员",
-      referenceCount: 1,
-      comment: entry.comment,
-      updatedAt: entry.updatedAt,
-    }));
-    glossaryMockStore.update((state) => ({
-      ...state,
-      addedEntryTerms: [...injectedTerms, ...state.addedEntryTerms],
-    }));
-
-    const result = await adapter.reviewEntryTranslations(
-      languages.map((language) => ({
-        productId: entry.productId,
-        entryId: entry.id,
-        term: entry.entry,
-        language,
-        translation: `Candidate ${language}`,
-        comment: entry.comment,
-        source: entry.entrySource,
-        updater: entry.updater,
-        updatedAt: entry.updatedAt,
-      })),
-      "approved"
-    );
-
-    expect(result.conflicts).toHaveLength(languages.length);
-    expect(new Set(result.conflicts.map((conflict) => conflict.conflictId)).size).toBe(
-      languages.length
-    );
-    const updated = await adapter.queryEntries({
-      productId: entry.productId,
-      filter: { entry: entry.key, exactMatch: true },
-      page: 1,
-      pageSize: 1,
-    });
-    expect(updated.items[0]?.reviewByLanguage.english).toBe("pending_review");
-
-    for (const language of languages) {
-      const qa = await glossary.queryEntryConflicts({
-        filter: { productId: entry.productId, language, view: "pending" },
-        page: 1,
-        pageSize: 2000,
-      });
-      expect(qa.items.some((item) => item.entryId === entry.id)).toBe(true);
-    }
   });
 
   it("applies afterContentEdit truth table", () => {
@@ -416,7 +341,6 @@ describe("entries MockEntriesAdapter", () => {
       languages: ["english" as const],
       machineEngine: "deepl" as const,
       strategy: { conflictPolicy: "source" as const, blankPolicy: "fill_non_blank" as const },
-      status: "pending_review" as const,
     };
     const preview = await adapter.preTranslate({
       productIds: ["prod-develop"],
@@ -424,7 +348,6 @@ describe("entries MockEntriesAdapter", () => {
       languages: ["english"],
       config,
       strategy: config.strategy,
-      status: "pending_review",
       dryRun: true,
     });
     expect(preview.updatedCount).toBe(1);
@@ -443,7 +366,6 @@ describe("entries MockEntriesAdapter", () => {
       languages: ["english"],
       config,
       strategy: config.strategy,
-      status: "pending_review",
     });
     expect(applied.updatedCount).toBe(1);
     const afterApply = await adapter.queryEntries({
@@ -478,10 +400,8 @@ describe("entries MockEntriesAdapter", () => {
         fileTab: "aggregate",
         languages: ["english"],
         strategy: { conflictPolicy: "source", blankPolicy: "fill_non_blank" },
-        status: "pending_review",
       },
       strategy: { conflictPolicy: "source", blankPolicy: "fill_non_blank" },
-      status: "pending_review",
       dryRun: true,
     });
     expect(fileOutcome.updatedCount + (fileOutcome.conflictItems?.length ?? 0)).toBeGreaterThan(0);
@@ -495,10 +415,8 @@ describe("entries MockEntriesAdapter", () => {
         languages: ["english"],
         comboConditions: [{ id: "c1", source: "machine", config: {} }],
         strategy: { conflictPolicy: "source", blankPolicy: "fill_non_blank" },
-        status: "pending_review",
       },
       strategy: { conflictPolicy: "source", blankPolicy: "fill_non_blank" },
-      status: "pending_review",
       dryRun: true,
     });
     expect(comboOutcome.updatedCount + (comboOutcome.conflictItems?.length ?? 0)).toBeGreaterThan(
@@ -549,7 +467,7 @@ describe("entries MockEntriesAdapter", () => {
     expect(adapter.hasSeenSnapshot("prod-develop")).toBe(true);
   });
 
-  it("combo source with glossary condition loads the glossary index (M-3 follow-up)", async () => {
+  it("combo source with file and machine conditions resolves without glossary dependency", async () => {
     const adapter = new MockEntriesAdapter();
     const entry = (
       await adapter.queryEntries({
@@ -562,46 +480,26 @@ describe("entries MockEntriesAdapter", () => {
     expect(entry).toBeDefined();
     if (!entry) return;
 
-    glossaryMockStore.update((state) => ({
-      ...state,
-      addedEntryTerms: [
-        {
-          id: "combo-glossary-term",
-          term: entry.entry,
-          translate: "Combo Glossary Translation",
-          language: "english",
-          visibleScope: "通用平台部",
-          reviewer: "审核员",
-          referenceCount: 1,
-          comment: entry.comment,
-          updatedAt: entry.updatedAt,
-        },
-        ...state.addedEntryTerms,
-      ],
-    }));
-
     const outcome = await adapter.preTranslate({
       productIds: ["prod-develop"],
       entryIds: [entry.id],
       languages: ["english"],
       config: {
         source: "combo",
+        fileTab: "aggregate",
         languages: ["english"],
         comboConditions: [
-          { id: "c1", source: "glossary", config: {} },
+          { id: "c1", source: "file", config: {} },
           { id: "c2", source: "machine", config: {} },
         ],
         strategy: { conflictPolicy: "source", blankPolicy: "fill_non_blank" },
-        status: "pending_review",
       },
       strategy: { conflictPolicy: "source", blankPolicy: "fill_non_blank" },
-      status: "pending_review",
       dryRun: true,
     });
-    // glossary index 命中 → 与自身不同 → 进入冲突（或写入），证明 glossary 子来源生效
     expect((outcome.conflictItems?.length ?? 0) + outcome.updatedCount).toBeGreaterThan(0);
     if (outcome.conflictItems?.length) {
-      expect(outcome.conflictItems[0]?.sourceTranslation).toBe("Combo Glossary Translation");
+      expect(outcome.conflictItems[0]?.sourceTranslation).toBe("Confirm current changes");
     }
   });
 

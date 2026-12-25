@@ -1,4 +1,4 @@
-import type { EntryReviewLanguage } from "./entryReview";
+import type { EntryLanguageKey } from "./languages";
 
 // ==========================================
 // 1. 词条管理（Issue #26）
@@ -128,11 +128,11 @@ export interface ExcelImportPreview {
 }
 
 // ==========================================
-// 4. 语种码映射（短码 <-> EntryReviewLanguage）
+// 4. 语种码映射（短码 <-> EntryLanguageKey）
 // ==========================================
 export type ShortLanguageCode = "en" | "ru" | "es" | "fr" | "zh";
 
-export const ENTRY_TO_SHORT_LANG: Record<EntryReviewLanguage, ShortLanguageCode> = {
+export const ENTRY_TO_SHORT_LANG: Record<EntryLanguageKey, ShortLanguageCode> = {
   english: "en",
   russian: "ru",
   spanish: "es",
@@ -140,7 +140,7 @@ export const ENTRY_TO_SHORT_LANG: Record<EntryReviewLanguage, ShortLanguageCode>
   chinese: "zh",
 };
 
-export const SHORT_TO_ENTRY_LANG: Record<ShortLanguageCode, EntryReviewLanguage> = {
+export const SHORT_TO_ENTRY_LANG: Record<ShortLanguageCode, EntryLanguageKey> = {
   en: "english",
   ru: "russian",
   es: "spanish",
