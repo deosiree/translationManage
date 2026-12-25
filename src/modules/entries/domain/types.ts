@@ -1,6 +1,7 @@
 import type { EntryReviewLanguage } from "@/shared/contracts/entryReview";
 import { ENTRY_TO_SHORT_LANG, type TranslationEntry } from "@/shared/contracts/workspace";
 import type { TextSearchOptions } from "@/shared/utils/textPatternMatch";
+import type { LocalTranslateSourceStep } from "./localTranslate";
 
 export type {
   ProductTreeNode,
@@ -81,6 +82,10 @@ export interface EntryRecord {
   sourceProductPath?: string;
   /** 词条问题项聚合（由 CI 报告导入或完整重算写回，默认空数组）。 */
   issueItems?: readonly EntryIssueItem[];
+  /** 聚合态 Mock 持久化属性：同组词条 ID 列表。 */
+  aggregateList?: readonly string[];
+  /** 聚合态 Mock 持久化属性：同组词条聚合数量。 */
+  aggregateCount?: number;
 }
 
 export function toTranslationEntry(record: EntryRecord): TranslationEntry {
@@ -166,8 +171,9 @@ export interface EntryPageResult {
   dirtyCount: number;
 }
 
-/** 预翻译五来源一级入口。 */
-export type PreTranslateSourceId = "glossary" | "file" | "product" | "machine" | "combo" | "ai_rag";
+/** 预翻译来源入口（新本地翻译使用 public_entries / product / machine 优先级组合）。 */
+export type PreTranslateSourceId =
+  "public_entries" | "glossary" | "file" | "product" | "machine" | "combo" | "ai_rag";
 
 /** 基于文件的二级 Tab。 */
 export type PreTranslateFileTabId = "plain" | "aggregate";
@@ -200,6 +206,8 @@ export interface PreTranslateConfig {
   machineEngine?: MachineTranslateEngine;
   comboScheme?: string;
   comboConditions?: readonly PreTranslateComboCondition[];
+  /** 本地翻译优先级步骤（公共词条库 / 具体产品 / 机翻）。 */
+  localSteps?: readonly LocalTranslateSourceStep[];
   strategy: PreTranslateStrategy;
   status: ReviewStatus;
 }

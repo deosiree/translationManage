@@ -16,6 +16,8 @@ import { buildDefaultGitBranchUrl, parseGitBranchUrl } from "@/shared/utils/gitB
 import type {
   EntriesHistoryDiffItem,
   EntriesHistoryDiffResult,
+  GitVersionDiffItem,
+  GitVersionDiffResult,
   ProductNodeMeta,
 } from "../domain/port";
 import type { EntryLanguageCode, EntryRecord, ProductTreeNode } from "../domain/types";
@@ -1229,5 +1231,113 @@ export function buildHistoryDiffInStore(
     items,
     unresolvedConflictCount,
     aheadCount: state.aheadCountByProduct?.[productNode.id] ?? 0,
+  };
+}
+
+/**
+ * 纯 Git 端双版本差异比对（DP-06 / INV-06）：
+ * - 仅基于 Git 提交历史与确定性基线词条生成两 Git 版本间差异
+ * - 彻底隔离本地 DB 未提交补丁与未解决冲突状态
+ */
+export function buildGitVersionDiffInStore(
+  productNode: ProductTreeNode,
+  gitBaseEntries: readonly EntryRecord[],
+  baseCommitHash?: string,
+  targetCommitHash?: string,
+  moduleName?: string
+): GitVersionDiffResult {
+  const state = entriesGitWorkspaceStore.get();
+  const isGitBound = resolveProductGitBound(productNode, state);
+  const branch = productNode.branch ?? "develop";
+  if (!isGitBound) {
+    return {
+      productId: productNode.id,
+      productName: productNode.name,
+      isGitBound: false,
+      branch: "-",
+      commits: [],
+      baseCommit: null,
+      targetCommit: null,
+      items: [],
+    };
+  }
+
+  const commits = state.commitsByProduct[productNode.id] ?? [...DEFAULT_COMMITS];
+  const targetCommit =
+    (targetCommitHash
+      ? commits.find((c) => c.hash === targetCommitHash || c.shortHash === targetCommitHash)
+      : undefined) ??
+    commits[0] ??
+    null;
+  const fallbackBase = commits[1] ?? commits[0] ?? null;
+  const baseCommit =
+    (baseCommitHash
+      ? commits.find((c) => c.hash === baseCommitHash || c.shortHash === baseCommitHash)
+      : undefined) ?? fallbackBase;
+
+  if (!baseCommit || !targetCommit || baseCommit.hash === targetCommit.hash) {
+    return {
+      productId: productNode.id,
+      productName: productNode.name,
+      isGitBound: true,
+      branch,
+      commits,
+      baseCommit,
+      targetCommit,
+      items: [],
+    };
+  }
+
+  const scopedEntries = moduleName
+    ? gitBaseEntries.filter((e) => (e.entrySource || e.diFileName) === moduleName)
+    : gitBaseEntries;
+
+  const baseIdx = Math.max(
+    0,
+    commits.findIndex((c) => c.hash === baseCommit.hash)
+  );
+  const targetIdx = Math.max(
+    0,
+    commits.findIndex((c) => c.hash === targetCommit.hash)
+  );
+  const distance = Math.max(1, Math.abs(baseIdx - targetIdx));
+  const sliceCount = Math.min(scopedEntries.length, 5 + distance * 3);
+
+  const items: GitVersionDiffItem[] = scopedEntries.slice(0, sliceCount).map((entry, idx) => {
+    const changeType: GitVersionDiffItem["changeType"] =
+      idx % 5 === 0 ? "added" : idx % 7 === 6 ? "deleted" : "modified";
+    const language: EntryLanguageCode = idx % 2 === 0 ? "english" : "russian";
+    const shortLang = ENTRY_TO_SHORT_LANG[language];
+    const seedText = entry.translations[language] || entry.entry;
+    const baseVersionTranslation =
+      changeType === "added" ? "" : `${seedText} [${baseCommit.shortHash}]`;
+    const targetVersionTranslation =
+      changeType === "deleted" ? "" : `${seedText} [${targetCommit.shortHash}]`;
+    const entrySource = entry.entrySource || entry.diFileName;
+    return {
+      id: `gitdiff-${baseCommit.shortHash}-${targetCommit.shortHash}-${entry.id}-${language}`,
+      entryId: entry.id,
+      key: entry.key,
+      entry: entry.entry,
+      tag: entry.tag,
+      comment: entry.comment,
+      entrySource,
+      language,
+      lang: shortLang,
+      changeType,
+      baseVersionTranslation,
+      targetVersionTranslation,
+    };
+  });
+
+  return {
+    productId: productNode.id,
+    productName: productNode.name,
+    isGitBound: true,
+    branch,
+    commits,
+    baseCommit,
+    targetCommit,
+    items,
   };
 }

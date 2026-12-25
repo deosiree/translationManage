@@ -542,7 +542,7 @@ export const EntryTable = forwardRef<EntryTableHandle, EntryTableProps>(function
                 onClick={() => onSinglePreTranslate(row)}
                 className="rounded border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] text-blue-700 hover:bg-blue-100 disabled:opacity-40 cursor-pointer"
               >
-                预翻译
+                翻译
               </button>
             )}
           </div>
