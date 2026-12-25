@@ -35,7 +35,8 @@ describe("modules/config environment tab", () => {
     expect(screen.getByRole("button", { name: "重置全部 Mock 数据" })).toBeInTheDocument();
     expect(await screen.findByText("同步绑定数据")).toBeInTheDocument();
     expect(await screen.findByText("词条列表数据")).toBeInTheDocument();
-    expect(await screen.findByText("术语库数据")).toBeInTheDocument();
+    expect(screen.queryByText("术语库数据")).not.toBeInTheDocument();
+    expect(screen.queryByText("术语库管理")).not.toBeInTheDocument();
 
     syncBindingsMockStore.set([]);
     expect(syncBindingsMockStore.get()).toEqual([]);

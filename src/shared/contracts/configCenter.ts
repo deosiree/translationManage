@@ -1,7 +1,6 @@
 import { z } from "zod";
-import { GlossaryLanguageKeySchema } from "./glossary";
 
-export const MENU_IDS = ["dashboard", "sync", "entries", "glossary", "config"] as const;
+export const MENU_IDS = ["dashboard", "sync", "entries", "config"] as const;
 export const MenuIdSchema = z.enum(MENU_IDS);
 export type MenuId = z.infer<typeof MenuIdSchema>;
 
@@ -21,7 +20,7 @@ export const MenuNodeSchema = z.object({
 });
 export type MenuNode = z.infer<typeof MenuNodeSchema>;
 
-export const PRODUCT_SCOPED_MENU_IDS: readonly MenuId[] = ["sync", "entries", "glossary"];
+export const PRODUCT_SCOPED_MENU_IDS: readonly MenuId[] = ["sync", "entries"];
 
 export const MENU_TREE: readonly MenuNode[] = [
   {
@@ -50,18 +49,7 @@ export const MENU_TREE: readonly MenuNode[] = [
     functionItems: [
       { id: "entries:read", label: "读", module: "entries", action: "读" },
       { id: "entries:write", label: "写", module: "entries", action: "写" },
-      { id: "entries:review", label: "审核", module: "entries", action: "审核" },
       { id: "entries:vectorize", label: "向量化", module: "entries", action: "向量化" },
-    ],
-  },
-  {
-    id: "glossary",
-    label: "术语库管理",
-    needsProduct: true,
-    functionItems: [
-      { id: "glossary:read", label: "读", module: "glossary", action: "读" },
-      { id: "glossary:write", label: "写", module: "glossary", action: "写" },
-      { id: "glossary:vectorize", label: "向量化", module: "glossary", action: "向量化" },
     ],
   },
   {
@@ -226,16 +214,7 @@ export function qualityRuleDefinition(number: number): QualityRuleDefinition | u
   return QUALITY_RULE_DEFINITIONS.find((definition) => definition.number === number);
 }
 
-export const RULE_SPACE_OPTIONS = [
-  "界面",
-  "告警",
-  "设置",
-  "菜单",
-  "同步",
-  "鉴权",
-  "术语库",
-  "首页",
-] as const;
+export const RULE_SPACE_OPTIONS = ["界面", "告警", "设置", "菜单", "同步", "鉴权", "首页"] as const;
 
 export const RULE_CONTENT_LEVEL_OPTIONS = [
   "按钮",
@@ -291,17 +270,11 @@ export const AutomationScriptSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
   needsProduct: z.boolean(),
-  channel: z.enum(["glossary-check", "sync"]),
+  channel: z.enum(["sync"]),
 });
 export type AutomationScript = z.infer<typeof AutomationScriptSchema>;
 
 export const AutomationScripts: readonly AutomationScript[] = [
-  {
-    id: "script-glossary-check",
-    label: "术语检查和索引",
-    needsProduct: false,
-    channel: "glossary-check",
-  },
   { id: "script-sync-fallback", label: "同步和兜底提交", needsProduct: true, channel: "sync" },
 ];
 
@@ -338,14 +311,12 @@ export type VectorIndexState = z.infer<typeof VectorIndexStateSchema>;
 
 export const VECTOR_SCENE_KEYS = [
   "entry.search_recommend",
-  "glossary.search_recommend",
-  "glossary.cluster_qc",
   "dashboard.ci_guard_disambiguation",
 ] as const;
 export const VectorSceneKeySchema = z.string().min(1);
 export type VectorSceneKey = z.infer<typeof VectorSceneKeySchema>;
 
-export const VECTOR_GROUPS = ["entries", "glossary", "review"] as const;
+export const VECTOR_GROUPS = ["entries", "review"] as const;
 export const VectorGroupSchema = z.enum(VECTOR_GROUPS);
 export type VectorGroup = z.infer<typeof VectorGroupSchema>;
 
@@ -388,35 +359,11 @@ const VectorSceneFields = {
   productId: z.string().optional(),
 };
 
-export const GLOSSARY_CLUSTER_OPTIONS_DEFAULT = {
-  useComment: true,
-  useLanguage: true,
-  languages: [],
-  orphanRatioThreshold: 0.5,
-};
-
-export const GlossaryClusterOptionsSchema = z.object({
-  useComment: z.boolean().default(GLOSSARY_CLUSTER_OPTIONS_DEFAULT.useComment),
-  useLanguage: z.boolean().default(GLOSSARY_CLUSTER_OPTIONS_DEFAULT.useLanguage),
-  languages: z.array(GlossaryLanguageKeySchema).default([]),
-  orphanRatioThreshold: z.number().min(0).max(1).default(0.5),
-});
-export type GlossaryClusterOptions = z.infer<typeof GlossaryClusterOptionsSchema>;
-
-const GlossaryClusterQcSceneSchema = z
-  .object({
-    ...VectorSceneFields,
-    key: z.literal("glossary.cluster_qc"),
-    clusterOptions: GlossaryClusterOptionsSchema.default(GLOSSARY_CLUSTER_OPTIONS_DEFAULT),
-  })
-  .strict();
-
-const OtherVectorSceneSchema = z
+export const VectorSceneSchema = z
   .object({
     ...VectorSceneFields,
     key: z.union([
       z.literal("entry.search_recommend"),
-      z.literal("glossary.search_recommend"),
       z.literal("dashboard.ci_guard_disambiguation"),
       z.custom<`custom.${string}`>(
         (value): value is `custom.${string}` =>
@@ -426,8 +373,6 @@ const OtherVectorSceneSchema = z
     ]),
   })
   .strict();
-
-export const VectorSceneSchema = z.union([GlossaryClusterQcSceneSchema, OtherVectorSceneSchema]);
 export type VectorScene = z.infer<typeof VectorSceneSchema>;
 
 export const ConfigTabsSchema = z.enum([

@@ -29,12 +29,10 @@ import type {
   ActionScope,
   EntryBatchEditOperation,
   EntryEditablePatch,
-  EntryLanguageCode,
   EntryQueryFilter,
   EntryRecord,
   PreTranslateConfig,
   ProductTreeNode,
-  ReviewStatus,
 } from "../domain/types";
 
 const FILTER_PREF_KEY = "tm_entries_filter_prefs_v5";
@@ -136,8 +134,6 @@ export interface EntriesBanner {
   text: string;
   showSyncLink: boolean;
   tone?: "success" | "error";
-  conflictIds?: string[];
-  conflictProductIds?: string[];
 }
 
 export type PreTranslateTarget = { mode: "batch" } | { mode: "single"; entry: EntryRecord } | null;
@@ -190,7 +186,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   const user = useAuthStore((state) => state.user);
   const canRead = hasPermission(user, "entries:read");
   const canEdit = hasPermission(user, "entries:edit");
-  const canReview = hasPermission(user, "entries:review");
 
   const configView = getEntriesConfigView();
   const blankPolicyDisabled = isMissingTranslationBlocking(configView.qualityRules);
@@ -229,7 +224,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     []
   );
   const [preTranslateKeptBlank, setPreTranslateKeptBlank] = useState(0);
-  const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [similarityOpen, setSimilarityOpen] = useState(false);
@@ -728,7 +722,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
         languages: config.languages,
         config,
         strategy: config.strategy,
-        status: canReview ? config.status : "pending_review",
         dryRun: true,
       });
       return { config, outcome, scopeCount: targetEntries.length };
@@ -776,7 +769,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
         languages: config.languages,
         config,
         strategy: config.strategy,
-        status: canReview ? config.status : "pending_review",
       });
       if (resolutions.length > 0) {
         for (const resolution of resolutions) {
@@ -818,54 +810,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     onError: (error) => {
       setBanner({
         text: error instanceof Error ? error.message : "预翻译失败，请重试。",
-        showSyncLink: false,
-        tone: "error",
-      });
-    },
-  });
-
-  const reviewMutation = useMutation({
-    mutationFn: async ({
-      language,
-      status,
-    }: {
-      language: EntryLanguageCode;
-      status: ReviewStatus;
-    }) => {
-      const selected = await getActionEntries(true);
-      if (selected.length === 0) {
-        throw new Error("请先勾选要审核的词条。");
-      }
-      const candidates = selected.map((entry) => ({
-        productId: entry.productId,
-        entryId: entry.id,
-        term: entry.entry,
-        language,
-        translation: entry.translations[language],
-        comment: entry.comment,
-        source: entry.entrySource,
-        updater: entry.updater,
-        updatedAt: entry.updatedAt,
-      }));
-      return getEntriesPort().reviewEntryTranslations(candidates, status);
-    },
-    onSuccess: async (result) => {
-      setReviewModalOpen(false);
-      await invalidate();
-      setBanner({
-        text:
-          result.conflicts.length > 0
-            ? `${result.conflicts.length} 条词条审核通过失败（术语冲突），状态仍为「待审核」。`
-            : "审核状态已更新。",
-        showSyncLink: false,
-        tone: result.conflicts.length > 0 ? "error" : "success",
-        conflictIds: result.conflicts.map((item) => item.conflictId),
-        conflictProductIds: [...new Set(result.conflicts.map((item) => item.productId))],
-      });
-    },
-    onError: (error) => {
-      setBanner({
-        text: error instanceof Error ? error.message : "审核失败，请重试。",
         showSyncLink: false,
         tone: "error",
       });
@@ -1267,7 +1211,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   return {
     canRead,
     canEdit,
-    canReview,
     configView,
     blankPolicyDisabled,
     tree: treeQuery.data ?? [],
@@ -1417,11 +1360,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
       preTranslateApplyMutation.mutateAsync({ config, resolutions }),
     submittingPreTranslate:
       preTranslatePreviewMutation.isPending || preTranslateApplyMutation.isPending,
-    reviewModalOpen,
-    setReviewModalOpen,
-    submitReview: (language: EntryLanguageCode, status: ReviewStatus) =>
-      reviewMutation.mutateAsync({ language, status }),
-    submittingReview: reviewMutation.isPending,
     exportModalOpen,
     setExportModalOpen,
     importModalOpen,

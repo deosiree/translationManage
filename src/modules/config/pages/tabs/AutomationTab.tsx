@@ -279,10 +279,7 @@ function TaskEditPage({ ctx, task }: { ctx: TabCtx; task: AutomationTask | undef
   const scriptOptions = AutomationScripts.map((item) => ({
     value: item.id,
     label: item.label,
-    description:
-      item.channel === "glossary-check"
-        ? "通道一：仅写术语检查与索引派生状态，不改译文、不提交"
-        : "通道二：仅活跃产品；冲突挂起；前台在安全点让位",
+    description: "仅活跃产品；冲突挂起；前台在安全点让位",
   }));
   const productOptions = products.map((product) => {
     const archived = archivedIds.includes(product.id);
@@ -333,7 +330,7 @@ function TaskEditPage({ ctx, task }: { ctx: TabCtx; task: AutomationTask | undef
                     setError(null);
                     setDraft({ ...draft, name: event.target.value });
                   }}
-                  placeholder="例如：夜间术语检查"
+                  placeholder="例如：夜间同步兜底"
                   className={inputClass}
                 />
               </Field>

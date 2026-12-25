@@ -180,13 +180,12 @@ export const DEFAULT_VISIBLE_COLUMN_KEYS: readonly EntryColumnKey[] = TABLE_COLU
   (d) => d.defaultVisible || d.required
 ).map((d) => d.key);
 
-/** 预翻译五来源一级入口（FR-04）。 */
+/** 预翻译来源一级入口（FR-04）。 */
 export const PRETRANSLATE_SOURCES: readonly {
   id: PreTranslateSourceId;
   label: string;
   hint: string;
 }[] = [
-  { id: "glossary", label: "基于术语库", hint: "按术语库身份证（词条 + Comment）命中" },
   {
     id: "file",
     label: "基于文件",

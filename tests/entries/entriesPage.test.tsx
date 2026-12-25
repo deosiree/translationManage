@@ -61,12 +61,12 @@ describe("modules/entries workspace UX flow", () => {
     expect(screen.getByRole("columnheader", { name: "英文审核状态" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "列设置" }));
 
-    // 预翻译五来源+AI入口（工具栏按钮文案为“翻译”）
+    // 预翻译来源+AI入口（工具栏按钮文案为“翻译”）：不含已下线的“基于术语库”
     const preTranslateButton = screen.getByRole("button", { name: "翻译" });
     await waitFor(() => expect(preTranslateButton).toBeEnabled());
     fireEvent.click(preTranslateButton);
     expect(await screen.findByRole("dialog", { name: /预翻译/ })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "基于术语库" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "基于术语库" })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "基于文件" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "基于产品" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "基于机翻" })).toBeInTheDocument();
@@ -128,7 +128,7 @@ describe("modules/entries workspace UX flow", () => {
     expect(screen.getByRole("button", { name: "导出" })).toBeDisabled();
   });
 
-  it("limits review controls to reviewers and keeps translators on pending review", async () => {
+  it("does not show post-translation review status controls in translate modal for translator or admin", async () => {
     await useAuthStore.getState().quickLogin("translator");
     renderEntries();
 
@@ -137,16 +137,17 @@ describe("modules/entries workspace UX flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "翻译" }));
     expect(await screen.findByRole("dialog", { name: /预翻译/ })).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "翻译后审核状态" })).not.toBeInTheDocument();
-    expect(screen.getByRole("dialog", { name: /预翻译/ })).toHaveTextContent("待审核");
-  });
+    expect(screen.queryByText(/无审核权限/)).not.toBeInTheDocument();
+    cleanup();
+    useAuthStore.getState().clearSession();
+    queryClient.clear();
 
-  it("allows admin with review permission to select post-translation review status in translate modal", async () => {
     await useAuthStore.getState().quickLogin("admin");
     renderEntries();
     expect(await screen.findByText(/共 1001 条/, {}, { timeout: 4000 })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "翻译" }));
     expect(await screen.findByRole("dialog", { name: /预翻译/ })).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "翻译后审核状态" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "翻译后审核状态" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "关闭预翻译弹窗" }));
   });
 

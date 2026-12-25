@@ -7,7 +7,6 @@ import {
   type ConfigUser,
   DEFAULT_TIMEZONE,
   EMPTY_GRANT,
-  GLOSSARY_CLUSTER_OPTIONS_DEFAULT,
   MENU_TREE,
   type PermissionGrant,
   type ProductRepoInfo,
@@ -398,9 +397,6 @@ export function validateAutomationTask(
 
 export function filterTasksByChannel(tasks: readonly ConfigCenterData["tasks"][number][]) {
   return {
-    glossaryCheck: tasks.filter(
-      (t) => AutomationScripts.find((s) => s.id === t.scriptId)?.channel === "glossary-check"
-    ),
     sync: tasks.filter(
       (t) => AutomationScripts.find((s) => s.id === t.scriptId)?.channel === "sync"
     ),
@@ -459,7 +455,6 @@ export function canDeleteVectorScene(scene: VectorScene): boolean {
 export function vectorGroupScenes(scenes: readonly VectorScene[]) {
   return {
     entries: scenes.filter((s) => s.group === "entries"),
-    glossary: scenes.filter((s) => s.group === "glossary"),
     review: scenes.filter((s) => s.group === "review"),
   };
 }
@@ -527,8 +522,8 @@ export function makeSeedUsers(departments: readonly ConfigDepartment[]): ConfigU
       gitlabAccount: "lin.translator",
       isSuperAdmin: false,
       grants: {
-        menuIds: ["dashboard", "entries", "glossary"],
-        functionItemIds: ["dashboard:read", "entries:read", "entries:write", "glossary:read"],
+        menuIds: ["dashboard", "entries"],
+        functionItemIds: ["dashboard:read", "entries:read", "entries:write"],
         productScopes: [{ departmentId: translation.id, productIds }],
       },
     },
@@ -709,11 +704,10 @@ export function makeSeedRules(): ProductRule[] {
       let spaces = baseSpaces;
       let contentLevels = baseLevels;
       if (definition.number === 4) {
-        spaces = baseSpaces.filter((space) => space !== "术语库" && space !== "鉴权");
+        spaces = baseSpaces.filter((space) => space !== "鉴权");
         contentLevels = baseLevels.filter((level) => level !== "正文" && level !== "错误消息");
       }
       if (definition.number === 7) {
-        spaces = baseSpaces.filter((space) => space !== "术语库");
         contentLevels = baseLevels.filter((level) => level !== "正文");
       }
       if (spaces.length === 0) spaces = baseSpaces;
@@ -899,8 +893,8 @@ export function makeSeedTemplates(): RuleTemplate[] {
     },
     {
       id: "tpl-terminology",
-      name: "术语与实体消歧",
-      description: "用于术语库与翻译审查场景；重点关注缺译、翻译纯度、连续空格与词条唯一性。",
+      name: "实体消歧与文本规范",
+      description: "用于翻译审查场景；重点关注缺译、翻译纯度、连续空格与词条唯一性。",
       ruleNumbers: buildTemplateRuleNumbers(terminologyRules),
       rules: terminologyRules,
     },
@@ -920,7 +914,7 @@ export function makeNewTaskDraft(): ConfigCenterData["tasks"][number] {
     name: "",
     description: "",
     enabled: true,
-    scriptId: "script-glossary-check",
+    scriptId: "script-sync-fallback",
     productIds: [],
     cadence: "daily",
     weekday: 1,
@@ -934,21 +928,6 @@ export function makeNewTaskDraft(): ConfigCenterData["tasks"][number] {
 
 export function makeSeedTasks(): ConfigCenterData["tasks"] {
   return [
-    {
-      id: "task-glossary-nightly",
-      name: "夜间术语检查",
-      description: "只写术语检查与索引派生状态，不改译文、不提交。",
-      enabled: true,
-      scriptId: "script-glossary-check",
-      productIds: [],
-      cadence: "daily",
-      weekday: 1,
-      monthDay: 1,
-      customSchedule: "",
-      time: "02:00",
-      timezone: DEFAULT_TIMEZONE,
-      params: [{ key: "batch", value: "50" }],
-    },
     {
       id: "task-sync-nightly",
       name: "夜间同步兜底",
@@ -966,21 +945,6 @@ export function makeSeedTasks(): ConfigCenterData["tasks"] {
         { key: "strategy", value: "A" },
         { key: "chunk", value: "20" },
       ],
-    },
-    {
-      id: "task-glossary-weekly",
-      name: "周一全量术语检查",
-      description: "每周一凌晨执行全量术语检查与索引刷新。",
-      enabled: true,
-      scriptId: "script-glossary-check",
-      productIds: [],
-      cadence: "weekly",
-      weekday: 1,
-      monthDay: 1,
-      customSchedule: "",
-      time: "02:30",
-      timezone: DEFAULT_TIMEZONE,
-      params: [{ key: "scope", value: "all" }],
     },
     {
       id: "task-sync-monthly",
@@ -1028,29 +992,6 @@ export function makeSeedVectorScenes(): VectorScene[] {
     },
     {
       key: VECTOR_SCENE_KEYS[1],
-      label: "术语相似推荐",
-      description: "术语库相似术语推荐",
-      enabled: true,
-      weights: { semanticWeight: 0.8, keywordWeight: 0.2 },
-      topK: 10,
-      threshold: 0.65,
-      indexState: "READY",
-      group: "glossary",
-    },
-    {
-      key: VECTOR_SCENE_KEYS[2],
-      label: "术语聚类质检",
-      description: "术语库聚类质检",
-      enabled: true,
-      weights: { semanticWeight: 0.75, keywordWeight: 0.25 },
-      topK: 15,
-      threshold: 0.7,
-      clusterOptions: { ...GLOSSARY_CLUSTER_OPTIONS_DEFAULT },
-      indexState: "READY",
-      group: "glossary",
-    },
-    {
-      key: VECTOR_SCENE_KEYS[3],
       label: "首页 CI 护栏消歧",
       description: "首页相似异译护栏",
       enabled: true,
@@ -1074,7 +1015,7 @@ const SAMPLE_ENTRY_TERMS = [
   "正在同步词条",
   "无法连接到服务器",
   "新建模板",
-  "搜索术语",
+  "搜索词条",
   "请选择目标语种",
 ];
 

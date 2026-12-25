@@ -10,9 +10,6 @@ export type MenuNode = z.infer<typeof MenuNodeSchema>;
 export const PermissionCodeSchema = z.enum([
   "entries:read",
   "entries:edit",
-  "entries:review",
-  "glossary:switchScope",
-  "glossary:delete",
   "sync:read",
   "sync:execute",
   "sync:conflict",
@@ -54,6 +51,5 @@ export type MockPresetAccount =
 export const DEFAULT_WORKBENCH_MENUS: readonly MenuNode[] = [
   { id: "dashboard", name: "首页", path: "/dashboard" },
   { id: "entries", name: "词条管理", path: "/entries" },
-  { id: "glossary", name: "术语库管理", path: "/glossary" },
   { id: "config", name: "配置管理", path: "/config" },
 ];

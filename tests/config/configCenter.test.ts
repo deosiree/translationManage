@@ -40,20 +40,12 @@ describe("config center mock store v3", () => {
     expect(seed.version).toBe(2);
     expect(seed.departments.length).toBe(8);
     expect(seed.users.length).toBe(4);
-    expect(seed.vectorScenes.length).toBe(4);
-    expect(
-      seed.vectorScenes.find((scene) => scene.key === "glossary.cluster_qc")?.clusterOptions
-    ).toEqual({
-      useComment: true,
-      useLanguage: true,
-      languages: [],
-      orphanRatioThreshold: 0.5,
-    });
+    expect(seed.vectorScenes.length).toBe(2);
     expect(seed.archivedProductIds.length).toBeGreaterThan(0);
     window.localStorage.setItem("tm_config_v1_test_v3", JSON.stringify({ version: 2, data: {} }));
     expect(store.get().departments.length).toBe(8);
     resetAllMockStores();
-    expect(store.get().vectorScenes.length).toBe(4);
+    expect(store.get().vectorScenes.length).toBe(2);
   });
 });
 
@@ -100,12 +92,11 @@ describe("INV-01..08 permissions", () => {
     const testing = seed.departments.find((d) => d.id === "dept-testing");
     expect(testing).toBeDefined();
     expect(testing && "readOnly" in testing).toBe(false);
-    expect(testing?.grants.menuIds).toEqual(["dashboard", "sync", "entries", "glossary", "config"]);
+    expect(testing?.grants.menuIds).toEqual(["dashboard", "sync", "entries", "config"]);
     expect(testing?.grants.functionItemIds).toEqual([
       "dashboard:read",
       "sync:read",
       "entries:read",
-      "glossary:read",
       "config:read",
     ]);
     expect(testing?.grants.functionItemIds.every((id) => id.endsWith(":read"))).toBe(true);
@@ -212,8 +203,8 @@ describe("INV-17..20 automation", () => {
     });
     expect(needsProduct.ok).toBe(false);
     const dupKey = validateAutomationTask({
-      scriptId: "script-glossary-check",
-      productIds: [],
+      scriptId: "script-sync-fallback",
+      productIds: ["prod-develop"],
       params: [
         { key: "a", value: "1" },
         { key: "a", value: "2" },
@@ -223,8 +214,8 @@ describe("INV-17..20 automation", () => {
     expect(dupKey.ok).toBe(false);
     expect(
       validateAutomationTask({
-        scriptId: "script-glossary-check",
-        productIds: [],
+        scriptId: "script-sync-fallback",
+        productIds: ["prod-develop"],
         params: [],
         time: "25:99",
       }).ok
@@ -246,13 +237,12 @@ describe("INV-17..20 automation", () => {
 });
 
 describe("INV-21..24 vectors", () => {
-  it("keeps 4 fixed scene keys deletable=false and groups scenes", () => {
+  it("keeps 2 fixed scene keys deletable=false and groups scenes", () => {
     const scenes = makeSeedVectorScenes();
     expect(scenes.map((s) => s.key)).toEqual([...VECTOR_SCENE_KEYS]);
     expect(scenes.every((s) => isFixedSceneKey(s.key) && !canDeleteVectorScene(s))).toBe(true);
     const grouped = vectorGroupScenes(scenes);
     expect(grouped.entries.length).toBe(1);
-    expect(grouped.glossary.length).toBe(2);
     expect(grouped.review.length).toBe(1);
     const custom = { ...scenes[0], key: "custom.entries.1" as const };
     expect(canDeleteVectorScene(custom)).toBe(true);
