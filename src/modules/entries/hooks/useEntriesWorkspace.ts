@@ -15,17 +15,19 @@ import {
   type EntryColumnKey,
   type FilterConditionKey,
 } from "../domain/constants";
-import type { ImportPreviewRow } from "../domain/port";
+import type { EntryBatchPatch, ImportPreviewRow } from "../domain/port";
 import type { ConflictResolution } from "../domain/pretranslate";
 import {
   type CrossPageSelection,
   createEmptySelection,
+  type HeaderCheckState,
   isRowSelected,
   toggleRowSelection,
 } from "../domain/selection";
 import { querySimilarity, type SimilarityQueryOutcome } from "../domain/similarity";
 import type {
   ActionScope,
+  EntryBatchEditOperation,
   EntryEditablePatch,
   EntryLanguageCode,
   EntryQueryFilter,
@@ -35,8 +37,8 @@ import type {
   ReviewStatus,
 } from "../domain/types";
 
-const FILTER_PREF_KEY = "tm_entries_filter_prefs_v3";
-const COLUMN_PREF_KEY = "tm_entries_col_prefs_v4";
+const FILTER_PREF_KEY = "tm_entries_filter_prefs_v5";
+const COLUMN_PREF_KEY = "tm_entries_col_prefs_v6";
 
 function readStoredKeys<T extends string>(
   storageKey: string,
@@ -90,11 +92,11 @@ function selectionCount(selection: CrossPageSelection, total: number): number {
 const ALL_FILTER_KEYS: readonly FilterConditionKey[] = [
   "entry",
   "language",
-  "completeness",
+  "issueRules",
   "reviewStatus",
+  "diffStatus",
   "translate",
   "entryStatus",
-  "onlyModified",
   "tag",
   "entrySource",
   "maxByteLimit",
@@ -108,15 +110,21 @@ const ALL_COLUMN_KEYS: readonly EntryColumnKey[] = [
   "comment",
   "entry",
   "english",
-  "review:english",
   "russian",
-  "review:russian",
   "spanish",
-  "review:spanish",
   "french",
-  "review:french",
   "chinese",
+  "issueItems",
+  "review:english",
+  "diff:english",
+  "review:russian",
+  "diff:russian",
+  "review:spanish",
+  "diff:spanish",
+  "review:french",
+  "diff:french",
   "review:chinese",
+  "diff:chinese",
   "tag",
   "entrySource",
   "diFileName",
@@ -208,6 +216,7 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   } | null>(null);
   const lastAppliedJumpRef = useRef<string | null>(null);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(() => new Set());
   const [viewMode, setViewMode] = useState<EntriesWorkspaceViewMode>(
     initialOptions.view ?? "table"
   );
@@ -380,6 +389,33 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   const displayTotal = allGroups ? allGroups.length : total;
   const pageCount = Math.max(1, Math.ceil(displayTotal / pageSize));
 
+  const selectedEntries = useMemo(() => {
+    if (selectionByProduct.size === 0) return [];
+    const chosen: EntryRecord[] = [];
+    for (const [productId, productSelection] of selectionByProduct) {
+      const rows = allFilteredItems.filter((item) => item.productId === productId);
+      for (const row of rows) {
+        if (isRowSelected(productSelection, row.id)) chosen.push(row);
+      }
+    }
+    return chosen;
+  }, [allFilteredItems, selectionByProduct]);
+
+  const selectedGroupCount = useMemo(() => {
+    if (!allGroups) return 0;
+    let count = 0;
+    for (const group of allGroups) {
+      if (selectedGroupKeys.has(group.groupKey)) count += 1;
+    }
+    return count;
+  }, [allGroups, selectedGroupKeys]);
+
+  const groupHeaderCheckState: HeaderCheckState = useMemo(() => {
+    if (!allGroups || allGroups.length === 0) return "unchecked";
+    if (selectedGroupCount === 0) return "unchecked";
+    return selectedGroupCount >= allGroups.length ? "checked" : "indeterminate";
+  }, [allGroups, selectedGroupCount]);
+
   useEffect(() => {
     if (page > pageCount) setPage(pageCount);
   }, [page, pageCount]);
@@ -448,6 +484,7 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
   const applyProductScopeReset = useCallback(() => {
     setPage(1);
     setEditingEntryId(null);
+    setSelectedGroupKeys(new Set());
     setBanner(null);
     setJumpIncludeIds(null);
     setJumpMeta(null);
@@ -535,23 +572,33 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     [selectionByProduct, totalsByProduct, updateSelection]
   );
 
-  const clearSelection = useCallback(() => setSelectionByProduct(new Map()), []);
+  const handleToggleGroup = useCallback((groupKey: string) => {
+    setSelectedGroupKeys((current) => {
+      const next = new Set(current);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  }, []);
+
+  const handleToggleSelectAllGroups = useCallback(() => {
+    if (!allGroups || allGroups.length === 0) return;
+    setSelectedGroupKeys((current) => {
+      const allSelected = allGroups.every((group) => current.has(group.groupKey));
+      if (allSelected) return new Set();
+      return new Set(allGroups.map((group) => group.groupKey));
+    });
+  }, [allGroups]);
+
+  const clearSelection = useCallback(() => {
+    setSelectionByProduct(new Map());
+    setSelectedGroupKeys(new Set());
+  }, []);
 
   const computeActionEntries = useCallback(
-    (selectedOnly: boolean): EntryRecord[] => {
-      if (selectedOnly) {
-        const chosen: EntryRecord[] = [];
-        for (const [productId, productSelection] of selectionByProduct) {
-          const rows = allFilteredItems.filter((item) => item.productId === productId);
-          for (const row of rows) {
-            if (isRowSelected(productSelection, row.id)) chosen.push(row);
-          }
-        }
-        return chosen;
-      }
-      return [...allFilteredItems];
-    },
-    [allFilteredItems, selectionByProduct]
+    (selectedOnly: boolean): EntryRecord[] =>
+      selectedOnly ? selectedEntries : [...allFilteredItems],
+    [selectedEntries, allFilteredItems]
   );
 
   const getActionEntries = useCallback(
@@ -594,10 +641,18 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
       entries: readonly EntryRecord[];
       patch: EntryEditablePatch;
     }) => {
+      const byProduct = new Map<string, EntryBatchPatch[]>();
       for (const entry of entries) {
-        await getEntriesPort().updateEntryPatch(entry.productId, entry.id, patch);
+        const updates = byProduct.get(entry.productId) ?? [];
+        updates.push({ entryId: entry.id, patch });
+        byProduct.set(entry.productId, updates);
       }
-      return entries.length;
+      let count = 0;
+      for (const [productId, updates] of byProduct) {
+        const updated = await getEntriesPort().updateEntryPatches(productId, updates);
+        count += updated.length;
+      }
+      return count;
     },
     onSuccess: async (count) => {
       await invalidate();
@@ -609,6 +664,42 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     onError: (error) => {
       setBanner({
         text: error instanceof Error ? error.message : "组内编辑失败，请重试。",
+        showSyncLink: false,
+        tone: "error",
+      });
+    },
+  });
+
+  const saveBatchEditsMutation = useMutation({
+    mutationFn: async (operations: readonly EntryBatchEditOperation[]) => {
+      const byProduct = new Map<string, EntryBatchPatch[]>();
+      for (const operation of operations) {
+        for (const entry of operation.entries) {
+          const updates = byProduct.get(entry.productId) ?? [];
+          updates.push({
+            entryId: entry.id,
+            patch: { translations: operation.translations },
+          });
+          byProduct.set(entry.productId, updates);
+        }
+      }
+      let count = 0;
+      for (const [productId, updates] of byProduct) {
+        const updated = await getEntriesPort().updateEntryPatches(productId, updates);
+        count += updated.length;
+      }
+      return count;
+    },
+    onSuccess: async (count) => {
+      await invalidate();
+      setBanner({
+        text: `批量编辑已保存，共更新 ${count} 条词条（各产品未提交改动已更新）。`,
+        showSyncLink: true,
+      });
+    },
+    onError: (error) => {
+      setBanner({
+        text: error instanceof Error ? error.message : "批量保存失败，请重试。",
         showSyncLink: false,
         tone: "error",
       });
@@ -894,6 +985,7 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     setAppliedFilter({ ...draftFilter, similarQuery: false });
     setPage(1);
     setEditingEntryId(null);
+    setSelectedGroupKeys(new Set());
   }, [draftFilter]);
 
   const applySimilarSearch = useCallback(() => {
@@ -902,23 +994,15 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     setAppliedFilter(nextDraft);
     setPage(1);
     setEditingEntryId(null);
+    setSelectedGroupKeys(new Set());
   }, [draftFilter]);
-
-  const toggleOnlyModified = useCallback(
-    (checked: boolean) => {
-      const nextDraft = { ...draftFilter, onlyModified: checked || undefined };
-      setDraftFilter(nextDraft);
-      setAppliedFilter((prev) => ({ ...prev, onlyModified: checked || undefined }));
-      setPage(1);
-    },
-    [draftFilter]
-  );
 
   const resetSearch = useCallback(() => {
     setDraftFilter({});
     setAppliedFilter({});
     setPage(1);
     setEditingEntryId(null);
+    setSelectedGroupKeys(new Set());
   }, []);
 
   const selectedProduct = useMemo(
@@ -1206,7 +1290,6 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     appliedFilter,
     applySearch,
     applySimilarSearch,
-    toggleOnlyModified,
     resetSearch,
     viewMode,
     setViewMode,
@@ -1290,15 +1373,22 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     total,
     displayTotal,
     pageGroups,
+    allGroups,
     aggregateGroupCount,
     dirtyCount,
     loadingEntries: listQuery.isLoading,
     selection: selectionByProduct as ReadonlyMap<string, CrossPageSelection>,
     selectedCount,
     selectedProductCount,
+    selectedEntries,
+    selectedGroupKeys,
+    selectedGroupCount,
+    groupHeaderCheckState,
     headerCheckState,
     handleToggleSelectAll,
     handleToggleRow,
+    handleToggleGroup,
+    handleToggleSelectAllGroups,
     clearSelection,
     visibleFilters,
     setVisibleFilters,
@@ -1311,6 +1401,9 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     savingInline: saveInlineMutation.isPending,
     saveGroupEdit: (entries: readonly EntryRecord[], patch: EntryEditablePatch) =>
       saveGroupEditMutation.mutateAsync({ entries, patch }),
+    saveBatchEdits: (operations: readonly EntryBatchEditOperation[]) =>
+      saveBatchEditsMutation.mutateAsync(operations),
+    savingBatch: saveBatchEditsMutation.isPending,
     preTranslateTarget,
     openPreTranslate,
     closePreTranslate,
@@ -1343,6 +1436,7 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     confirmAggregate: (fields: string[]) => {
       // 感知延迟：先关闭配置框，短暂骨架屏后落字段并触发 Impact Frame（时长由配置管理-环境配置维护）。
       setAggregateConfigOpen(false);
+      setSelectedGroupKeys(new Set());
       setAggregateBusy(true);
       if (aggregateTimerRef.current !== null) window.clearTimeout(aggregateTimerRef.current);
       aggregateTimerRef.current = window.setTimeout(() => {
@@ -1354,6 +1448,7 @@ export function useEntriesWorkspace(initial?: string | EntriesWorkspaceInitialOp
     },
     cancelAggregate: () => {
       if (aggregateFields === null || aggregateBusy) return;
+      setSelectedGroupKeys(new Set());
       setAggregateBusy(true);
       if (aggregateTimerRef.current !== null) window.clearTimeout(aggregateTimerRef.current);
       aggregateTimerRef.current = window.setTimeout(() => {

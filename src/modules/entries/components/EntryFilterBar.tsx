@@ -4,14 +4,17 @@ import { PatternSearchInput } from "@/shared/ui/PatternSearchInput";
 import { TagMultiSelect, type TagMultiSelectOption } from "@/shared/ui/TagMultiSelect";
 import type { TextSearchOptions } from "@/shared/utils/textPatternMatch";
 import {
-  COMPLETENESS_OPTIONS,
+  DIFF_STATUS_FILTER_OPTIONS,
   ENTRY_LANGUAGES,
   ENTRY_STATUS_OPTIONS,
   FILTER_CONDITION_DEFS,
   type FilterConditionKey,
+  ISSUE_RULE_FILTER_OPTIONS,
   REVIEW_STATUS_OPTIONS,
 } from "../domain/constants";
 import type {
+  EntryDiffStatusFilterValue,
+  EntryIssueRuleFilterValue,
   EntryLanguageCode,
   EntryQueryFilter,
   EntryStatus,
@@ -25,11 +28,11 @@ const LANGUAGE_SELECT_OPTIONS: readonly TagMultiSelectOption[] = ENTRY_LANGUAGES
   keywords: `${lang.code} ${lang.shortLabel}`,
 }));
 
-const COMPLETENESS_SELECT_OPTIONS: readonly TagMultiSelectOption[] = COMPLETENESS_OPTIONS.map(
+const ISSUE_RULE_SELECT_OPTIONS: readonly TagMultiSelectOption[] = ISSUE_RULE_FILTER_OPTIONS.map(
   (item) => ({
     value: item.value,
     label: item.label,
-    keywords: item.value,
+    keywords: `${item.value} ${item.label}`,
   })
 );
 
@@ -38,6 +41,14 @@ const REVIEW_SELECT_OPTIONS: readonly TagMultiSelectOption[] = REVIEW_STATUS_OPT
     value: item.value,
     label: item.label,
     keywords: item.value,
+  })
+);
+
+const DIFF_STATUS_SELECT_OPTIONS: readonly TagMultiSelectOption[] = DIFF_STATUS_FILTER_OPTIONS.map(
+  (item) => ({
+    value: item.value,
+    label: item.label,
+    keywords: `${item.value} ${item.label}`,
   })
 );
 
@@ -57,7 +68,6 @@ interface EntryFilterBarProps {
   onVisibleFiltersChange: (next: FilterConditionKey[]) => void;
   onSearch: () => void;
   onSimilarSearch: () => void;
-  onToggleOnlyModified: (checked: boolean) => void;
   onReset: () => void;
 }
 
@@ -69,7 +79,6 @@ export function EntryFilterBar({
   onVisibleFiltersChange,
   onSearch,
   onSimilarSearch,
-  onToggleOnlyModified,
   onReset,
 }: EntryFilterBarProps) {
   const [prefsOpen, setPrefsOpen] = useState(false);
@@ -153,22 +162,17 @@ export function EntryFilterBar({
           </div>
         )}
 
-        {visibleSet.has("completeness") && (
+        {visibleSet.has("issueRules") && (
           <div className="flex flex-col gap-1">
-            <span className="text-slate-600 font-medium">完整度</span>
+            <span className="text-slate-600 font-medium">问题项</span>
             <TagMultiSelect
-              ariaLabel="完整度"
-              options={COMPLETENESS_SELECT_OPTIONS}
-              value={
-                draftFilter.completenessList ??
-                (draftFilter.completeness ? [draftFilter.completeness] : [])
-              }
+              ariaLabel="问题项"
+              options={ISSUE_RULE_SELECT_OPTIONS}
+              value={draftFilter.issueRules ?? []}
               onChange={(next) =>
                 onDraftChange({
                   ...draftFilter,
-                  completenessList:
-                    next.length > 0 ? (next as ("complete" | "missing")[]) : undefined,
-                  completeness: undefined,
+                  issueRules: next.length > 0 ? (next as EntryIssueRuleFilterValue[]) : undefined,
                 })
               }
               placeholder="全部（可输入多选）"
@@ -191,6 +195,28 @@ export function EntryFilterBar({
                   ...draftFilter,
                   reviewStatuses: next.length > 0 ? (next as ReviewStatus[]) : undefined,
                   reviewStatus: undefined,
+                })
+              }
+              placeholder="全部（可输入多选）"
+            />
+          </div>
+        )}
+
+        {visibleSet.has("diffStatus") && (
+          <div className="flex flex-col gap-1">
+            <span className="text-slate-600 font-medium">变更状态</span>
+            <TagMultiSelect
+              ariaLabel="变更状态"
+              options={DIFF_STATUS_SELECT_OPTIONS}
+              value={
+                draftFilter.diffStatuses ?? (draftFilter.diffStatus ? [draftFilter.diffStatus] : [])
+              }
+              onChange={(next) =>
+                onDraftChange({
+                  ...draftFilter,
+                  diffStatuses:
+                    next.length > 0 ? (next as EntryDiffStatusFilterValue[]) : undefined,
+                  diffStatus: undefined,
                 })
               }
               placeholder="全部（可输入多选）"
@@ -342,21 +368,7 @@ export function EntryFilterBar({
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-4 flex-wrap">
-          {visibleSet.has("onlyModified") && (
-            <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 font-medium cursor-pointer">
-              <input
-                type="checkbox"
-                aria-label="是否修改"
-                checked={Boolean(draftFilter.onlyModified)}
-                onChange={(e) => onToggleOnlyModified(e.target.checked)}
-              />
-              <span>是否修改</span>
-            </label>
-          )}
-        </div>
-
+      <div className="flex items-center justify-end gap-2 flex-wrap">
         <div className="flex items-center gap-2 relative">
           <button
             type="button"

@@ -485,6 +485,18 @@ function filterEntryConflicts(
   filter: EntryConflictFilter
 ): EntryConflictItem[] {
   const q = filter.keyword?.trim().toLowerCase() ?? "";
+  const entryLookupByProduct = new Map<
+    string,
+    Map<string, ReturnType<typeof listProductEntriesMerged>[number]>
+  >();
+  const findEntry = (productId: string, entryId: string) => {
+    let lookup = entryLookupByProduct.get(productId);
+    if (!lookup) {
+      lookup = new Map(listProductEntriesMerged(productId).map((entry) => [entry.id, entry]));
+      entryLookupByProduct.set(productId, lookup);
+    }
+    return lookup.get(entryId);
+  };
   return merged.filter((item) => {
     if (
       filter.productIds &&
@@ -505,9 +517,7 @@ function filterEntryConflicts(
       return false;
     }
     if (filter.moduleIds && filter.moduleIds.length > 0) {
-      const entry = listProductEntriesMerged(item.productId).find(
-        (candidate) => candidate.id === item.entryId
-      );
+      const entry = findEntry(item.productId, item.entryId);
       const moduleId = entry
         ? getEntryModuleId(item.productId, entry)
         : `${item.productId}:unknown`;
@@ -598,6 +608,18 @@ function filterTokenConflicts(
   filter: TokenConflictFilter
 ): TokenConflictItem[] {
   const q = filter.keyword?.trim().toLowerCase() ?? "";
+  const entryLookupByProduct = new Map<
+    string,
+    Map<string, ReturnType<typeof listProductEntriesMerged>[number]>
+  >();
+  const findEntry = (productId: string, entryId: string) => {
+    let lookup = entryLookupByProduct.get(productId);
+    if (!lookup) {
+      lookup = new Map(listProductEntriesMerged(productId).map((entry) => [entry.id, entry]));
+      entryLookupByProduct.set(productId, lookup);
+    }
+    return lookup.get(entryId);
+  };
   return merged.filter((item) => {
     if (
       filter.productIds &&
@@ -618,9 +640,7 @@ function filterTokenConflicts(
       return false;
     }
     if (filter.moduleIds && filter.moduleIds.length > 0) {
-      const entry = listProductEntriesMerged(item.productId).find(
-        (candidate) => candidate.id === item.entryId
-      );
+      const entry = findEntry(item.productId, item.entryId);
       const moduleId = entry
         ? getEntryModuleId(item.productId, entry)
         : `${item.productId}:unknown`;

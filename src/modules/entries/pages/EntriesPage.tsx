@@ -1,6 +1,6 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AggregateConfigModal } from "@/shared/aggregate/AggregateConfigModal";
 import { GroupDetailDialog } from "@/shared/aggregate/GroupDetailDialog";
 import type { EntriesJumpSearch } from "@/shared/contracts/dashboardJump";
@@ -9,7 +9,7 @@ import { EntriesConflictView } from "../components/EntriesConflictView";
 import { EntriesHistoryDiffView } from "../components/EntriesHistoryDiffView";
 import { EntryFilterBar } from "../components/EntryFilterBar";
 import { EntryProductTree } from "../components/EntryProductTree";
-import { EntryTable } from "../components/EntryTable";
+import { EntryTable, type EntryTableHandle } from "../components/EntryTable";
 import { EntryToolbar } from "../components/EntryToolbar";
 import { ExportEntriesModal } from "../components/ExportEntriesModal";
 import { GitCommitModal } from "../components/GitCommitModal";
@@ -39,6 +39,8 @@ export function EntriesPage() {
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as EntriesJumpSearch;
   const [commitModalMode, setCommitModalMode] = useState<"commit" | "sync">("commit");
+  const tableRef = useRef<EntryTableHandle>(null);
+  const [batchEditing, setBatchEditing] = useState(false);
   const selectedIdsSignature = search.selectedIds?.join(",");
   const resolvedJump = useMemo(
     () =>
@@ -70,6 +72,23 @@ export function EntriesPage() {
   });
 
   const productLabel = ws.selectedProduct?.name ?? ws.selectedProductId;
+
+  const batchResetSignature = [
+    ws.selectedProductId,
+    ws.treeSelectedIds.join(","),
+    ws.selectedModuleName ?? "",
+    ws.page,
+    ws.pageSize,
+    ws.aggregateFields?.join(",") ?? "",
+    JSON.stringify(ws.appliedFilter),
+    ws.viewMode,
+  ].join("|");
+  const previousBatchResetSignature = useRef(batchResetSignature);
+  useEffect(() => {
+    if (previousBatchResetSignature.current === batchResetSignature) return;
+    previousBatchResetSignature.current = batchResetSignature;
+    tableRef.current?.cancelBatchEdit();
+  }, [batchResetSignature]);
 
   if (!ws.canRead) {
     return (
@@ -228,7 +247,6 @@ export function EntriesPage() {
               onVisibleFiltersChange={ws.setVisibleFilters}
               onSearch={ws.applySearch}
               onSimilarSearch={ws.applySimilarSearch}
-              onToggleOnlyModified={ws.toggleOnlyModified}
               onReset={ws.resetSearch}
             />
           </div>
@@ -287,6 +305,19 @@ export function EntriesPage() {
               onOpenHistoryDiff={() => ws.setViewMode("history")}
               onOpenPreTranslate={() => ws.openPreTranslate({ mode: "batch" })}
               canEdit={ws.canEdit}
+              editingEntryId={ws.editingEntryId}
+              selectedGroupCount={ws.selectedGroupCount}
+              batchEditing={batchEditing}
+              batchSaving={ws.savingBatch}
+              onStartBatchEdit={() => {
+                tableRef.current?.startBatchEdit();
+              }}
+              onSaveBatchEdit={() => {
+                void tableRef.current?.saveBatchEdit();
+              }}
+              onCancelBatchEdit={() => {
+                tableRef.current?.cancelBatchEdit();
+              }}
               onOpenExport={() => ws.setExportModalOpen(true)}
               aggregateFields={ws.aggregateFields}
               aggregateBusy={ws.aggregateBusy}
@@ -297,6 +328,7 @@ export function EntriesPage() {
           </div>
 
           <EntryTable
+            ref={tableRef}
             items={ws.items}
             total={ws.total}
             page={ws.page}
@@ -312,13 +344,21 @@ export function EntriesPage() {
             aggregateBusy={ws.aggregateBusy}
             impactKey={ws.aggregateImpactKey}
             pageGroups={ws.pageGroups}
+            allGroups={ws.allGroups}
             displayTotal={ws.aggregateGroupCount ?? ws.total}
+            selectedEntries={ws.selectedEntries}
+            selectedGroupKeys={ws.selectedGroupKeys}
+            groupHeaderCheckState={ws.groupHeaderCheckState}
             onToggleSelectAll={ws.handleToggleSelectAll}
             onToggleRow={ws.handleToggleRow}
+            onToggleGroup={ws.handleToggleGroup}
+            onToggleSelectAllGroups={ws.handleToggleSelectAllGroups}
             onStartEdit={(row) => ws.setEditingEntryId(`${row.productId}::${row.id}`)}
             onCancelEdit={() => ws.setEditingEntryId(null)}
             onSaveEdit={(entry, patch) => ws.saveInlineEdit(entry, patch)}
             onSaveGroupEdit={ws.saveGroupEdit}
+            onSaveBatchEdits={ws.saveBatchEdits}
+            onBatchEditingChange={setBatchEditing}
             onOpenGroupDetail={(group) => ws.setGroupDetail({ group })}
             onSinglePreTranslate={(row) => ws.openPreTranslate({ mode: "single", entry: row })}
             onPageChange={ws.changePage}

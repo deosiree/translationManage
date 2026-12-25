@@ -19,6 +19,35 @@ export type TranslateStatus =
 /** 每语种审核状态（三态，独立于翻译内容，不计 dirtyCount）。 */
 export type ReviewStatus = "pending_review" | "approved" | "rejected";
 
+/** 每语种 Git 差异状态（4 个互斥原子态）。 */
+export type EntryDiffStatus = "synced" | "committed" | "modified" | "conflict";
+
+/** 差异状态筛选值：4 原子态 + 全部 + 未同步的所有状态。 */
+export type EntryDiffStatusFilterValue = EntryDiffStatus | "all" | "unsynced";
+
+/** 问题项规则 ID（与 CI 业务规则对齐，缺译统一归入 missing_translation）。 */
+export type EntryIssueRuleId =
+  | "missing_translation"
+  | "language_purity"
+  | "placeholder_consistency"
+  | "display_anomalies"
+  | "consecutive_spaces"
+  | "entry_uniqueness"
+  | "entity_disambiguation";
+
+/** 问题项筛选值：任意问题项或具体规则。 */
+export type EntryIssueRuleFilterValue = "any" | EntryIssueRuleId;
+
+export interface EntryIssueItem {
+  ruleId: EntryIssueRuleId;
+  /** 中文规则名，如「缺少翻译」「连续空格」。 */
+  ruleLabel: string;
+  /** 不合格语种（固定顺序：英、俄、西、法、中）。 */
+  languages: readonly EntryLanguageCode[];
+  /** 问题原因（用于 tips）。 */
+  reason: string;
+}
+
 export interface EntryRecord {
   id: string;
   productId: string;
@@ -29,6 +58,8 @@ export interface EntryRecord {
   translateStatus: TranslateStatus;
   /** 每语种审核状态：唯一事实源。 */
   reviewByLanguage: Record<EntryLanguageCode, ReviewStatus>;
+  /** 每语种 Git 差异状态：唯一事实源（未绑定 Git 时全部为 synced）。 */
+  diffStatusByLanguage?: Record<EntryLanguageCode, EntryDiffStatus>;
   tag: string;
   entrySource: string;
   diFileName: string;
@@ -38,7 +69,7 @@ export interface EntryRecord {
   updatedAt: string;
   translations: Record<EntryLanguageCode, string>;
   isDirty?: boolean;
-  /** 本地已修改的语种列表（用于单元格高亮与“是否修改”筛选）。 */
+  /** 本地已修改的语种列表（用于单元格高亮）。 */
   modifiedLangs?: readonly EntryLanguageCode[];
   /** 是否存在本地修改。 */
   isModified?: boolean;
@@ -48,6 +79,8 @@ export interface EntryRecord {
   similarityScore?: number;
   /** 合并表格来源节点 id（产品树多选时用于行来源与分组）。 */
   sourceProductPath?: string;
+  /** 词条问题项聚合（由 CI 报告导入或完整重算写回，默认空数组）。 */
+  issueItems?: readonly EntryIssueItem[];
 }
 
 export function toTranslationEntry(record: EntryRecord): TranslationEntry {
@@ -80,6 +113,12 @@ export interface EntryEditablePatch {
   tag?: string;
 }
 
+/** 批量编辑的一次保存操作：将同一组译文补丁应用到一组词条（单行/聚合组）。 */
+export interface EntryBatchEditOperation {
+  entries: readonly EntryRecord[];
+  translations: Partial<Record<EntryLanguageCode, string>>;
+}
+
 export type EntryTextFilterField =
   "entry" | "translate" | "tag" | "entrySource" | "comment" | "diFileName" | "updater";
 
@@ -92,8 +131,7 @@ export interface EntryQueryFilter {
   reviewStatus?: ReviewStatus | "";
   reviewStatuses?: readonly ReviewStatus[];
   translate?: string;
-  completeness?: "complete" | "missing" | "";
-  completenessList?: readonly ("complete" | "missing")[];
+  issueRules?: readonly EntryIssueRuleFilterValue[];
   entryStatus?: EntryStatus | "";
   entryStatuses?: readonly EntryStatus[];
   tag?: string;
@@ -108,7 +146,8 @@ export interface EntryQueryFilter {
   wholeWord?: boolean;
   useRegex?: boolean;
   fieldSearchOptions?: Partial<Record<EntryTextFilterField, TextSearchOptions>>;
-  onlyModified?: boolean;
+  diffStatus?: EntryDiffStatusFilterValue | "";
+  diffStatuses?: readonly EntryDiffStatusFilterValue[];
   similarQuery?: boolean;
 }
 

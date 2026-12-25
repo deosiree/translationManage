@@ -1,12 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { buildEntriesJumpSearch } from "@/shared/contracts/dashboardJump";
 import { getDashboardPort } from "../adapters";
 import { CompletenessCard } from "../components/CompletenessCard";
 import { CredibilityAndReviewCards } from "../components/CredibilityAndReviewCards";
 import { DashboardToolbar } from "../components/DashboardToolbar";
-import { IssueDrilldownPanel } from "../components/IssueDrilldownPanel";
 import type { DashboardCompletenessScope, DashboardDataSource } from "../domain/types";
 export function DashboardPage() {
   const navigate = useNavigate();
@@ -39,20 +37,6 @@ export function DashboardPage() {
     void navigate({ to: "/dashboard", search: next, replace: true });
   const defaultVersion = (nextSource: DashboardDataSource) =>
     nextSource === "git" ? "git-latest" : "db-unpushed";
-  const jump = (entryIds: string[], filterSummary: string) => {
-    if (!snapshot) return;
-    void navigate({
-      to: "/entries",
-      search: buildEntriesJumpSearch({
-        productId: snapshot.product.id,
-        entryIds,
-        source,
-        branch: snapshot.branch?.name,
-        filterSummary,
-        createdAt: new Date().toISOString(),
-      }),
-    });
-  };
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden">
       {snapshotQuery.isLoading || !snapshot ? (
@@ -98,11 +82,6 @@ export function DashboardPage() {
               产品「{snapshot.product.name}」暂无词条
             </div>
           )}
-          <IssueDrilldownPanel
-            key={`${snapshot.product.id}|${source}|${snapshot.range?.id}`}
-            snapshot={snapshot}
-            onJumpToEntries={jump}
-          />
         </>
       )}
     </section>
